@@ -1,0 +1,328 @@
+import { useEffect, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { Copy, Globe, Power, Trash2, X } from 'lucide-react';
+import { hasHardware } from '../../engine/hardware';
+import { powerOn } from '../../engine/hwops';
+import { consoleTarget } from '../../engine/cables';
+import { PhysicalTab } from './PhysicalView';
+import { useSim, useApp, getSession } from '../../lib/store';
+import { template, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
+import { httpGet } from '../../engine/services';
+import { getState } from '../../engine/compute';
+import { key } from '../../engine/l2';
+import type { Device } from '../../engine/types';
+import { Terminal } from '../Terminal';
+import { DeviceIcon } from '../DeviceIcon';
+import { Badge, Button, Callout, Input, Select, Tabs, cx } from '../ui';
+import { IosGui } from './IosGui';
+import { HostConfig } from './HostConfig';
+import { ServerServices } from './ServerServices';
+import { FirewallRules, InternetConfig, SsidEditor, WRouterConfig } from './OtherConfig';
+import { Session } from '../../engine/cli/session';
+
+type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'info';
+
+export function tabsFor(d: Device): { id: Tab; label: string }[] {
+  const t: { id: Tab; label: string }[] = [];
+  if (isIosDevice(d)) t.push({ id: 'cli', label: 'CLI' });
+  if (isHostType(d.type)) t.push({ id: 'desktop', label: 'Command Prompt' });
+  if (hasHardware(d.type)) t.push({ id: 'physical', label: 'Physical' });
+  if (d.type === 'pc' || d.type === 'laptop') t.push({ id: 'terminal', label: 'Terminal' });
+  if (d.type !== 'cloud') t.push({ id: 'config', label: 'Config' });
+  if (d.type === 'server') t.push({ id: 'services', label: 'Services' });
+  if (d.type === 'firewall') t.push({ id: 'rules', label: 'Firewall rules' });
+  if (isHostType(d.type)) t.push({ id: 'browser', label: 'Web Browser' });
+  t.push({ id: 'info', label: 'Info' });
+  return t;
+}
+
+export function DevicePanel({
+  deviceId,
+  onClose,
+  compact,
+  bodyHidden,
+  headerProps,
+  headerActions,
+}: {
+  deviceId: string;
+  onClose?: () => void;
+  compact?: boolean;
+  /** hide the tabs and their content (minimised window); their state is kept */
+  bodyHidden?: boolean;
+  /** extra attributes for the header bar, e.g. drag handlers of a floating window */
+  headerProps?: HTMLAttributes<HTMLDivElement>;
+  /** extra buttons shown before the close button */
+  headerActions?: ReactNode;
+}) {
+  const topo = useSim((s) => s.topo);
+  useSim((s) => s.version);
+  const dev = topo.devices[deviceId];
+  const tabs = dev ? tabsFor(dev) : [];
+  const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? 'info');
+  useEffect(() => {
+    if (dev && !tabsFor(dev).some((t) => t.id === tab)) setTab(tabsFor(dev)[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deviceId]);
+  if (!dev) return null;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <Header dev={dev} onClose={onClose} compact={compact} headerProps={headerProps} actions={headerActions} />
+      <div className={bodyHidden ? 'hidden' : 'contents'}>
+      <Tabs tabs={tabs} value={tab} onChange={setTab} className="px-2" />
+      <div className="min-h-0 flex-1 overflow-auto p-3">
+        {tab === 'cli' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <Terminal deviceId={dev.id} className="h-full min-h-[200px]" />)}
+        {tab === 'physical' && <PhysicalTab dev={dev} />}
+        {tab === 'terminal' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ConsoleTerminal dev={dev} />)}
+        {tab === 'desktop' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <Terminal deviceId={dev.id} className="h-full min-h-[200px]" />)}
+        {tab === 'config' && <ConfigTab dev={dev} />}
+        {tab === 'services' && <ServerServices dev={dev} />}
+        {tab === 'rules' && <FirewallRules dev={dev} />}
+        {tab === 'browser' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <Browser dev={dev} />)}
+        {tab === 'info' && <Info dev={dev} />}
+      </div>
+      </div>
+    </div>
+  );
+}
+
+function ConsoleTerminal({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const target = consoleTarget(topo, dev.id);
+  if (!target)
+    return (
+      <Callout title="Terminal (console access)">
+        <p>
+          Connect a <b>Console</b> cable (light blue in Connections) from this {dev.type === 'laptop' ? 'laptop' : 'PC'} to a router or switch. The PC end uses the RS-232 port, the other end the Console port. Then this Terminal opens the device CLI over the console line (like PuTTY at 9600 baud, 8 data bits, no parity, 1 stop bit).
+        </p>
+        <p className="mt-1 text-xs text-muted">Newer routers and switches also have a USB console port: use the USB console cable.</p>
+      </Callout>
+    );
+  if (target.device.hw?.off) return <Callout tone="warn">{target.device.name} is powered off - the terminal shows nothing.</Callout>;
+  return (
+    <div className="flex h-full min-h-[300px] flex-col gap-2">
+      <div className="text-xs text-muted">
+        Console session to <b>{target.device.name}</b> via {target.cable === 'usb-console' ? 'USB console' : 'RS-232 rollover cable'} · 9600 8N1 · console passwords (line con 0) apply
+      </div>
+      <Terminal deviceId={target.device.id} className="min-h-[280px] flex-1" />
+    </div>
+  );
+}
+
+function PoweredOff({ dev, onPhysical }: { dev: Device; onPhysical: () => void }) {
+  const mutate = useSim((s) => s.mutate);
+  const topo = useSim((s) => s.topo);
+  return (
+    <Callout tone="warn" title={`${dev.name} is powered off`}>
+      <p className="mb-2">{isIosDevice(dev) ? 'The console shows nothing' : 'The screen is dark'} while the device is off, and all its links are down.</p>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          variant="ok"
+          onClick={() => {
+            mutate((t) => powerOn(t, t.devices[dev.id]));
+            if (isIosDevice(dev)) getSession(topo, dev.id).afterReload();
+          }}
+        >
+          <Power size={14} /> Power on
+        </Button>
+        <Button size="sm" onClick={onPhysical}>
+          Open Physical view
+        </Button>
+      </div>
+    </Callout>
+  );
+}
+
+function Header({ dev, onClose, compact, headerProps, actions }: { dev: Device; onClose?: () => void; compact?: boolean; headerProps?: HTMLAttributes<HTMLDivElement>; actions?: ReactNode }) {
+  const topo = useSim((s) => s.topo);
+  const touch = useSim((s) => s.touch);
+  const removeDevice = useSim((s) => s.removeDevice);
+  const duplicateDevice = useSim((s) => s.duplicateDevice);
+  const renameDevice = useSim((s) => s.renameDevice);
+  const mission = useSim((s) => s.mission);
+  const toast = useApp((s) => s.toast);
+  const [name, setName] = useState(dev.name);
+  useEffect(() => setName(dev.name), [dev.name, dev.id]);
+  const rename = () => {
+    const err = renameDevice(dev.id, name);
+    if (err) toast(err, 'error');
+    setName(useSim.getState().topo.devices[dev.id]?.name ?? name.trim());
+  };
+  return (
+    <div {...headerProps} className={cx('flex items-center gap-2 border-b border-line px-3 py-2', headerProps?.className)}>
+      <DeviceIcon type={dev.type} size={compact ? 28 : 34} />
+      <div className="min-w-0 flex-1">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={rename}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          className="w-full rounded border border-transparent bg-transparent px-1 font-semibold outline-none hover:border-line focus:border-accent"
+          aria-label="Device name"
+          title={isIosDevice(dev) ? 'Display name. On IOS devices the "hostname" command also changes it.' : 'Rename device'}
+        />
+        <div className="truncate px-1 text-xs text-muted">
+          {template(dev.type).label} · {dev.model}
+        </div>
+      </div>
+      {!mission?.id?.startsWith('exam') && (
+        <>
+          <Button size="sm" variant="ghost" onClick={() => duplicateDevice(dev.id)} title="Duplicate device">
+            <Copy size={14} />
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => removeDevice(dev.id)} title="Delete device (Del)">
+            <Trash2 size={14} className="text-bad" />
+          </Button>
+        </>
+      )}
+      {actions}
+      {onClose && (
+        <Button size="sm" variant="ghost" onClick={onClose} title="Close">
+          <X size={16} />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ConfigTab({ dev }: { dev: Device }) {
+  if (isIosDevice(dev)) return <IosGui key={dev.id} dev={dev} />;
+  if (isHostType(dev.type)) return <HostConfig key={dev.id} dev={dev} />;
+  if (dev.type === 'wrouter') return <WRouterConfig key={dev.id} dev={dev} />;
+  if (dev.type === 'ap')
+    return (
+      <div className="space-y-3 text-sm">
+        <Callout tone="info">An autonomous access point bridges each SSID to a VLAN on its wired uplink (GigabitEthernet0). It has no IP routing; clients get addresses from the DHCP server of their VLAN.</Callout>
+        <SsidEditor key={dev.id} dev={dev} />
+      </div>
+    );
+  if (dev.type === 'internet') return <InternetConfig key={dev.id} dev={dev} />;
+  return <p className="text-sm text-muted">This device has no configurable settings.</p>;
+}
+
+function Browser({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const setSim = useSim((s) => s.setSim);
+  const touch = useSim((s) => s.touch);
+  const [url, setUrl] = useState('http://');
+  const [res, setRes] = useState<{ ok: boolean; body?: string; reason?: string } | null>(null);
+  const go = () => {
+    const r = httpGet(topo, dev.id, url);
+    setRes(r);
+    setSim({ title: `HTTP ${url} from ${dev.name}`, steps: r.steps, ok: r.ok });
+    touch();
+  };
+  return (
+    <div className="flex h-full min-h-[300px] flex-col gap-2">
+      <div className="flex gap-2">
+        <Globe size={18} className="mt-1.5 text-muted" />
+        <Input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} placeholder="http://192.168.1.10 or http://www.example.com" />
+        <Button variant="primary" onClick={go}>
+          Go
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-line bg-white">
+        {!res && <div className="p-4 text-sm text-gray-500">Enter a URL. Names are resolved with the PC's DNS server; the request is a simulated TCP connection to port 80/443.</div>}
+        {res && res.ok && <iframe title="page" sandbox="" srcDoc={res.body} className="h-full w-full" />}
+        {res && !res.ok && (
+          <div className="p-6 text-gray-800">
+            <h2 className="mb-2 text-lg font-semibold">This site can't be reached</h2>
+            <p className="text-sm">{res.reason}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const SHOW_IOS = [
+  'show ip interface brief',
+  'show running-config',
+  'show ip route',
+  'show interfaces status',
+  'show vlan brief',
+  'show interfaces trunk',
+  'show mac address-table',
+  'show arp',
+  'show spanning-tree',
+  'show etherchannel summary',
+  'show ip ospf neighbor',
+  'show ip protocols',
+  'show cdp neighbors',
+  'show access-lists',
+  'show ip nat translations',
+  'show ip dhcp binding',
+  'show port-security',
+  'show standby brief',
+  'show startup-config',
+  'show version',
+];
+
+function Info({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const version = useSim((s) => s.version);
+  const [cmd, setCmd] = useState(isIosDevice(dev) ? 'show ip interface brief' : 'ipconfig /all');
+  const st = getState(topo);
+  let output = '';
+  if (isIosDevice(dev) || isHostType(dev.type)) {
+    const s = new Session(topo, dev.id);
+    s.mode = 'priv';
+    const r = s.isPc ? s.input(cmd) : (() => {
+      const out: string[] = [];
+      s.execute(cmd, out);
+      return { text: out.join('\n') };
+    })();
+    output = r.text;
+  }
+  void version;
+  void getSession;
+  return (
+    <div className="space-y-3 text-sm">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-left text-muted">
+            <th className="py-1">Interface</th>
+            <th>Status</th>
+            <th>IP</th>
+            <th>Connected to</th>
+          </tr>
+        </thead>
+        <tbody>
+          {dev.interfaces.map((i) => {
+            const s = st.up.get(key(dev.id, i.name));
+            const link = st.links.find((l) => (l.a.device === dev.id && l.a.iface === i.name) || (l.b.device === dev.id && l.b.iface === i.name));
+            const peer = link ? (link.a.device === dev.id ? link.b : link.a) : null;
+            if (!link && i.kind === 'eth' && dev.interfaces.length > 8 && !i.ip) return null;
+            return (
+              <tr key={i.name} className="border-t border-line">
+                <td className="py-0.5 font-mono">{shortIfName(i.name)}</td>
+                <td>{s?.err ? <Badge tone="bad">err-disabled</Badge> : s?.proto ? <Badge tone="ok">up</Badge> : s?.admin === false ? <Badge>admin down</Badge> : <Badge tone="bad">down</Badge>}</td>
+                <td className="font-mono">{i.ip ? `${i.ip} ${i.mask}` : i.switchport ? (i.swMode === 'trunk' ? 'trunk' : `vlan ${i.accessVlan ?? 1}`) : ''}</td>
+                <td>{peer ? `${topo.devices[peer.device]?.name} ${shortIfName(peer.iface)}` : ''}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {dev.type === 'switch' && <p className="text-xs text-muted">Unused switch ports without a cable are hidden.</p>}
+      {(isIosDevice(dev) || isHostType(dev.type)) && (
+        <div>
+          <Select value={cmd} onChange={(e) => setCmd(e.target.value)} className="mb-2 w-full font-mono">
+            {(isIosDevice(dev) ? SHOW_IOS : ['ipconfig /all', 'arp -a']).map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </Select>
+          <pre className="max-h-[420px] overflow-auto rounded-md bg-term p-3 font-mono text-xs leading-snug text-termfg">{output || '(no output)'}</pre>
+        </div>
+      )}
+      {st.warnings.length > 0 && (
+        <Callout tone="warn" title="Simulator warnings">
+          <ul>
+            {st.warnings.slice(0, 8).map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+    </div>
+  );
+}

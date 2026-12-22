@@ -1,0 +1,53 @@
+# PacketShala privacy policy
+
+Last updated: 22 December 2026
+
+PacketShala is a networking practice app for Windows. This policy covers both editions: the one from the Microsoft Store and the one downloaded from GitHub.
+
+**In short:** PacketShala has no account, no advertising and no tracking. What you do in it stays on your computer. The one exception is the AI assistant, which is off until you set it up yourself.
+
+## What is stored on your computer
+
+- your projects, notes, lab and lesson progress, quiz results and practice time;
+- the name, goal and exam date, if you type them in Settings (they are optional);
+- your settings and the network you are working on;
+- if you use the AI assistant: your chat with it and the API key you entered;
+- a small log file with start times and errors.
+
+This is kept in PacketShala's data folder on your computer. *Settings > App & updates* shows where it is. The developer of PacketShala cannot see any of it.
+
+The API key is saved as plain text in the file `ai.json` in that folder. Do not give the folder to other people.
+
+## When PacketShala uses the internet
+
+**1. AI assistant (optional).** It works only after you choose a service, Google Gemini or Claude by Anthropic, and enter your own API key. Then PacketShala sends this from your computer straight to the service you chose, over an encrypted connection:
+
+- your question and the earlier messages of the same chat;
+- if *Include my network* is ticked: a text description of the network you are working on, with device names, addresses, cables and configurations, including any practice passwords typed into them. You can open this text in the chat to see exactly what was sent;
+- your API key, so that the service knows you; and, when you open the AI settings or press *Test connection*, a request for its list of models or a short test question.
+
+The developer of PacketShala does not receive this data. The service handles it under its own rules: [Google Privacy Policy](https://policies.google.com/privacy) and [Gemini API terms](https://ai.google.dev/gemini-api/terms), or [Anthropic Privacy Policy](https://www.anthropic.com/legal/privacy). On Gemini's free tier Google may use what you send to improve its products, so do not type personal information. Google allows only people aged 18 or older to use a Gemini API key.
+
+**2. Updates.** The Microsoft Store installs updates of the Store edition. The GitHub edition asks GitHub for the newest version only when you press *Check for updates*; GitHub then sees your internet address, as every website does ([GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement)).
+
+**3. Links and reports.** Links open in your web browser. *Report* under an AI answer and *Report a problem* open a page on GitHub. Nothing is sent until you send it there yourself, and reports on GitHub are public.
+
+PacketShala collects no usage statistics and shares nothing with advertisers. Its window is drawn by Microsoft Edge WebView2, a part of Windows, to which the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) applies.
+
+## Your choices
+
+- **See or copy your data:** *Settings > Local database & backup > Export backup*. The API key is not part of a backup.
+- **Stop using the AI assistant:** *Settings > AI assistant > Remove* deletes the key. Untick *Include my network* to send only your question. *New* clears the chat.
+- **Delete everything:** *Settings > Reset > Delete all data* deletes your progress, projects, notes, settings, chat and API key.
+- **Uninstall:** removing the Microsoft Store edition also deletes its data folder. For the GitHub edition, delete the folder `PacketShala-data` as well.
+- For data that you sent to Google or Anthropic, use the controls of your account there.
+
+## Children
+
+PacketShala does not ask for personal information and has no way to contact other people. The AI services have their own age limits (see above).
+
+## Changes and contact
+
+If this policy changes, the new text appears on this page with a new date. Its [history](https://github.com/packetshala/packetshala.github.io/commits/main/PRIVACY.md) is public.
+
+Questions: open an [issue on GitHub](https://github.com/packetshala/packetshala.github.io/issues). Please do not put personal information in it, because issues are public.

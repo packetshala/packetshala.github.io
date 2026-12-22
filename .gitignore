@@ -1,0 +1,22 @@
+backend/.venv/
+backend/data/*.db
+# AI assistant API key (stored locally, never committed)
+ai.json
+__pycache__/
+.pytest_cache/
+frontend/node_modules/
+*.log
+
+# build outputs (published as GitHub release files instead)
+frontend/dist/
+PacketShala.exe
+NetLab.exe
+PacketShala.new.exe
+PacketShala-update.bat
+*.zip
+PacketShala-data/
+build/
+backend/build/
+backend/dist/
+*.spec
+screenshots/

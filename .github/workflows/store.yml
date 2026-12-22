@@ -1,0 +1,150 @@
+# Build the Microsoft Store package of PacketShala (MSIX) and test it on a Windows computer of GitHub.
+#
+# How to use: GitHub > Actions > "Build the Microsoft Store package" > Run workflow. Open the finished
+# run, download "PacketShala-Store-package" under Artifacts, unzip it and upload the .msix file in
+# Partner Center (Packages). The Store signs it. See store/README.md.
+#
+# It also runs by itself when the files of the package change, as a test. Nothing is published.
+name: Build the Microsoft Store package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "store/**"
+      - ".github/workflows/store.yml"
+      - "backend/packetshala_launcher.py"
+      - "backend/app/desktop.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend tests and build
+        working-directory: frontend
+        shell: bash  # stops at the first command that fails (PowerShell would go on after a failed test)
+        run: |
+          npm ci
+          npx tsc -b
+          npx vitest run
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        run: python -m pip install --disable-pip-version-check -r backend/requirements-dev.txt pyinstaller==6.22.3 pywebview==6.2.1
+
+      - name: Backend tests
+        working-directory: backend
+        run: python -m pytest -q
+
+      # The same options as in release.yml, but a folder instead of one file (--onedir): it starts faster
+      # and does not unpack programs into the Temp folder, which the Store does not like.
+      - name: Build the app folder
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name PacketShala `
+            --icon backend/packaging/packetshala.ico --version-file backend/packaging/version_info.txt `
+            --paths backend --hidden-import app.main --hidden-import app.desktop --hidden-import app.assistant --hidden-import app.gemini --collect-submodules uvicorn `
+            --collect-submodules anthropic --collect-submodules httpx2 --collect-data anthropic `
+            --collect-all webview --collect-all clr_loader --collect-all pythonnet `
+            --add-data "frontend/dist;frontend/dist" `
+            --distpath dist-store --workpath build/store backend/packetshala_launcher.py
+          if ($LASTEXITCODE) { throw "PyInstaller failed" }
+
+      - name: Make the package
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1 -ExpandProperty DirectoryName
+          if (-not $sdk) { throw "The Windows SDK was not found" }
+          Write-Host "Windows SDK: $sdk"
+          # the manifest and the icons on their own first: makepri must not read the program files
+          python store/make_layout.py manifest build/icons
+          if ($LASTEXITCODE) { throw "make_layout.py failed" }
+          & "$sdk\makepri.exe" new /pr build\icons /cf store\priconfig.xml /mn build\icons\AppxManifest.xml /of build\resources.pri /o
+          if ($LASTEXITCODE) { throw "makepri failed" }
+          Copy-Item build\icons\* dist-store\PacketShala -Recurse -Force
+          Copy-Item build\resources.pri dist-store\PacketShala
+          $file = python store/make_layout.py filename
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          & "$sdk\makeappx.exe" pack /d dist-store\PacketShala /p "package\$file" /o
+          if ($LASTEXITCODE) { throw "makeappx failed" }
+          Get-Item "package\$file" | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PacketShala-Store-package
+          path: package/*.msix
+          if-no-files-found: error
+
+  test:
+    name: Install the package on Windows and test it
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PacketShala-Store-package
+          path: package
+      - shell: powershell
+        run: .\store\test_package.ps1 -Package (Get-Item package\*.msix).FullName -Out store-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-screenshots
+          path: store-test/*.png
+          if-no-files-found: ignore
+
+  # Microsoft's own checker; the Store runs similar tests. For information only: it is made for Windows 10/11,
+  # GitHub's computers run Windows Server. Known and harmless: "Blocked executables" (an optional test; it finds
+  # words like cmd and reg inside the files of Python) and the DPI warning (the window library turns DPI awareness
+  # on when it starts, which this test cannot see).
+  certification:
+    name: Windows App Certification Kit (for information)
+    needs: package
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PacketShala-Store-package
+          path: package
+      - shell: powershell
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $kit)) { Write-Host "The certification kit is not on this computer."; exit 0 }
+          $signed = .\store\sign_for_test.ps1 -Package (Get-Item package\*.msix).FullName -Out store-test
+          & $kit reset | Out-Null
+          & $kit test -appxpackagepath $signed -reportoutputpath "$PWD\store-test\certification.xml"
+          [xml]$r = Get-Content store-test\certification.xml
+          Write-Host "Overall: $($r.REPORT.OVERALL_RESULT)"
+          foreach ($q in $r.REPORT.REQUIREMENTS.REQUIREMENT) { foreach ($t in $q.TEST) { "{0,-8} {1}{2}" -f $t.RESULT.InnerText, $t.NAME, $(if ($t.OPTIONAL -eq "TRUE") { "  (optional)" }); $t.MESSAGES.MESSAGE | ForEach-Object { if ($_.TEXT) { "           $($_.TEXT)" } } } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: certification-report
+          path: store-test/certification.xml
+          if-no-files-found: ignore

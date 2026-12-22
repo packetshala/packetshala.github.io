@@ -1,0 +1,463 @@
+// IPv6 operational state: interface addresses (manual, EUI-64, link-local,
+// SLAAC from router advertisements), IPv6 routing tables (connected, local,
+// static, OSPFv3) and OSPFv3 adjacencies. Cached per topology revision.
+import type { Device, Iface, Ospf6Process, Topology } from './types';
+import { getState, type DerivedState } from './compute';
+import { findIface, isHostType, isL3Iface } from './devices';
+import { ipToInt } from './ip';
+import { key, l2Flood } from './l2';
+import { eui64, fmt6, inPrefix6, isLinkLocal, linkLocalFor, parse6, parseCidr6, prefix6 } from './ip6';
+
+export interface Addr6 {
+  addr: bigint;
+  len: number;
+  type: 'global' | 'link-local';
+  origin: 'manual' | 'eui-64' | 'slaac' | 'auto';
+}
+export interface NH6 {
+  ip?: bigint;
+  iface?: string;
+}
+export interface Route6 {
+  code: string;
+  prefix: bigint;
+  len: number;
+  ad: number;
+  metric: number;
+  nh: NH6[];
+}
+export interface Ospf6If {
+  iface: string;
+  area: number;
+  cost: number;
+  passive: boolean;
+  loopback: boolean;
+  serial: boolean;
+  prio: number;
+  hello: number;
+  dead: number;
+  ll: bigint;
+  role: 'DR' | 'BDR' | 'DROTHER' | 'P2P' | 'LOOP' | 'WAIT';
+  dr?: string;
+  bdr?: string;
+}
+export interface Ospf6Nbr {
+  rid: string;
+  prio: number;
+  state: string;
+  ll: bigint;
+  iface: string;
+  dev: string;
+  peerIface: string;
+}
+export interface Ospf6Dev {
+  pid: number;
+  rid?: string;
+  ifaces: Ospf6If[];
+  nbrs: Ospf6Nbr[];
+  problems: string[];
+}
+export interface State6 {
+  rev: number;
+  addrs: Map<string, Addr6[]>; // dev|iface
+  routes: Map<string, Route6[]>;
+  ospf: Map<string, Ospf6Dev>;
+  gw: Map<string, { ip: bigint; iface: string; from: 'static' | 'ra'; router?: string }>;
+  slaacFail: Map<string, string>; // host -> why SLAAC found nothing
+}
+
+const cache = new WeakMap<Topology, State6>();
+export function getState6(topo: Topology): State6 {
+  const c = cache.get(topo);
+  if (c && c.rev === topo.rev) return c;
+  const s = computeState6(topo);
+  cache.set(topo, s);
+  return s;
+}
+
+/** routers / L3 switches / firewalls forward IPv6 only with "ipv6 unicast-routing" */
+export function forwards6(d: Device): boolean {
+  return (d.type === 'router' || d.type === 'firewall' || d.type === 'l3switch') && !!d.ios?.ipv6Routing;
+}
+
+/** the NIC an end host uses for IPv6 */
+export function hostNic6(d: Device): Iface | undefined {
+  if (!isHostType(d.type)) return undefined;
+  if (!d.host || !d.host.ipv6Mode || d.host.ipv6Mode === 'off') return undefined;
+  return (d.wifi?.ssid && d.interfaces.find((i) => i.kind === 'wireless')) || d.interfaces.find((i) => i.kind === 'eth') || d.interfaces[0];
+}
+
+export function v6Enabled(d: Device, i: Iface): boolean {
+  if (isHostType(d.type)) return hostNic6(d)?.name === i.name;
+  if (!d.ios || !isL3Iface(d, i)) return false;
+  return !!(i.ipv6?.length || i.ipv6Enable || i.ipv6Autoconfig || i.ospf6);
+}
+
+/** a stable MAC for interfaces that have none (serial, loopback): IOS uses the first Ethernet MAC */
+function macFor(d: Device, i: Iface): string {
+  if (i.mac && i.kind !== 'loopback' && i.kind !== 'serial') return i.mac;
+  return d.interfaces.find((x) => x.mac && x.kind === 'eth')?.mac || i.mac || '0000.0000.0001';
+}
+
+export function upAt(st: DerivedState, d: Device, i: Iface) {
+  return !!st.up.get(key(d.id, i.name))?.proto;
+}
+
+export function addrsOf(s6: State6, d: Device, ifn: string): Addr6[] {
+  return s6.addrs.get(key(d.id, ifn)) || [];
+}
+export function linkLocalOf(s6: State6, d: Device, ifn: string): bigint | undefined {
+  return addrsOf(s6, d, ifn).find((a) => a.type === 'link-local')?.addr;
+}
+export function globalsOf(s6: State6, d: Device, ifn: string): Addr6[] {
+  return addrsOf(s6, d, ifn).filter((a) => a.type === 'global');
+}
+
+/** all IPv6 addresses owned by a device on up interfaces */
+export function owned6(topo: Topology, d: Device): bigint[] {
+  const st = getState(topo);
+  const s6 = getState6(topo);
+  const out: bigint[] = [];
+  for (const i of d.interfaces) if (upAt(st, d, i)) for (const a of addrsOf(s6, d, i.name)) out.push(a.addr);
+  return out;
+}
+
+/** parse one "ipv6 address" config line */
+export function parseIfAddr(line: string, mac: string): Addr6 | null {
+  const [a, flag] = line.trim().split(/\s+/);
+  if (flag?.toLowerCase() === 'link-local') {
+    const n = parse6(a);
+    return n === null ? null : { addr: n, len: 64, type: 'link-local', origin: 'manual' };
+  }
+  const c = parseCidr6(a);
+  if (!c) return null;
+  if (flag?.toLowerCase() === 'eui-64') return { addr: prefix6(c.addr, c.len) | eui64(mac), len: c.len, type: 'global', origin: 'eui-64' };
+  return { addr: c.addr, len: c.len, type: isLinkLocal(c.addr) ? 'link-local' : 'global', origin: 'manual' };
+}
+
+function computeState6(topo: Topology): State6 {
+  const st = getState(topo);
+  const s6: State6 = { rev: topo.rev, addrs: new Map(), routes: new Map(), ospf: new Map(), gw: new Map(), slaacFail: new Map() };
+  const devs = Object.values(topo.devices);
+
+  // 1. manual / EUI-64 / link-local addresses
+  for (const d of devs) {
+    for (const i of d.interfaces) {
+      if (!v6Enabled(d, i)) continue;
+      const mac = macFor(d, i);
+      const list: Addr6[] = [];
+      if (isHostType(d.type)) {
+        if (d.host!.ipv6Mode === 'static' && d.host!.ipv6) {
+          const c = parseCidr6(d.host!.ipv6);
+          if (c) list.push({ addr: c.addr, len: c.len, type: 'global', origin: 'manual' });
+        }
+      } else for (const line of i.ipv6 || []) {
+        const a = parseIfAddr(line, mac);
+        if (a) list.push(a);
+      }
+      if (!list.some((a) => a.type === 'link-local')) list.unshift({ addr: linkLocalFor(mac), len: 64, type: 'link-local', origin: 'auto' });
+      s6.addrs.set(key(d.id, i.name), list);
+    }
+  }
+
+  // 2. SLAAC from router advertisements (hosts in auto mode, router "ipv6 address autoconfig")
+  for (const d of devs) {
+    for (const i of d.interfaces) {
+      const auto = isHostType(d.type) ? d.host?.ipv6Mode === 'auto' && hostNic6(d)?.name === i.name : !!i.ipv6Autoconfig && v6Enabled(d, i);
+      if (!auto || !upAt(st, d, i)) {
+        if (auto) s6.slaacFail.set(d.id, `${i.name} is down`);
+        continue;
+      }
+      const ra = findRouterAdvert(topo, st, s6, d, i);
+      if (!ra) {
+        if (isHostType(d.type)) s6.slaacFail.set(d.id, 'no router advertisement received: no router with "ipv6 unicast-routing" and a /64 IPv6 address on this LAN');
+        continue;
+      }
+      const list = s6.addrs.get(key(d.id, i.name))!;
+      for (const p of ra.prefixes) list.push({ addr: p | eui64(macFor(d, i)), len: 64, type: 'global', origin: 'slaac' });
+      if (isHostType(d.type)) s6.gw.set(d.id, { ip: ra.ll, iface: i.name, from: 'ra', router: ra.router });
+    }
+  }
+  for (const d of devs) {
+    if (!isHostType(d.type) || d.host?.ipv6Mode !== 'static') continue;
+    const nic = hostNic6(d);
+    const g = parse6(d.host.ipv6Gateway);
+    if (nic && g !== null) s6.gw.set(d.id, { ip: g, iface: nic.name, from: 'static' });
+  }
+
+  // 3. connected + static routes, then OSPFv3
+  for (const d of devs) if (d.ios) s6.routes.set(d.id, baseRoutes(d, st, s6, []));
+  computeOspf6(topo, st, s6);
+  for (const d of devs) {
+    if (!d.ios) continue;
+    const o = s6.ospf.get(d.id);
+    s6.routes.set(d.id, baseRoutes(d, st, s6, o ? ospfRoutes.get(d.id) || [] : []));
+  }
+  ospfRoutes.clear();
+  return s6;
+}
+
+function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Device, i: Iface): { prefixes: bigint[]; ll: bigint; router: string } | null {
+  if (i.kind === 'serial' || i.kind === 'loopback') return null;
+  const fl = l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' });
+  for (const e of fl.endpoints) {
+    const rd = topo.devices[e.device];
+    if (!rd || !forwards6(rd)) continue;
+    const ri = findIface(rd, e.iface);
+    if (!ri || !upAt(st, rd, ri)) continue;
+    const g = (s6.addrs.get(key(rd.id, ri.name)) || []).filter((a) => a.type === 'global' && a.len === 64 && a.origin !== 'slaac');
+    const ll = linkLocalOf(s6, rd, ri.name);
+    if (!g.length || ll === undefined) continue;
+    return { prefixes: [...new Set(g.map((a) => prefix6(a.addr, 64)))], ll, router: rd.name };
+  }
+  return null;
+}
+
+export function lpm6(routes: Route6[], ip: bigint, exclude?: Route6): Route6 | undefined {
+  let best: Route6 | undefined;
+  for (const r of routes) {
+    if (r === exclude || r.code === 'L' && r.len === 8 && r.nh[0]?.iface === 'Null0') continue;
+    if (!inPrefix6(ip, r.prefix, r.len)) continue;
+    if (!best || r.len > best.len || (r.len === best.len && r.ad < best.ad)) best = r;
+  }
+  return best;
+}
+
+function baseRoutes(d: Device, st: DerivedState, s6: State6, dyn: Route6[]): Route6[] {
+  const conn: Route6[] = [];
+  for (const i of d.interfaces) {
+    if (!upAt(st, d, i)) continue;
+    for (const a of globalsOf(s6, d, i.name)) {
+      const p = prefix6(a.addr, a.len);
+      if (!conn.some((r) => r.code === 'C' && r.prefix === p && r.len === a.len)) conn.push({ code: 'C', prefix: p, len: a.len, ad: 0, metric: 0, nh: [{ iface: i.name }] });
+      conn.push({ code: 'L', prefix: a.addr, len: 128, ad: 0, metric: 0, nh: [{ iface: i.name }] });
+    }
+  }
+  const pool = [...conn, ...dyn];
+  const statics: Route6[] = [];
+  for (const s of d.ios?.ipv6Routes || []) {
+    const p = parse6(s.prefix);
+    if (p === null) continue;
+    const nh: NH6 = {};
+    let ok = false;
+    const nhip = parse6(s.nextHop);
+    if (s.iface) {
+      const i = findIface(d, s.iface);
+      ok = !!i && upAt(st, d, i);
+      nh.iface = s.iface;
+      if (nhip !== null) nh.ip = nhip;
+    } else if (nhip !== null && !isLinkLocal(nhip)) {
+      const r = lpm6(pool, nhip);
+      ok = !!r && !(r.prefix === prefix6(p, s.len) && r.len === s.len);
+      nh.ip = nhip;
+    }
+    if (!ok) continue;
+    statics.push({ code: 'S', prefix: prefix6(p, s.len), len: s.len, ad: s.ad, metric: 0, nh: [nh] });
+  }
+  const byPrefix = new Map<string, Route6[]>();
+  for (const r of [...conn, ...statics, ...dyn]) {
+    const k = `${r.prefix}/${r.len}`;
+    if (!byPrefix.has(k)) byPrefix.set(k, []);
+    byPrefix.get(k)!.push(r);
+  }
+  const out: Route6[] = [];
+  for (const list of byPrefix.values()) {
+    const c = list.filter((r) => r.code === 'C' || r.code === 'L');
+    if (c.length) {
+      out.push(...c);
+      continue;
+    }
+    const minAd = Math.min(...list.map((r) => r.ad));
+    const w = list.filter((r) => r.ad === minAd);
+    out.push(w.length === 1 ? w[0] : { ...w[0], nh: w.flatMap((r) => r.nh) });
+  }
+  out.push({ code: 'L', prefix: parse6('ff00::')!, len: 8, ad: 0, metric: 0, nh: [{ iface: 'Null0' }] });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// OSPFv3
+// ---------------------------------------------------------------------------
+const ospfRoutes = new Map<string, Route6[]>();
+
+export function ospf6Cost(i: Iface): number {
+  if (i.ospf6Cost) return i.ospf6Cost;
+  if (i.kind === 'loopback') return 1;
+  return Math.max(1, Math.floor(100000 / Math.max(i.bandwidth, 1)));
+}
+
+export function ospf6Proc(d: Device): Ospf6Process | undefined {
+  return d.ios?.ospf6?.[0];
+}
+
+function computeOspf6(topo: Topology, st: DerivedState, s6: State6) {
+  const devs = Object.values(topo.devices).filter((d) => d.ios && (ospf6Proc(d) || d.interfaces.some((i) => i.ospf6)));
+  for (const d of devs) {
+    const proc = ospf6Proc(d);
+    const od: Ospf6Dev = { pid: proc?.pid ?? d.interfaces.find((i) => i.ospf6)!.ospf6!.pid, ifaces: [], nbrs: [], problems: [] };
+    s6.ospf.set(d.id, od);
+    if (!d.ios!.ipv6Routing) {
+      od.problems.push('% OSPFv3: IPv6 routing is not enabled - configure "ipv6 unicast-routing"');
+      continue;
+    }
+    for (const i of d.interfaces) {
+      if (!i.ospf6 || !v6Enabled(d, i) || !upAt(st, d, i)) continue;
+      const ll = linkLocalOf(s6, d, i.name);
+      if (ll === undefined) continue;
+      const listed = proc?.passive.includes(i.name);
+      const passive = proc?.passiveDefault ? !listed : !!listed;
+      od.ifaces.push({
+        iface: i.name,
+        area: i.ospf6.area,
+        cost: ospf6Cost(i),
+        passive,
+        loopback: i.kind === 'loopback',
+        serial: i.kind === 'serial',
+        prio: i.ospf6Priority ?? 1,
+        hello: i.ospf6Hello ?? 10,
+        dead: i.ospf6Dead ?? (i.ospf6Hello ? i.ospf6Hello * 4 : 40),
+        ll,
+        role: i.kind === 'loopback' ? 'LOOP' : i.kind === 'serial' ? 'P2P' : 'WAIT',
+      });
+    }
+    if (proc?.routerId) od.rid = proc.routerId;
+    else {
+      const pickMax = (l: string[]) => l.sort((a, b) => ipToInt(b) - ipToInt(a))[0];
+      const loops = d.interfaces.filter((i) => i.kind === 'loopback' && i.ip && !i.shutdown).map((i) => i.ip!);
+      od.rid = loops.length ? pickMax(loops) : pickMax(d.interfaces.filter((i) => i.ip && upAt(st, d, i)).map((i) => i.ip!));
+    }
+    if (!od.rid) od.problems.push('%OSPFv3-4-NORTRID: OSPFv3 process could not pick a router-id, please configure manually ("router-id x.x.x.x" under "ipv6 router ospf")');
+  }
+  const rids = new Map<string, string>();
+  for (const [id, od] of s6.ospf) {
+    if (!od.rid) continue;
+    if (rids.has(od.rid)) {
+      od.problems.push(`%OSPFv3-4-DUP_RTRID: duplicate router-id ${od.rid} also used by ${topo.devices[rids.get(od.rid)!].name}`);
+      s6.ospf.get(rids.get(od.rid)!)!.problems.push(`%OSPFv3-4-DUP_RTRID: duplicate router-id ${od.rid} also used by ${topo.devices[id].name}`);
+    }
+    rids.set(od.rid, id);
+  }
+  // neighbours
+  for (const d of devs) {
+    const od = s6.ospf.get(d.id)!;
+    if (!od.rid) continue;
+    for (const oi of od.ifaces) {
+      if (oi.passive || oi.loopback) continue;
+      const ifc = findIface(d, oi.iface)!;
+      const cands: { dev: Device; iface: string }[] = [];
+      if (oi.serial) {
+        for (const l of st.byEnd.get(key(d.id, oi.iface)) || []) {
+          const e = l.a.device === d.id && l.a.iface === oi.iface ? l.b : l.a;
+          if (topo.devices[e.device]) cands.push({ dev: topo.devices[e.device], iface: e.iface });
+        }
+      } else for (const e of l2Flood(topo, st, d.id, oi.iface, { srcMac: ifc.mac, kind: 'ospf' }).endpoints) cands.push({ dev: topo.devices[e.device], iface: e.iface });
+      for (const c of cands) {
+        const pod = s6.ospf.get(c.dev.id);
+        if (!pod || !pod.rid || c.dev.id === d.id) continue;
+        const pi = pod.ifaces.find((x) => x.iface === c.iface);
+        if (!pi || pi.passive) continue;
+        const tag = `${d.name} ${oi.iface} <-> ${c.dev.name} ${c.iface}`;
+        if (oi.area !== pi.area) {
+          od.problems.push(`${tag}: OSPFv3 area mismatch (area ${oi.area} vs area ${pi.area})`);
+          continue;
+        }
+        if (oi.hello !== pi.hello || oi.dead !== pi.dead) {
+          od.problems.push(`${tag}: OSPFv3 hello/dead timer mismatch (${oi.hello}/${oi.dead} vs ${pi.hello}/${pi.dead})`);
+          continue;
+        }
+        if (od.rid === pod.rid) continue;
+        od.nbrs.push({ rid: pod.rid, prio: pi.prio, state: '', ll: pi.ll, iface: oi.iface, dev: c.dev.id, peerIface: c.iface });
+      }
+    }
+  }
+  // DR / BDR (elected by priority, then router-id)
+  for (const d of devs) {
+    const od = s6.ospf.get(d.id)!;
+    for (const oi of od.ifaces) {
+      if (oi.loopback || oi.passive) continue;
+      const nb = od.nbrs.filter((n) => n.iface === oi.iface);
+      if (oi.serial) {
+        for (const n of nb) n.state = 'FULL/  -';
+        continue;
+      }
+      const parts = [{ rid: od.rid!, prio: oi.prio, self: true }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, self: false }))];
+      const elig = parts.filter((p) => p.prio > 0).sort((a, b) => b.prio - a.prio || ipToInt(b.rid) - ipToInt(a.rid));
+      const dr = elig[0];
+      const bdr = elig[1];
+      oi.dr = dr?.rid;
+      oi.bdr = bdr?.rid;
+      oi.role = !nb.length ? 'DR' : dr?.self ? 'DR' : bdr?.self ? 'BDR' : 'DROTHER';
+      for (const n of nb) {
+        const nRole = dr && n.rid === dr.rid ? 'DR' : bdr && n.rid === bdr.rid ? 'BDR' : 'DROTHER';
+        const full = oi.role === 'DR' || oi.role === 'BDR' || nRole !== 'DROTHER';
+        n.state = `${full ? 'FULL' : '2WAY'}/${nRole}`;
+      }
+    }
+  }
+  // SPF
+  type Pref = { prefix: bigint; len: number; cost: number; area: number; dev: string };
+  const prefixes: Pref[] = [];
+  const originators: string[] = [];
+  for (const d of devs) {
+    const od = s6.ospf.get(d.id)!;
+    if (!od.rid) continue;
+    for (const oi of od.ifaces)
+      for (const a of globalsOf(s6, d, oi.iface)) {
+        if (oi.loopback) prefixes.push({ prefix: a.addr, len: 128, cost: oi.cost, area: oi.area, dev: d.id });
+        else prefixes.push({ prefix: prefix6(a.addr, a.len), len: a.len, cost: oi.cost, area: oi.area, dev: d.id });
+      }
+    const proc = ospf6Proc(d);
+    if (proc?.defaultOriginate && (proc.defaultAlways || (s6.routes.get(d.id) || []).some((r) => r.len === 0))) originators.push(d.id);
+  }
+  for (const d of devs) {
+    const od = s6.ospf.get(d.id)!;
+    if (!od.rid) continue;
+    const areas = new Set(od.ifaces.map((i) => i.area));
+    const dist = new Map<string, number>([[d.id, 0]]);
+    const first = new Map<string, NH6[]>([[d.id, []]]);
+    const done = new Set<string>();
+    for (;;) {
+      let u: string | null = null;
+      for (const [k, v] of dist) if (!done.has(k) && (u === null || v < dist.get(u)!)) u = k;
+      if (u === null) break;
+      done.add(u);
+      const uod = s6.ospf.get(u)!;
+      for (const n of uod.nbrs) {
+        if (!s6.ospf.get(n.dev)?.nbrs.some((x) => x.dev === u && x.peerIface === n.iface)) continue;
+        const nd = dist.get(u)! + uod.ifaces.find((x) => x.iface === n.iface)!.cost;
+        const hops = u === d.id ? [{ ip: n.ll, iface: n.iface }] : first.get(u)!;
+        const cur = dist.get(n.dev);
+        if (cur === undefined || nd < cur) {
+          dist.set(n.dev, nd);
+          first.set(n.dev, hops);
+        } else if (nd === cur && !done.has(n.dev)) {
+          const merged = [...first.get(n.dev)!];
+          for (const h of hops) if (!merged.some((m) => m.ip === h.ip && m.iface === h.iface)) merged.push(h);
+          first.set(n.dev, merged);
+        }
+      }
+    }
+    const connected = new Set((s6.routes.get(d.id) || []).filter((r) => r.code === 'C' || r.code === 'L').map((r) => `${r.prefix}/${r.len}`));
+    const best = new Map<string, Route6>();
+    for (const p of prefixes) {
+      if (p.dev === d.id) continue;
+      const k = `${p.prefix}/${p.len}`;
+      if (connected.has(k)) continue;
+      const dd = dist.get(p.dev);
+      if (dd === undefined) continue;
+      const metric = dd + p.cost;
+      const cur = best.get(k);
+      if (!cur || metric < cur.metric) best.set(k, { code: areas.has(p.area) ? 'O' : 'OI', prefix: p.prefix, len: p.len, ad: 110, metric, nh: [...first.get(p.dev)!] });
+      else if (metric === cur.metric) for (const h of first.get(p.dev)!) if (!cur.nh.some((x) => x.ip === h.ip)) cur.nh.push(h);
+    }
+    if (!originators.includes(d.id)) {
+      const reach = originators.filter((o) => dist.has(o)).sort((a, b) => dist.get(a)! - dist.get(b)!);
+      if (reach.length) best.set('0/0', { code: 'OE2', prefix: 0n, len: 0, ad: 110, metric: 1, nh: [...first.get(reach[0])!] });
+    }
+    ospfRoutes.set(d.id, [...best.values()]);
+  }
+}
+
+export function routeText6(r: Route6): string {
+  return `${fmt6(r.prefix)}/${r.len}`;
+}

@@ -1,0 +1,337 @@
+import { defaultHw, hasHardware, hwModel, hardwarePorts, portsDriven, type HwState } from './hardware';
+import type { Device, DeviceType, Iface, IfaceKind, IosConfig, Runtime, ServerServices, Topology } from './types';
+
+export interface DeviceTemplate {
+  type: DeviceType;
+  label: string;
+  model: string;
+  prefix: string; // default name prefix
+  ios: boolean; // has Cisco-style CLI
+  description: string;
+}
+
+export const DEVICE_TEMPLATES: DeviceTemplate[] = [
+  { type: 'router', label: 'Router', model: 'Cisco 2911 (default) - 9 models', prefix: 'Router', ios: true, description: 'Default 2911: 3x GigabitEthernet + HWIC-2T (2x Serial). Choose other models (2621XM ... Catalyst 8200) and add WIC/HWIC/NIM modules in the Physical tab. Routing, NAT, DHCP, ACL, OSPF.' },
+  { type: 'switch', label: 'L2 Switch', model: 'Catalyst 2960-24TT (default) - 5 models', prefix: 'Switch', ios: true, description: 'Default 2960-24TT: 24x FastEthernet + 2x GigabitEthernet. Other models from 2950 to Catalyst 9200. VLANs, trunks, STP, port-security.' },
+  { type: 'l3switch', label: 'L3 Switch', model: 'Catalyst 3650-24PS (default) - 3 models', prefix: 'MLS', ios: true, description: 'Default 3650-24PS: 24x GigabitEthernet + 4x SFP uplinks. Also 3560 and Catalyst 9300. SVIs, routed ports, ip routing.' },
+  { type: 'pc', label: 'PC', model: 'PC', prefix: 'PC', ios: false, description: 'Desktop with one Ethernet NIC.' },
+  { type: 'laptop', label: 'Laptop', model: 'Laptop', prefix: 'Laptop', ios: false, description: 'Ethernet NIC + wireless NIC.' },
+  { type: 'server', label: 'Server', model: 'Server', prefix: 'Server', ios: false, description: 'DHCP, DNS, HTTP, FTP, TFTP, NTP, Syslog services.' },
+  { type: 'printer', label: 'Printer', model: 'Network Printer', prefix: 'Printer', ios: false, description: 'Network printer (end host).' },
+  { type: 'ipcam', label: 'IP Camera', model: 'CCTV IP Camera', prefix: 'Camera', ios: false, description: 'CCTV camera (end host).' },
+  { type: 'firewall', label: 'Firewall', model: 'NL-FW (simplified zone firewall)', prefix: 'Firewall', ios: true, description: 'IOS-style CLI + zone/security-level rule table, stateful.' },
+  { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
+  { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
+  { type: 'cloud', label: 'Cloud (WAN)', model: 'Carrier Ethernet Cloud', prefix: 'Cloud', ios: false, description: 'Transparent layer-2 WAN cloud (passes frames unchanged).' },
+  { type: 'internet', label: 'Internet', model: 'Internet (ISP edge)', prefix: 'Internet', ios: false, description: 'Simulated Internet with public hosts (8.8.8.8, www.example.com).' },
+];
+
+export function template(type: DeviceType): DeviceTemplate {
+  return DEVICE_TEMPLATES.find((t) => t.type === type)!;
+}
+
+export function isIosDevice(d: Device | DeviceType): boolean {
+  const t = typeof d === 'string' ? d : d.type;
+  return t === 'router' || t === 'switch' || t === 'l3switch' || t === 'firewall';
+}
+export function isSwitchType(t: DeviceType) {
+  return t === 'switch' || t === 'l3switch';
+}
+export function isHostType(t: DeviceType) {
+  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam';
+}
+export function isRouterLike(t: DeviceType) {
+  return t === 'router' || t === 'firewall' || t === 'wrouter';
+}
+
+export function defaultIos(type: DeviceType): IosConfig {
+  return {
+    servicePwdEnc: false,
+    domainLookup: true,
+    users: [],
+    lineCon: { login: 'none', transport: 'none' },
+    lineVty: { login: 'login', transport: 'all' },
+    ipRouting: type === 'router' || type === 'firewall' || type === 'wrouter',
+    staticRoutes: [],
+    ospf: [],
+    vlans: isSwitchType(type) ? { 1: { name: 'default' } } : {},
+    stpMode: 'pvst',
+    stpPriority: {},
+    dhcpPools: [],
+    dhcpExcluded: [],
+    dhcpSnooping: false,
+    dhcpSnoopingVlans: [],
+    arpInspectionVlans: [],
+    acls: {},
+    nat: { statics: [], dynamics: [], pools: {} },
+    hosts: {},
+    nameServers: [],
+    ntpServers: [],
+    loggingHosts: [],
+    snmpCommunities: [],
+    cdpRun: true,
+    lldpRun: false,
+    ipv6Routing: false,
+    aaaNewModel: false,
+    extraLines: [],
+  };
+}
+
+export function emptyRuntime(): Runtime {
+  return { arp: [], mac: [], nat: [], leases: [], snoopBindings: [], log: [], natPortCounter: 1024 };
+}
+
+export function defaultServices(): ServerServices {
+  return {
+    dhcp: { enabled: false, pools: [] },
+    dns: { enabled: false, records: [] },
+    http: {
+      enabled: true,
+      https: true,
+      page: '<h1>PacketShala Web Server</h1><p>It works! This page is served by a simulated HTTP service.</p>',
+    },
+    ftp: { enabled: false, users: [{ name: 'cisco', password: 'cisco' }] },
+    tftp: { enabled: false, files: [] },
+    ntp: { enabled: false },
+    syslog: { enabled: false, logs: [] },
+  };
+}
+
+let macSeed = Math.floor(Math.random() * 0xffff);
+export function genMac(topo: Topology): string {
+  topo.counter = (topo.counter || 0) + 1;
+  const n = (macSeed * 7919 + topo.counter * 104729) >>> 0;
+  const h = (x: number) => (x & 0xffff).toString(16).padStart(4, '0');
+  return `00${(0xa0 + (topo.counter % 0x50)).toString(16)}.${h(n >>> 8)}.${h(n * 31 + topo.counter)}`.toLowerCase();
+}
+export function setMacSeed(s: number) {
+  macSeed = s;
+}
+
+function mkIface(topo: Topology, name: string, kind: IfaceKind, bw: number, extra: Partial<Iface> = {}): Iface {
+  return { name, kind, bandwidth: bw, mac: genMac(topo), shutdown: false, ...extra };
+}
+
+function switchPort(topo: Topology, name: string, bw: number): Iface {
+  return mkIface(topo, name, 'eth', bw, {
+    switchport: true,
+    swMode: 'dynamic auto',
+    accessVlan: 1,
+    nativeVlan: 1,
+    allowedVlans: 'all',
+  });
+}
+
+/** Factory for a fresh port of a device type (used when hardware adds ports). */
+export function ifaceMaker(topo: Topology, type: DeviceType) {
+  return (name: string, kind: 'eth' | 'serial', bw: number): Iface =>
+    isSwitchType(type) ? switchPort(topo, name, bw) : mkIface(topo, name, kind, bw, { shutdown: type === 'router' || type === 'firewall' });
+}
+
+export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState | null): Iface[] {
+  const list: Iface[] = [];
+  if (portsDriven(type)) {
+    const make = ifaceMaker(topo, type);
+    for (const p of hardwarePorts(hw ?? defaultHw(type))) if (p.kind !== 'wireless' && p.simulated !== false) list.push(make(p.name, p.kind, p.bw));
+    if (isSwitchType(type)) list.push(mkIface(topo, 'Vlan1', 'vlan', 1000000, { vlanId: 1, shutdown: true }));
+    return list;
+  }
+  switch (type) {
+    case 'firewall':
+      for (let i = 0; i < 4; i++) list.push(mkIface(topo, `GigabitEthernet0/${i}`, 'eth', 1000000, { shutdown: true }));
+      break;
+    case 'pc':
+    case 'server':
+    case 'printer':
+    case 'ipcam':
+      list.push(mkIface(topo, 'FastEthernet0', 'eth', 100000));
+      break;
+    case 'laptop':
+      list.push(mkIface(topo, 'FastEthernet0', 'eth', 100000));
+      list.push(mkIface(topo, 'Wireless0', 'wireless', 54000));
+      break;
+    case 'wrouter':
+      list.push(mkIface(topo, 'Internet', 'eth', 100000));
+      for (let i = 1; i <= 4; i++) {
+        const p = switchPort(topo, `Ethernet${i}`, 100000);
+        p.swMode = 'access';
+        list.push(p);
+      }
+      {
+        const w = switchPort(topo, 'Wireless', 54000);
+        w.kind = 'wireless';
+        w.swMode = 'access';
+        list.push(w);
+      }
+      list.push(mkIface(topo, 'LAN', 'vlan', 1000000, { vlanId: 1 }));
+      break;
+    case 'ap':
+      list.push(mkIface(topo, 'GigabitEthernet0', 'eth', 1000000));
+      list.push(mkIface(topo, 'Radio0', 'wireless', 54000));
+      break;
+    case 'cloud':
+      for (let i = 0; i < 6; i++) list.push(mkIface(topo, `Ethernet${i}`, 'eth', 1000000));
+      break;
+    case 'internet':
+      for (let i = 0; i < 2; i++) list.push(mkIface(topo, `Ethernet${i}`, 'eth', 1000000));
+      break;
+  }
+  return list;
+}
+
+export function nextName(topo: Topology, type: DeviceType): string {
+  const prefix = template(type).prefix;
+  let i = 0;
+  const names = new Set(Object.values(topo.devices).map((d) => d.name.toLowerCase()));
+  while (names.has(`${prefix}${i}`.toLowerCase())) i++;
+  return `${prefix}${i}`;
+}
+
+export function newId(topo: Topology, prefix = 'd'): string {
+  topo.counter = (topo.counter || 0) + 1;
+  return `${prefix}${topo.counter}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createDevice(topo: Topology, type: DeviceType, opts: { id?: string; name?: string; x?: number; y?: number; model?: string } = {}): Device {
+  const t = template(type);
+  const hw = hasHardware(type) ? defaultHw(type, opts.model) : undefined;
+  const d: Device = {
+    id: opts.id || newId(topo),
+    type,
+    name: opts.name || nextName(topo, type),
+    model: hw ? hwModel(hw.model)!.name : t.model,
+    x: opts.x ?? 100,
+    y: opts.y ?? 100,
+    interfaces: buildInterfaces(topo, type, hw),
+    runtime: emptyRuntime(),
+  };
+  if (hw) d.hw = hw;
+  if (isIosDevice(type)) {
+    d.ios = defaultIos(type);
+    d.startup = null;
+  }
+  if (isHostType(type)) d.host = { dhcp: false };
+  if (type === 'laptop') d.wifi = {};
+  if (type === 'server') d.services = defaultServices();
+  if (type === 'firewall') {
+    d.firewall = { rules: [] };
+  }
+  if (type === 'ap') {
+    d.ssids = [{ ssid: 'PacketShala-WiFi', security: 'wpa2-psk', password: 'packetshala123', vlan: 1 }];
+    d.apNativeVlan = 1;
+  }
+  if (type === 'wrouter') {
+    d.ios = defaultIos(type);
+    d.ios.ipRouting = true;
+    d.ssids = [{ ssid: 'Home-WiFi', security: 'wpa2-psk', password: 'packetshala123', vlan: 1 }];
+    d.wrouter = {
+      wanMode: 'static',
+      lanIp: '192.168.0.1',
+      lanMask: '255.255.255.0',
+      dhcpEnabled: true,
+      dhcpStart: '192.168.0.100',
+      dhcpMax: 50,
+      dns: '8.8.8.8',
+    };
+  }
+  if (type === 'internet') {
+    d.publicHosts = [
+      { ip: '8.8.8.8', name: 'dns.google', services: ['dns', 'icmp'] },
+      { ip: '1.1.1.1', name: 'one.one.one.one', services: ['dns', 'icmp'] },
+      { ip: '93.184.216.34', name: 'www.example.com', services: ['http', 'icmp'] },
+      { ip: '142.250.190.14', name: 'www.google.com', services: ['http', 'icmp'] },
+    ];
+    d.interfaces[0].ip = '203.0.113.1';
+    d.interfaces[0].mask = '255.255.255.252';
+    d.interfaces[1].ip = '198.51.100.1';
+    d.interfaces[1].mask = '255.255.255.252';
+  }
+  return d;
+}
+
+// ---------------------------------------------------------------------------
+// Interface names
+// ---------------------------------------------------------------------------
+export const IFACE_TYPES = [
+  'GigabitEthernet',
+  'FastEthernet',
+  'Ethernet',
+  'Serial',
+  'Loopback',
+  'Vlan',
+  'Port-channel',
+  'Port', // Sophos-style "Port1"; only the full word matches, so "po1" stays Port-channel1
+];
+
+export function shortIfName(name: string): string {
+  return name
+    .replace(/^GigabitEthernet/, 'Gi')
+    .replace(/^FastEthernet/, 'Fa')
+    .replace(/^Ethernet(?=\d)/, 'Eth')
+    .replace(/^Serial/, 'Se')
+    .replace(/^Loopback/, 'Lo')
+    .replace(/^Port-channel/, 'Po')
+    .replace(/^Wireless/, 'Wl');
+}
+
+/** match an interface-type prefix ("g", "gig", "fa") to a canonical type name */
+export function matchIfaceType(word: string): string[] {
+  const w = word.toLowerCase();
+  return IFACE_TYPES.filter((t) => (t === 'Port' ? w === 'port' : t.toLowerCase().startsWith(w)));
+}
+
+/** Normalise "g0/0", "Gi0/0.10", "gigabitethernet 0/0", "vlan10", "po1" -> canonical name. */
+export function normalizeIfName(input: string): string | null {
+  const s = input.replace(/\s+/g, '');
+  const m = /^([a-zA-Z-]+)(\d[\d/.]*)$/.exec(s);
+  if (!m) return null;
+  const types = matchIfaceType(m[1]);
+  if (types.length !== 1) {
+    // exact match wins (e.g. "ethernet" vs ...)
+    const exact = types.find((t) => t.toLowerCase() === m[1].toLowerCase());
+    if (!exact) return null;
+    return exact + m[2];
+  }
+  return types[0] + m[2];
+}
+
+export function findIface(d: Device, name: string): Iface | undefined {
+  const lower = name.toLowerCase();
+  const exact = d.interfaces.find((i) => i.name.toLowerCase() === lower);
+  if (exact) return exact;
+  const n = normalizeIfName(name);
+  if (!n) return undefined;
+  return d.interfaces.find((i) => i.name.toLowerCase() === n.toLowerCase());
+}
+
+export function emptyTopology(): Topology {
+  return { devices: {}, links: [], notes: [], rev: 1, counter: 0 };
+}
+
+export function deviceByName(topo: Topology, name: string): Device | undefined {
+  const l = name.toLowerCase();
+  return Object.values(topo.devices).find((d) => d.name.toLowerCase() === l);
+}
+
+export function getDevice(topo: Topology, idOrName: string): Device | undefined {
+  return topo.devices[idOrName] || deviceByName(topo, idOrName);
+}
+
+export function sortIfaces(list: Iface[]): Iface[] {
+  return [...list];
+}
+
+export function isPhysical(i: Iface): boolean {
+  return i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless';
+}
+
+export function isL3Iface(d: Device, i: Iface): boolean {
+  if (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif') return true;
+  if (i.kind === 'portchannel') return !i.switchport;
+  if (isHostType(d.type)) return true;
+  if (d.type === 'router' || d.type === 'firewall') return true;
+  if (d.type === 'l3switch') return !i.switchport;
+  if (d.type === 'wrouter') return i.name === 'Internet';
+  if (d.type === 'internet') return true;
+  return false;
+}

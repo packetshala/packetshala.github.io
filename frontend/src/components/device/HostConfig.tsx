@@ -1,0 +1,272 @@
+import { useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { useSim, useApp } from '../../lib/store';
+import { dhcpRelease, dhcpRenew } from '../../engine/services';
+import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
+import type { Device, Iface } from '../../engine/types';
+import { Badge, Button, Callout, Field, Input } from '../ui';
+import { fmt6, parse6, parseCidr6 } from '../../engine/ip6';
+import { getState6, hostNic6 } from '../../engine/compute6';
+
+export function HostConfig({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const touch = useSim((s) => s.touch);
+  const setSim = useSim((s) => s.setSim);
+  useSim((s) => s.version);
+  const toast = useApp((s) => s.toast);
+  const h = dev.host!;
+  const [gw, setGw] = useState(h.gateway || '');
+  const [dns, setDns] = useState(h.dns || '');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const bump = () => {
+    topo.rev++;
+    touch();
+  };
+  const setDhcp = (on: boolean) => {
+    h.dhcp = on;
+    if (on) {
+      renew();
+    } else {
+      h.apipa = false;
+      bump();
+    }
+  };
+  const renew = () => {
+    const r = dhcpRenew(topo, dev.id);
+    setSim({ title: `DHCP on ${dev.name}`, steps: r.steps, ok: r.ok });
+    setMsg({ ok: r.ok, text: r.message });
+    setGw(dev.host?.gateway || '');
+    setDns(dev.host?.dns || '');
+    bump();
+  };
+  const nics = dev.interfaces;
+  const firstIp = nics.find((i) => i.ip);
+  const gwWarn = gw && firstIp?.ip && firstIp.mask && isIp(gw) && !sameSubnet(gw, firstIp.ip, firstIp.mask);
+
+  return (
+    <div className="space-y-4 text-sm">
+      <section className="space-y-2">
+        <h4 className="font-semibold">IP configuration</h4>
+        <div className="flex gap-4">
+          <label className="flex items-center gap-1.5">
+            <input type="radio" checked={h.dhcp} onChange={() => setDhcp(true)} /> DHCP
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="radio" checked={!h.dhcp} onChange={() => setDhcp(false)} /> Static
+          </label>
+          {h.dhcp && (
+            <Button size="sm" onClick={renew}>
+              <RefreshCw size={13} /> Renew (ipconfig /renew)
+            </Button>
+          )}
+          {h.dhcp && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                dhcpRelease(topo, dev.id);
+                setMsg({ ok: true, text: 'Address released' });
+                bump();
+              }}
+            >
+              Release
+            </Button>
+          )}
+        </div>
+        {msg && <Callout tone={msg.ok ? 'ok' : 'warn'}>{msg.text}</Callout>}
+        {h.apipa && <Callout tone="warn">APIPA address (169.254.x.x): no DHCP server answered. Check the cable/VLAN, the DHCP pool, or the "ip helper-address" on the router.</Callout>}
+        {nics.map((n) => (
+          <NicForm key={n.name} dev={dev} nic={n} disabled={h.dhcp} onApply={bump} />
+        ))}
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Default gateway">
+            <Input value={gw} onChange={(e) => setGw(e.target.value)} disabled={h.dhcp} placeholder="192.168.1.1" />
+          </Field>
+          <Field label="DNS server">
+            <Input value={dns} onChange={(e) => setDns(e.target.value)} disabled={h.dhcp} placeholder="8.8.8.8" />
+          </Field>
+        </div>
+        {gwWarn && <Callout tone="warn">The default gateway {gw} is not in the same subnet as {firstIp!.ip}/{maskToPrefix(firstIp!.mask!)}. The PC will not be able to reach other networks.</Callout>}
+        {!h.dhcp && (
+          <Button
+            size="sm"
+            disabled={(!!gw && !isIp(gw)) || (!!dns && !isIp(dns))}
+            onClick={() => {
+              h.gateway = gw || undefined;
+              h.dns = dns || undefined;
+              bump();
+              toast('Gateway / DNS saved', 'ok');
+            }}
+          >
+            Apply gateway & DNS
+          </Button>
+        )}
+      </section>
+      <Ipv6Form dev={dev} onApply={bump} />
+      {dev.type === 'laptop' && <WifiForm dev={dev} onApply={bump} />}
+    </div>
+  );
+}
+
+function NicForm({ dev, nic, disabled, onApply }: { dev: Device; nic: Iface; disabled: boolean; onApply: () => void }) {
+  const [ip, setIp] = useState(nic.ip || '');
+  const [mask, setMask] = useState(nic.mask || '255.255.255.0');
+  const toast = useApp((s) => s.toast);
+  const shown = disabled ? nic.ip || '' : ip;
+  const shownMask = disabled ? nic.mask || '' : mask;
+  return (
+    <div className="rounded-md border border-line p-2">
+      <div className="mb-1 flex items-center gap-2 text-xs">
+        <b>{nic.name}</b>
+        <span className="font-mono text-muted">{nic.mac}</span>
+        {nic.kind === 'wireless' && <Badge>{dev.wifi?.ssid ? `SSID ${dev.wifi.ssid}` : 'not associated'}</Badge>}
+      </div>
+      <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+        <Field label="IPv4 address">
+          <Input value={shown} onChange={(e) => setIp(e.target.value)} disabled={disabled} />
+        </Field>
+        <Field label="Subnet mask">
+          <Input value={shownMask} onChange={(e) => setMask(e.target.value)} disabled={disabled} />
+        </Field>
+        {!disabled && (
+          <Button
+            size="sm"
+            disabled={(!!ip && !isIp(ip)) || (!!ip && !isValidMask(mask))}
+            onClick={() => {
+              nic.ip = ip || undefined;
+              nic.mask = ip ? mask : undefined;
+              dev.host!.apipa = false;
+              onApply();
+              toast(`${nic.name} ${ip ? `set to ${ip}/${maskToPrefix(mask)}` : 'IP removed'}`, 'ok');
+            }}
+          >
+            Apply
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function WifiForm({ dev, onApply }: { dev: Device; onApply: () => void }) {
+  const [ssid, setSsid] = useState(dev.wifi?.ssid || '');
+  const [pw, setPw] = useState(dev.wifi?.password || '');
+  const topo = useSim((s) => s.topo);
+  const aps = Object.values(topo.devices).flatMap((d) => (d.ssids || []).map((s) => ({ dev: d.name, ...s })));
+  return (
+    <section className="space-y-2">
+      <h4 className="font-semibold">Wi-Fi (Wireless0)</h4>
+      {aps.length > 0 && (
+        <div className="text-xs text-muted">
+          Networks in range:{' '}
+          {aps.map((a) => (
+            <button key={a.dev + a.ssid} className="mr-2 cursor-pointer text-accent underline" onClick={() => setSsid(a.ssid)}>
+              {a.ssid} ({a.security === 'open' ? 'open' : 'WPA2'})
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="SSID">
+          <Input value={ssid} onChange={(e) => setSsid(e.target.value)} />
+        </Field>
+        <Field label="WPA2 passphrase">
+          <Input value={pw} onChange={(e) => setPw(e.target.value)} type="password" />
+        </Field>
+      </div>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          onClick={() => {
+            dev.wifi = ssid ? { ssid, password: pw } : {};
+            onApply();
+          }}
+        >
+          Connect
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            dev.wifi = {};
+            setSsid('');
+            onApply();
+          }}
+        >
+          Disconnect
+        </Button>
+      </div>
+      <p className="text-xs text-muted">A wireless link appears on the canvas (dashed green) when the SSID and passphrase match an access point or wireless router. Then use DHCP or a static IP on Wireless0.</p>
+    </section>
+  );
+}
+
+function Ipv6Form({ dev, onApply }: { dev: Device; onApply: () => void }) {
+  const topo = useSim((s) => s.topo);
+  const toast = useApp((s) => s.toast);
+  const h = dev.host!;
+  const mode = h.ipv6Mode ?? 'off';
+  const [addr, setAddr] = useState(h.ipv6 || '');
+  const [gw, setGw] = useState(h.ipv6Gateway || '');
+  const setMode = (m: 'off' | 'static' | 'auto') => {
+    h.ipv6Mode = m;
+    onApply();
+  };
+  const s6 = getState6(topo);
+  const nic = hostNic6(dev);
+  const list = nic ? s6.addrs.get(`${dev.id}|${nic.name}`) || [] : [];
+  const g = s6.gw.get(dev.id);
+  const why = s6.slaacFail.get(dev.id);
+  const addrBad = !!addr && !parseCidr6(addr);
+  const gwBad = !!gw && parse6(gw) === null;
+  return (
+    <section className="space-y-2">
+      <h4 className="font-semibold">IPv6 configuration</h4>
+      <div className="flex gap-4">
+        {(['off', 'auto', 'static'] as const).map((m) => (
+          <label key={m} className="flex items-center gap-1.5">
+            <input type="radio" checked={mode === m} onChange={() => setMode(m)} /> {m === 'off' ? 'Off' : m === 'auto' ? 'Automatic (SLAAC)' : 'Static'}
+          </label>
+        ))}
+      </div>
+      {mode === 'static' && (
+        <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+          <Field label="IPv6 address / prefix">
+            <Input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="2001:db8:1::10/64" />
+          </Field>
+          <Field label="IPv6 gateway">
+            <Input value={gw} onChange={(e) => setGw(e.target.value)} placeholder="2001:db8:1::1 or fe80::1" />
+          </Field>
+          <Button
+            size="sm"
+            disabled={addrBad || gwBad}
+            onClick={() => {
+              const c = parseCidr6(addr);
+              h.ipv6 = c ? `${fmt6(c.addr)}/${c.len}` : undefined;
+              h.ipv6Gateway = gw ? fmt6(parse6(gw)!) : undefined;
+              onApply();
+              toast('IPv6 settings saved', 'ok');
+            }}
+          >
+            Apply
+          </Button>
+        </div>
+      )}
+      {mode !== 'off' && (
+        <div className="rounded-md border border-line p-2 font-mono text-xs">
+          {list.length === 0 && <div className="text-muted">No IPv6 address (is the NIC connected?)</div>}
+          {list.map((a) => (
+            <div key={String(a.addr)}>
+              {a.type === 'link-local' ? 'Link-local' : 'Global'}: {fmt6(a.addr, false)}/{a.len}
+              {a.origin === 'slaac' ? ' (SLAAC)' : ''}
+            </div>
+          ))}
+          <div>Gateway: {g ? `${fmt6(g.ip, false)}${g.from === 'ra' ? ' (from router advertisement)' : ''}` : '—'}</div>
+        </div>
+      )}
+      {mode === 'auto' && why && <Callout tone="warn">SLAAC found no prefix: {why}</Callout>}
+      {mode !== 'off' && <p className="text-xs text-muted">The link-local address (FE80::/64) is built automatically from the MAC address with EUI-64. SLAAC needs a router with "ipv6 unicast-routing" and a /64 address on this LAN.</p>}
+    </section>
+  );
+}

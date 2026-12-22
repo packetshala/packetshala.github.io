@@ -1,0 +1,258 @@
+// IPv6 packet simulation: routing decisions, Neighbor Discovery (NDP),
+// hop limit, firewall policy. Used by IPv6 ping and traceroute.
+import type { Device, Iface, Packet, SimStep, Topology } from './types';
+import { getState, type DerivedState } from './compute';
+import { findIface, isHostType, shortIfName } from './devices';
+import { key, l2Flood, learnAlongPath, type L2Hop } from './l2';
+import { describeL2, firewallCheck, newCtx, protoLabel, step, type SimCtx } from './sim';
+import { addrsOf, forwards6, getState6, globalsOf, hostNic6, linkLocalOf, lpm6, upAt, v6Enabled, type State6 } from './compute6';
+import { fmt6, inPrefix6, isLinkLocal, mcastMac, parse6, solicitedNode } from './ip6';
+
+export interface Delivery6 {
+  ok: boolean;
+  device?: Device;
+  pkt: Packet;
+  reason?: string;
+  dropAt?: string;
+  timeExceededFrom?: string;
+  hops: number;
+}
+
+function owns(s6: State6, st: DerivedState, d: Device, ip: bigint): boolean {
+  for (const i of d.interfaces) if (upAt(st, d, i) && addrsOf(s6, d, i.name).some((a) => a.addr === ip)) return true;
+  return false;
+}
+
+/** source address to use towards dst out of an interface */
+export function pickSource(s6: State6, d: Device, ifn: string, dst: bigint): bigint | undefined {
+  if (isLinkLocal(dst)) return linkLocalOf(s6, d, ifn);
+  const g = globalsOf(s6, d, ifn);
+  return (g.find((a) => inPrefix6(dst, a.addr, a.len)) || g[0])?.addr ?? linkLocalOf(s6, d, ifn);
+}
+
+type Egress = { iface: Iface; nextHop: bigint } | { error: string };
+
+function route6(ctx: SimCtx, s6: State6, d: Device, dst: bigint, src?: bigint): Egress {
+  const st = ctx.st;
+  if (!forwards6(d) && !isHostType(d.type) && !d.ios) return { error: `${d.name} does not support IPv6 in PacketShala` };
+  if (isHostType(d.type) || !forwards6(d)) {
+    // host behaviour: on-link prefix, link-local, or default router
+    const ifs = isHostType(d.type) ? [hostNic6(d)].filter((x): x is Iface => !!x) : d.interfaces.filter((i) => v6Enabled(d, i));
+    const up = ifs.filter((i) => upAt(st, d, i));
+    if (!ifs.length) return { error: `${d.name} has no IPv6 configured${isHostType(d.type) ? ' (set IPv6 to Static or Automatic in its Config tab)' : ' (no interface has an IPv6 address)'}` };
+    if (!up.length) return { error: `${d.name}: the IPv6 interface is down (check cable / shutdown)` };
+    if (isLinkLocal(dst)) {
+      const via = src !== undefined ? up.find((i) => addrsOf(s6, d, i.name).some((a) => a.addr === src)) : undefined;
+      return { iface: via || up[0], nextHop: dst };
+    }
+    for (const i of up) for (const a of globalsOf(s6, d, i.name)) if (inPrefix6(dst, a.addr, a.len)) return { iface: i, nextHop: dst };
+    if (isHostType(d.type)) {
+      const gw = s6.gw.get(d.id);
+      if (!gw) {
+        const why = d.host?.ipv6Mode === 'auto' ? s6.slaacFail.get(d.id) || 'no router advertisement received' : 'no IPv6 default gateway configured';
+        return { error: `${d.name}: ${fmt6(dst)} is not on the local IPv6 prefix and there is no default router (${why})` };
+      }
+      const gi = findIface(d, gw.iface)!;
+      return { iface: gi, nextHop: gw.ip };
+    }
+    // router without "ipv6 unicast-routing": uses its static routes for its own traffic only
+  }
+  const routes = s6.routes.get(d.id) || [];
+  const r = lpm6(routes, dst);
+  if (!r) return { error: `${d.name}: no IPv6 route to ${fmt6(dst)} (check "show ipv6 route")` };
+  let nh = r.nh[0];
+  let nextHop = nh.ip ?? dst;
+  let depth = 0;
+  while (!nh.iface && nh.ip !== undefined && depth++ < 6) {
+    const rr = lpm6(routes, nh.ip, r);
+    if (!rr) return { error: `${d.name}: IPv6 next hop ${fmt6(nh.ip)} is not reachable` };
+    nextHop = nh.ip;
+    nh = { iface: rr.nh[0].iface, ip: rr.nh[0].ip ?? nh.ip };
+    if (rr.code !== 'C') nextHop = rr.nh[0].ip ?? nextHop;
+  }
+  if (!nh.iface || nh.iface === 'Null0') return { error: `${d.name}: cannot resolve the exit interface for ${fmt6(dst)}` };
+  const iface = findIface(d, nh.iface)!;
+  if (r.code === 'C' || r.code === 'L') nextHop = dst;
+  return { iface, nextHop };
+}
+
+/** Neighbor Discovery: NS to the solicited-node group, NA back. Returns who receives the frame. */
+function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: bigint, src: bigint | undefined): { dev: Device; iface: string; path: L2Hop[]; mac: string } | { error: string } {
+  const { topo, st } = ctx;
+  if (egress.kind === 'serial') {
+    const l = (st.byEnd.get(key(d.id, egress.name)) || [])[0];
+    if (!l) return { error: `${d.name} ${shortIfName(egress.name)}: no cable connected` };
+    const e = l.a.device === d.id ? l.b : l.a;
+    const pd = topo.devices[e.device];
+    if (!owns(s6, st, pd, nextHop) && !forwards6(pd)) return { error: `${pd.name} does not own ${fmt6(nextHop)}` };
+    return { dev: pd, iface: e.iface, path: [{ device: d.id, outPort: egress.name, linkId: l.id }, { device: pd.id, inPort: e.iface }], mac: '' };
+  }
+  const nhs = fmt6(nextHop);
+  const cached = (d.runtime.nd || []).find((a) => a.ip === nhs && a.iface === egress.name);
+  const fl = l2Flood(topo, st, d.id, egress.name, { srcMac: egress.mac, kind: 'data', learn: ctx.commit });
+  const target = fl.endpoints.find((e) => {
+    const td = topo.devices[e.device];
+    return (s6.addrs.get(key(td.id, e.iface)) || []).some((a) => a.addr === nextHop) && upAt(st, td, findIface(td, e.iface)!);
+  });
+  const sn = solicitedNode(nextHop);
+  if (!cached || !target) {
+    step(ctx, d, { kind: 'ndp', text: `NDP Neighbor Solicitation: who has ${nhs}? (ICMPv6 type 135 to solicited-node group ${fmt6(sn)} out ${shortIfName(egress.name)})`, outIface: egress.name, srcIp: src !== undefined ? fmt6(src) : undefined, dstIp: fmt6(sn), srcMac: egress.mac, dstMac: mcastMac(sn), proto: 'ICMPv6 NS', icmpType: 'neighbor-solicitation' });
+    if (!target) {
+      const why = fl.drops.length ? ` Frame dropped: ${fl.drops[0].reason}.` : '';
+      return { error: `${d.name}: Neighbor Discovery for ${nhs} failed - no device answered on ${shortIfName(egress.name)}.${why}` };
+    }
+  }
+  const td = topo.devices[target.device];
+  const ti = findIface(td, target.iface)!;
+  if (!cached)
+    step(ctx, td, { kind: 'ndp', text: `NDP Neighbor Advertisement: ${nhs} is at ${ti.mac} (ICMPv6 type 136)`, inIface: ti.name, srcIp: nhs, dstIp: src !== undefined ? fmt6(src) : undefined, srcMac: ti.mac, dstMac: egress.mac, proto: 'ICMPv6 NA', icmpType: 'neighbor-advertisement' });
+  if (ctx.commit) {
+    d.runtime.nd = d.runtime.nd || [];
+    const ent = d.runtime.nd.find((a) => a.ip === nhs);
+    if (ent) Object.assign(ent, { mac: ti.mac, iface: egress.name });
+    else d.runtime.nd.push({ ip: nhs, mac: ti.mac, iface: egress.name });
+    if (src !== undefined) {
+      td.runtime.nd = td.runtime.nd || [];
+      const ss = fmt6(src);
+      if (!td.runtime.nd.some((a) => a.ip === ss)) td.runtime.nd.push({ ip: ss, mac: egress.mac, iface: ti.name });
+    }
+    learnAlongPath(topo, st, target.path, ti.mac);
+  }
+  return { dev: td, iface: target.iface, path: target.path, mac: ti.mac };
+}
+
+export function sendPacket6(ctx: SimCtx, devId: string, pkt0: Packet, opts: { sourceIface?: string } = {}): Delivery6 {
+  const { topo } = ctx;
+  const s6 = getState6(topo);
+  let d = topo.devices[devId];
+  let pkt: Packet = { ...pkt0, v6: true };
+  ctx.cur = pkt;
+  let inIf: Iface | undefined;
+  let hops = 0;
+  const dst = parse6(pkt.dst)!;
+  const fail = (reason: string): Delivery6 => {
+    step(ctx, d, { kind: 'drop', text: `DROPPED: ${reason}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+    return { ok: false, pkt, reason, dropAt: d.id, hops };
+  };
+  while (hops++ < 40) {
+    const st = ctx.st;
+    if (inIf) {
+      if (owns(s6, st, d, dst)) {
+        step(ctx, d, { kind: 'deliver', text: `IPv6 packet delivered to ${d.name} (${pkt.dst})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+        return { ok: true, device: d, pkt, hops };
+      }
+      if (!forwards6(d)) return fail(d.ios ? `${d.name} received an IPv6 packet for ${pkt.dst} but does not route IPv6 - "ipv6 unicast-routing" is not enabled` : `${d.name} received a packet for ${pkt.dst} which is not its address, and it does not route`);
+      if (isLinkLocal(dst)) return fail(`link-local destination ${pkt.dst} is never routed off its link`);
+      pkt = { ...pkt, ttl: pkt.ttl - 1 };
+      ctx.cur = pkt;
+      if (pkt.ttl <= 0) {
+        step(ctx, d, { kind: 'drop', text: `Hop limit reached 0 at ${d.name} - ICMPv6 Time Exceeded sent back`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
+        const from = pickSource(s6, d, inIf.name, parse6(pkt.src)!);
+        return { ok: false, pkt, reason: 'hop-limit', dropAt: d.id, hops, timeExceededFrom: from !== undefined ? fmt6(from) : undefined };
+      }
+    } else if (owns(s6, ctx.st, d, dst)) {
+      step(ctx, d, { kind: 'deliver', text: `${pkt.dst} is a local IPv6 address of ${d.name}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+      return { ok: true, device: d, pkt, hops };
+    }
+    const src0 = parse6(pkt.src) ?? undefined;
+    const eg = route6(ctx, s6, d, dst, src0);
+    if ('error' in eg) return fail(eg.error);
+    const egress = eg.iface;
+    if (!upAt(ctx.st, d, egress)) return fail(`${d.name}: exit interface ${shortIfName(egress.name)} is down`);
+    if (!pkt.src) {
+      const si = opts.sourceIface ? findIface(d, opts.sourceIface) : undefined;
+      const s = si ? pickSource(s6, d, si.name, dst) : pickSource(s6, d, egress.name, dst);
+      if (s === undefined) return fail(`${d.name} has no IPv6 source address on ${shortIfName(egress.name)}`);
+      pkt = { ...pkt, src: fmt6(s) };
+      ctx.cur = pkt;
+    }
+    if (forwards6(d)) {
+      const r = lpm6(s6.routes.get(d.id) || [], dst);
+      if (r) step(ctx, d, { kind: 'l3', text: `IPv6 route lookup for ${pkt.dst}: matched ${r.code} ${fmt6(r.prefix)}/${r.len} -> ${eg.nextHop === dst ? 'directly connected' : 'via ' + fmt6(eg.nextHop)}, exit ${shortIfName(egress.name)}`, inIface: inIf?.name, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+      if (d.type === 'firewall') {
+        const fw = firewallCheck(d, inIf, egress, pkt);
+        if (fw.text) {
+          step(ctx, d, { kind: 'fw', text: `Firewall: ${fw.text}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: fw.permit ? 'ok' : 'drop' });
+          if (!fw.permit) return fail(`blocked by firewall ${d.name}: ${fw.text}`);
+        }
+      }
+    } else if (!inIf) {
+      step(ctx, d, { kind: 'l3', text: eg.nextHop === dst ? `${pkt.dst} is on-link - deliver directly` : `${pkt.dst} is off-link - send to the default router ${fmt6(eg.nextHop)}`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+    }
+    const nh = ndResolve(ctx, s6, d, egress, eg.nextHop, parse6(pkt.src) ?? undefined);
+    if ('error' in nh) return fail(nh.error);
+    describeL2(ctx, nh.path, pkt, egress.mac, nh.mac);
+    d = nh.dev;
+    inIf = findIface(d, nh.iface);
+  }
+  return fail('hop limit exceeded (routing loop?)');
+}
+
+export interface Ping6Result {
+  results: string[];
+  ok: boolean;
+  steps: SimStep[];
+  reason?: string;
+  srcIp?: string;
+  dstIp: string;
+}
+
+function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: string; ttl?: number; commit?: boolean } = {}) {
+  const ctx = newCtx(topo, opts.commit ?? true);
+  const src = topo.devices[srcId];
+  const s6 = getState6(topo);
+  let srcIp = '';
+  if (opts.source) {
+    const p = parse6(opts.source);
+    if (p !== null) srcIp = fmt6(p);
+    else {
+      const si = findIface(src, opts.source);
+      const a = si && pickSource(s6, src, si.name, parse6(dst)!);
+      if (a !== undefined && a !== null) srcIp = fmt6(a);
+    }
+  }
+  const hl = opts.ttl ?? (isHostType(src.type) ? 128 : 64);
+  const fwd = sendPacket6(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: hl, v6: true });
+  if (!fwd.ok) return { ctx, fwd, back: null as Delivery6 | null };
+  const t = fwd.device!;
+  const back = sendPacket6(ctx, t.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: isHostType(t.type) ? 128 : 64, v6: true, reply: true });
+  return { ctx, fwd, back };
+}
+
+export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string } = {}): Ping6Result {
+  const d6 = parse6(dst);
+  if (d6 === null) return { results: [], ok: false, steps: [], reason: `invalid IPv6 address ${dst}`, dstIp: dst };
+  const dn = fmt6(d6);
+  const { ctx, fwd, back } = echo6(topo, srcId, dn, opts);
+  const ok = fwd.ok && !!back?.ok && back.device?.id === srcId;
+  let reason: string | undefined;
+  if (!ok) reason = !fwd.ok ? fwd.reason : `request reached ${fwd.device?.name} but the reply was lost: ${back?.reason ?? 'delivered elsewhere'}`;
+  const results = Array(count).fill(ok ? '!' : '.');
+  // the first echo is usually lost while NDP resolves the next hop (like ARP on IPv4)
+  if (ok && count > 1 && ctx.steps.some((s) => s.kind === 'ndp') && !isHostType(topo.devices[srcId].type)) results[0] = '.';
+  return { results, ok, steps: ctx.steps, reason, srcIp: fwd.pkt.src, dstIp: dn };
+}
+
+export function traceroute6(topo: Topology, srcId: string, dst: string, maxHops = 15): { hops: { ttl: number; ip?: string; name?: string }[]; reached: boolean; steps: SimStep[] } {
+  const hops: { ttl: number; ip?: string; name?: string }[] = [];
+  let steps: SimStep[] = [];
+  const d6 = parse6(dst);
+  if (d6 === null) return { hops, reached: false, steps };
+  for (let t = 1; t <= maxHops; t++) {
+    const { ctx, fwd, back } = echo6(topo, srcId, fmt6(d6), { ttl: t });
+    steps = ctx.steps;
+    if (fwd.ok) {
+      hops.push({ ttl: t, ip: back?.ok ? fmt6(d6) : undefined, name: fwd.device?.name });
+      return { hops, reached: !!back?.ok, steps };
+    }
+    if (fwd.reason === 'hop-limit') {
+      hops.push({ ttl: t, ip: fwd.timeExceededFrom, name: fwd.dropAt ? topo.devices[fwd.dropAt]?.name : undefined });
+      continue;
+    }
+    hops.push({ ttl: t });
+    break;
+  }
+  return { hops, reached: false, steps };
+}
+
+export { getState };

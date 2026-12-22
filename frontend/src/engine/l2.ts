@@ -1,0 +1,326 @@
+// Layer-2 forwarding: floods / forwards an Ethernet frame through switches,
+// access points, clouds and wireless routers and finds which layer-3 interfaces
+// receive it. Honours link state, VLANs, 802.1Q tags, trunks, STP port states,
+// port-security and Dynamic ARP Inspection.
+import type { Device, Iface, Link, Topology } from './types';
+import type { DerivedState } from './compute';
+import { findIface, isHostType, shortIfName } from './devices';
+
+export interface L2Hop {
+  device: string;
+  inPort?: string;
+  outPort?: string;
+  vlan?: number;
+  linkId?: string;
+  tag?: number | null;
+}
+
+export interface L2Endpoint {
+  device: string;
+  iface: string;
+  path: L2Hop[];
+}
+
+export interface FloodOpts {
+  srcMac: string;
+  srcIp?: string;
+  kind: 'arp' | 'dhcp' | 'data' | 'ospf' | 'bcast';
+  learn?: boolean;
+  enforce?: boolean; // apply port-security violations / logging
+}
+
+export interface FloodResult {
+  endpoints: L2Endpoint[];
+  drops: { device: string; reason: string }[];
+}
+
+export const key = (d: string, i: string) => `${d}|${i}`;
+
+export function linksAt(st: DerivedState, dev: string, port: string): Link[] {
+  return st.byEnd.get(key(dev, port)) || [];
+}
+
+export function otherEnd(l: Link, dev: string, port: string) {
+  return l.a.device === dev && l.a.iface === port ? l.b : l.a;
+}
+
+/** operational "line up" of a physical port */
+export function portUp(st: DerivedState, dev: string, port: string): boolean {
+  const s = st.up.get(key(dev, port));
+  return !!s && s.line;
+}
+
+/** returns undefined if the port does not carry the VLAN, otherwise the 802.1Q tag (null = untagged) */
+export function carry(st: DerivedState, dev: string, port: string, vlan: number): number | null | undefined {
+  const o = st.oper.get(key(dev, port));
+  if (!o) return undefined;
+  if (o.mode === 'access') return o.access === vlan ? null : undefined;
+  if (o.allowed && !o.allowed.has(vlan)) return undefined;
+  const active = st.vlansActive.get(dev);
+  if (active && !active.has(vlan)) return undefined;
+  return vlan === o.native ? null : vlan;
+}
+
+function isBridge(d: Device) {
+  return d.type === 'switch' || d.type === 'l3switch' || d.type === 'wrouter';
+}
+
+export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName: string, opts: FloodOpts): FloodResult {
+  const endpoints: L2Endpoint[] = [];
+  const drops: FloodResult['drops'] = [];
+  const startDev = topo.devices[devId];
+  const start = startDev && findIface(startDev, ifName);
+  if (!startDev || !start) return { endpoints, drops };
+
+  const visitedBridge = new Set<string>();
+  const seenEndpoint = new Set<string>([key(devId, start.name)]);
+  type Item = { dev: string; port: string; tag: number | null; link: Link; path: L2Hop[] };
+  const queue: Item[] = [];
+
+  const emit = (dev: string, port: string, tag: number | null, path: L2Hop[], onlyLink?: Link, excludeLink?: string) => {
+    if (!portUp(st, dev, port)) return;
+    const links = onlyLink ? [onlyLink] : linksAt(st, dev, port);
+    for (const link of links) {
+      if (excludeLink && link.id === excludeLink) continue;
+      const p = path.slice();
+      const last = p[p.length - 1];
+      p[p.length - 1] = { ...last, outPort: port, linkId: link.id, tag };
+      queue.push({ dev, port, tag, link, path: p });
+    }
+  };
+
+  const endpoint = (dev: string, iface: string, path: L2Hop[]) => {
+    const k = key(dev, iface);
+    if (seenEndpoint.has(k)) return;
+    const d = topo.devices[dev];
+    const i = findIface(d, iface);
+    if (!i) return;
+    const s = st.up.get(k);
+    if (!s || !s.proto) return;
+    seenEndpoint.add(k);
+    endpoints.push({ device: dev, iface, path });
+  };
+
+  const learn = (d: Device, vlan: number, port: string) => {
+    if (!opts.learn || d.type === 'wrouter') return;
+    const rt = d.runtime.mac;
+    const e = rt.find((m) => m.mac === opts.srcMac && m.vlan === vlan);
+    if (e) e.port = port;
+    else rt.push({ vlan, mac: opts.srcMac, port });
+  };
+
+  const bridge = (dev: string, vlan: number, inPort: string | null, inLinkId: string | null, path: L2Hop[]) => {
+    const bk = `${dev}|${vlan}`;
+    if (visitedBridge.has(bk)) return;
+    visitedBridge.add(bk);
+    const d = topo.devices[dev];
+    const active = st.vlansActive.get(dev);
+    if (active && !active.has(vlan)) {
+      drops.push({ device: dev, reason: `VLAN ${vlan} does not exist (or is shut down) on ${d.name}` });
+      return;
+    }
+    // SVIs on this device
+    for (const i of d.interfaces) {
+      if (i.kind === 'vlan' && i.vlanId === vlan) endpoint(dev, i.name, path.concat([]));
+    }
+    // egress ports
+    for (const port of st.l2Ports.get(dev) || []) {
+      const tag = carry(st, dev, port, vlan);
+      if (tag === undefined) continue;
+      if (st.blocked.has(`${dev}|${port}|${vlan}`)) continue;
+      // port-channel: send over first active member
+      const ch = st.channels.get(key(dev, port));
+      if (ch) {
+        if (!ch.up) continue;
+        const member = ch.members.find((m) => ch.bundled.includes(m) && portUp(st, dev, m));
+        if (!member) continue;
+        emit(dev, member, tag, path.map((h, idx) => (idx === path.length - 1 ? { ...h, vlan } : h)));
+        continue;
+      }
+      if (port === inPort) {
+        // multi-link port (wireless): forward to the other associations only
+        emit(dev, port, tag, path.map((h, idx) => (idx === path.length - 1 ? { ...h, vlan } : h)), undefined, inLinkId || undefined);
+        continue;
+      }
+      emit(dev, port, tag, path.map((h, idx) => (idx === path.length - 1 ? { ...h, vlan } : h)));
+    }
+  };
+
+  const ingress = (item: Item) => {
+    const end = otherEnd(item.link, item.dev, item.port);
+    const d = topo.devices[end.device];
+    if (!d) return;
+    const port = end.iface;
+    const path = item.path.concat([{ device: d.id, inPort: port }]);
+    const ifc = findIface(d, port);
+    if (!ifc) return;
+    if (!portUp(st, d.id, port)) {
+      drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)} is down` });
+      return;
+    }
+    const tag = item.tag;
+    if (isBridge(d) && ifc.switchport) {
+      const logical = st.bundle.get(key(d.id, port)) || port;
+      const o = st.oper.get(key(d.id, logical));
+      if (!o) return;
+      let vlan: number;
+      if (o.mode === 'access') {
+        if (tag !== null) {
+          drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: 802.1Q tagged frame (VLAN ${tag}) received on an access port - dropped (is the other side a trunk?)` });
+          return;
+        }
+        vlan = o.access;
+      } else {
+        vlan = tag === null ? o.native : tag;
+        if (o.allowed && !o.allowed.has(vlan)) {
+          drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: VLAN ${vlan} not allowed on trunk` });
+          return;
+        }
+      }
+      if (st.inconsistent.has(`${d.id}|${logical}|${vlan}`)) {
+        drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: port blocked by STP (PVID / native VLAN inconsistent) for VLAN ${vlan}` });
+        return;
+      }
+      if (st.blocked.has(`${d.id}|${logical}|${vlan}`)) {
+        drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)} is in STP blocking state for VLAN ${vlan}` });
+        return;
+      }
+      // port security
+      if (!portSecurityOk(topo, d, ifc, opts)) {
+        drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: port-security violation (MAC ${opts.srcMac})` });
+        return;
+      }
+      // Dynamic ARP inspection
+      if (opts.kind === 'arp' && d.ios && d.ios.arpInspectionVlans.includes(vlan) && !ifc.arpInspTrust && opts.srcIp) {
+        const ok = d.runtime.snoopBindings.some((b) => b.mac === opts.srcMac && b.ip === opts.srcIp);
+        if (!ok) {
+          if (opts.enforce) d.runtime.log.push(`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Req) on ${shortIfName(port)}, vlan ${vlan}.([${opts.srcMac}/${opts.srcIp}])`);
+          drops.push({ device: d.id, reason: `${d.name}: Dynamic ARP Inspection dropped ARP from ${opts.srcIp} on untrusted port ${shortIfName(port)} (no DHCP snooping binding)` });
+          return;
+        }
+      }
+      learn(d, vlan, logical);
+      path[path.length - 1].vlan = vlan;
+      bridge(d.id, vlan, logical, item.link.id, path);
+      return;
+    }
+    switch (d.type) {
+      case 'cloud': {
+        for (const i of d.interfaces) {
+          if (i.name === port) continue;
+          emit(d.id, i.name, tag, path);
+        }
+        return;
+      }
+      case 'ap': {
+        const native = d.apNativeVlan ?? 1;
+        if (port === 'Radio0') {
+          const client = otherEnd(item.link, end.device, port);
+          const cd = topo.devices[client.device];
+          const ssid = d.ssids?.find((s) => s.ssid === cd?.wifi?.ssid);
+          const vlan = ssid ? ssid.vlan : native;
+          path[path.length - 1].vlan = vlan;
+          emit(d.id, 'GigabitEthernet0', vlan === native ? null : vlan, path);
+          apToClients(d, vlan, path, item.link.id);
+        } else {
+          const vlan = tag === null ? native : tag;
+          path[path.length - 1].vlan = vlan;
+          apToClients(d, vlan, path, null);
+        }
+        return;
+      }
+      case 'wrouter':
+        if (port === 'Internet' && tag === null) endpoint(d.id, port, path);
+        return;
+      case 'switch':
+      case 'l3switch':
+        // routed port on an L3 switch
+        if (tag === null && ifc.ip) endpoint(d.id, port, path);
+        else if (tag === null) endpoint(d.id, port, path);
+        return;
+      case 'router':
+      case 'firewall': {
+        if (tag === null) {
+          const nativeSub = d.interfaces.find((i) => i.parent === port && i.encapNative);
+          endpoint(d.id, nativeSub ? nativeSub.name : port, path);
+        } else {
+          const sub = d.interfaces.find((i) => i.parent === port && i.encapVlan === tag && !i.encapNative);
+          if (sub) endpoint(d.id, sub.name, path);
+          else drops.push({ device: d.id, reason: `${d.name}: received frame tagged VLAN ${tag} on ${shortIfName(port)} but no sub-interface uses "encapsulation dot1Q ${tag}"` });
+        }
+        return;
+      }
+      default:
+        if (isHostType(d.type) || d.type === 'internet') {
+          if (tag === null) endpoint(d.id, port, path);
+          else drops.push({ device: d.id, reason: `${d.name}: received an 802.1Q tagged frame (VLAN ${tag}); end hosts cannot read VLAN tags` });
+        }
+    }
+  };
+
+  const apToClients = (ap: Device, vlan: number, path: L2Hop[], excludeLink: string | null) => {
+    for (const link of linksAt(st, ap.id, 'Radio0')) {
+      if (link.id === excludeLink) continue;
+      const c = otherEnd(link, ap.id, 'Radio0');
+      const cd = topo.devices[c.device];
+      const ssid = ap.ssids?.find((s) => s.ssid === cd?.wifi?.ssid);
+      if ((ssid?.vlan ?? ap.apNativeVlan ?? 1) !== vlan) continue;
+      emit(ap.id, 'Radio0', null, path, link);
+    }
+  };
+
+  // --- start ---
+  const startPath: L2Hop[] = [{ device: devId, outPort: start.name }];
+  if (start.kind === 'vlan') {
+    bridge(devId, start.vlanId!, null, null, [{ device: devId, vlan: start.vlanId }]);
+  } else if (start.kind === 'subif') {
+    const parent = start.parent!;
+    emit(devId, parent, start.encapNative ? null : start.encapVlan ?? null, startPath);
+  } else if (start.kind === 'loopback') {
+    // loopbacks have no layer-2 neighbours
+  } else {
+    emit(devId, start.name, null, startPath);
+  }
+
+  let guard = 0;
+  while (queue.length && guard++ < 5000) ingress(queue.shift()!);
+  return { endpoints, drops };
+}
+
+function portSecurityOk(topo: Topology, d: Device, ifc: Iface, opts: FloodOpts): boolean {
+  const ps = ifc.portSecurity;
+  if (!ps || !ps.enabled) return true;
+  const mac = opts.srcMac;
+  if (ps.macs.includes(mac) || ps.learned.includes(mac)) return true;
+  if (ps.macs.length + ps.learned.length < ps.max) {
+    if (opts.enforce) {
+      if (ps.sticky) ps.macs.push(mac);
+      else ps.learned.push(mac);
+    }
+    return true;
+  }
+  if (opts.enforce) {
+    ps.violations++;
+    if (ps.violation === 'shutdown') {
+      ifc.errDisabled = true;
+      topo.rev++;
+      d.runtime.log.push(`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
+      d.runtime.log.push(`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIfName(ifc.name)}, putting ${shortIfName(ifc.name)} in err-disable state`);
+    } else if (ps.violation === 'restrict') {
+      d.runtime.log.push(`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
+    }
+  }
+  return false;
+}
+
+/** learn a MAC along a unicast path (reply direction) */
+export function learnAlongPath(topo: Topology, st: DerivedState, path: L2Hop[], mac: string) {
+  for (const h of path) {
+    const d = topo.devices[h.device];
+    if (!d || !(d.type === 'switch' || d.type === 'l3switch') || !h.outPort || h.vlan === undefined) continue;
+    const logical = st.bundle.get(key(d.id, h.outPort)) || h.outPort;
+    const e = d.runtime.mac.find((m) => m.mac === mac && m.vlan === h.vlan);
+    if (e) e.port = logical;
+    else d.runtime.mac.push({ vlan: h.vlan, mac, port: logical });
+  }
+}

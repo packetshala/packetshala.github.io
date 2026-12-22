@@ -1,0 +1,180 @@
+# Build PacketShala.exe on a Windows computer of GitHub and publish it as a GitHub release.
+#
+# How to use: GitHub > Actions > "Build and publish PacketShala" > Run workflow.
+# The version comes from backend/app/main.py (APP_VERSION); the release notes from
+# RELEASE_NOTES.md (or the text typed when starting the run). The PacketShala app finds the
+# new release with Settings > App & updates > Check for updates.
+#
+# A push that changes the desktop part of the app runs the same build and tests, without publishing.
+name: Build and publish PacketShala
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Publish a new version' || 'Test only, nothing is published' }}
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - backend/app/desktop.py
+      - backend/packetshala_launcher.py
+      - backend/packaging/**
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "What is new (leave empty to use RELEASE_NOTES.md)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: ver
+        shell: python
+        run: |
+          import os, re
+          v = re.search(r'APP_VERSION = "([^"]+)"', open("backend/app/main.py", encoding="utf-8").read()).group(1)
+          checks = {
+              "frontend/src/App.tsx": f"VERSION = '{v}'",
+              "frontend/package.json": f'"version": "{v}"',
+              "backend/packaging/version_info.txt": f"'{v}'",
+          }
+          for path, text in checks.items():
+              if text not in open(path, encoding="utf-8").read():
+                  raise SystemExit(f"{path} does not have version {v}: set the same version everywhere")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version={v}\n")
+          print("PacketShala version", v)
+
+      - name: Stop if this version is already released
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" > /dev/null 2>&1; then
+            echo "::error::v${{ steps.ver.outputs.version }} is already released. Raise APP_VERSION first."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend tests and build
+        working-directory: frontend
+        shell: bash  # stops at the first command that fails (PowerShell would go on after a failed test)
+        run: |
+          npm ci
+          npx tsc -b
+          npx vitest run
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        run: python -m pip install --disable-pip-version-check -r backend/requirements-dev.txt pyinstaller==6.22.3 pywebview==6.2.1
+
+      - name: Backend tests
+        working-directory: backend
+        run: python -m pytest -q
+
+      - name: Build PacketShala.exe
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name PacketShala `
+            --icon backend/packaging/packetshala.ico --version-file backend/packaging/version_info.txt `
+            --paths backend --hidden-import app.main --hidden-import app.desktop --hidden-import app.assistant --hidden-import app.gemini --collect-submodules uvicorn `
+            --collect-submodules anthropic --collect-submodules httpx2 --collect-data anthropic `
+            --collect-all webview --collect-all clr_loader --collect-all pythonnet `
+            --add-data "frontend/dist;frontend/dist" `
+            --distpath dist-exe --workpath build/exe backend/packetshala_launcher.py
+
+      - name: Check the EXE (version resource and a test start)
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          python -c "import sys; sys.path.insert(0, 'backend'); from app.desktop import exe_info; i = exe_info(open('dist-exe/PacketShala.exe', 'rb').read()); print(i); assert i == {'ProductName': 'PacketShala', 'ProductVersion': '$v'}, i"
+          $env:PACKETSHALA_HEADLESS = "1"
+          $env:PACKETSHALA_PORT = "8765"
+          $p = Start-Process -FilePath "dist-exe\PacketShala.exe" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $h = Invoke-RestMethod "http://127.0.0.1:8765/api/health"
+              $page = Invoke-WebRequest "http://127.0.0.1:8765/" -UseBasicParsing
+              $ok = ($h.version -eq $v) -and ($page.Content -match "<div id=""root"">")
+            } catch { }
+          }
+          $ai = ""
+          if ($ok) {
+            # AI assistant: the SDK is bundled and reaches the Claude API over HTTPS (a fake key must be rejected with 401)
+            try {
+              $s = Invoke-RestMethod "http://127.0.0.1:8765/api/ai/status"
+              Write-Host "anthropic SDK $($s.sdk)"
+              Invoke-RestMethod -Method Put "http://127.0.0.1:8765/api/ai/config" -ContentType "application/json" -Body '{"api_key":"sk-ant-ci-not-a-real-key"}' | Out-Null
+              try { Invoke-RestMethod -Method Post "http://127.0.0.1:8765/api/ai/test" -ContentType "application/json" -Body '{}' | Out-Null; $ai = "unexpected success" }
+              catch { $code = $_.Exception.Response.StatusCode.value__; if ($code -ne 401) { $ai = "AI test returned $code : $($_.ErrorDetails.Message)" } }
+              # Gemini: a fake key must be rejected by Google with 401 as well
+              Invoke-RestMethod -Method Put "http://127.0.0.1:8765/api/ai/config" -ContentType "application/json" -Body '{"provider":"gemini","gemini_key":"AQ.CiNotARealKeyNotARealKeyNotARealKey1"}' | Out-Null
+              try { Invoke-RestMethod -Method Post "http://127.0.0.1:8765/api/ai/test" -ContentType "application/json" -Body '{}' | Out-Null; $ai = "unexpected Gemini success" }
+              catch { $code = $_.Exception.Response.StatusCode.value__; if ($code -ne 401) { $ai = "Gemini test returned $code : $($_.ErrorDetails.Message)" } }
+            } catch { $ai = "AI endpoints failed: $_" }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Get-Content dist-exe\PacketShala-data\packetshala.log -ErrorAction SilentlyContinue; throw "PacketShala.exe did not start" }
+          if ($ai) { Get-Content dist-exe\PacketShala-data\packetshala.log -ErrorAction SilentlyContinue; throw $ai }
+          Write-Host "PacketShala.exe $v starts, serves the app and the AI assistant reaches the Claude API"
+
+      - name: Check "Update now" (from the released version, and in a folder with an awkward name)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $old = gh release list --limit 1
+          if ($LASTEXITCODE) { throw "GitHub did not list the releases" }
+          if ($old) {
+            gh release download --pattern PacketShala-Windows.zip --dir released
+            if ($LASTEXITCODE) { throw "The released version could not be downloaded" }
+            Expand-Archive released\PacketShala-Windows.zip released
+            ./backend/packaging/test_update.ps1 -From released\PacketShala.exe -To dist-exe\PacketShala.exe -Version $v
+          } else { Write-Host "Nothing has been released here yet, so there is no older version to update" }
+          ./backend/packaging/test_update.ps1 -From dist-exe\PacketShala.exe -To dist-exe\PacketShala.exe -Version $v -Folder "R&D 100% (2)" -Name "PacketShala (1).exe"
+
+      - name: Make PacketShala-Windows.zip
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path pkg | Out-Null
+          Copy-Item dist-exe\PacketShala.exe pkg\
+          (Get-Content backend\packaging\RELEASE_README.txt -Raw).Replace("{VERSION}", $v) | Set-Content -Encoding utf8 pkg\README.txt
+          Compress-Archive -Path pkg\PacketShala.exe, pkg\README.txt -DestinationPath PacketShala-Windows.zip -CompressionLevel Optimal
+          Get-Item PacketShala-Windows.zip | Select-Object Name, Length
+
+      # PacketShala.exe is the direct download of the website; "Update now" in the app takes the ZIP
+      - name: Publish the release
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          v="${{ steps.ver.outputs.version }}"
+          if [ -n "$NOTES" ]; then printf '%s\n' "$NOTES" > notes.md; else cp RELEASE_NOTES.md notes.md; fi
+          gh release create "v$v" PacketShala-Windows.zip dist-exe/PacketShala.exe --title "PacketShala $v" --notes-file notes.md --target "${{ github.sha }}"

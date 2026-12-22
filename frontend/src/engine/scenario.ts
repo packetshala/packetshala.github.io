@@ -1,0 +1,141 @@
+// Scenario builder: creates a topology from a compact spec and configures
+// IOS devices by running real CLI commands through the CLI engine.
+import type { CableType, DeviceType, FirewallRule, PublicHost, ServerServices, Ssid, Topology, WRouterCfg } from './types';
+import { createDevice, emptyTopology, findIface, isIosDevice } from './devices';
+import { Session } from './cli/session';
+import { dhcpRenew } from './services';
+import { saveStartup } from './cli/ios';
+
+export interface HostSpec {
+  ip?: string;
+  mask?: string;
+  gw?: string;
+  dns?: string;
+  dhcp?: boolean;
+  ssid?: string;
+  wpw?: string;
+  /** 'auto' = SLAAC, or a static "2001:db8:1::10/64" */
+  ipv6?: string;
+  gw6?: string;
+}
+
+export interface ScenarioSpec {
+  devices: { id: string; type: DeviceType; name?: string; x: number; y: number }[];
+  links: [string, string, string, string, CableType?][];
+  config?: Record<string, string>;
+  hosts?: Record<string, HostSpec>;
+  servers?: Record<string, Partial<{ dhcp: ServerServices['dhcp']; dns: ServerServices['dns']; http: Partial<ServerServices['http']>; tftp: ServerServices['tftp']; ntp: ServerServices['ntp']; syslog: ServerServices['syslog']; ftp: ServerServices['ftp'] }>>;
+  ssids?: Record<string, Ssid[]>;
+  apNative?: Record<string, number>;
+  wrouter?: Record<string, Partial<WRouterCfg>>;
+  firewall?: Record<string, { rules?: FirewallRule[] }>;
+  internet?: Record<string, { ifaces?: { name: string; ip: string; mask: string }[]; hosts?: PublicHost[] }>;
+  save?: boolean;
+  dhcp?: string[];
+  notes?: { x: number; y: number; text: string }[];
+}
+
+const ERR = /^Bad mask|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inconsistent|Command rejected|Unrecognized)|overlaps with|^Command rejected|Internal simulator error|is not a valid|does not exist on/i;
+
+/** Run a configuration script (global config mode) on a device. Returns error lines. */
+export function applyConfig(topo: Topology, deviceId: string, script: string): string[] {
+  const s = new Session(topo, deviceId);
+  s.mode = 'config';
+  const errors: string[] = [];
+  for (const raw of script.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('!')) continue;
+    const r = s.input(line);
+    // auto-answer interactive prompts (crypto key, copy) with defaults
+    let guard = 0;
+    while (s.pending.length && guard++ < 5) s.input('');
+    if (r.text) for (const l of r.text.split('\n')) if (ERR.test(l.trim())) errors.push(`${topo.devices[deviceId].name}: "${line}" -> ${l.trim()}`);
+  }
+  return errors;
+}
+
+export function applyHost(topo: Topology, id: string, h: HostSpec) {
+  const d = topo.devices[id];
+  const nic = d.interfaces[0];
+  if (h.ip) {
+    nic.ip = h.ip;
+    nic.mask = h.mask || '255.255.255.0';
+  }
+  if (d.host) {
+    if (h.gw !== undefined) d.host.gateway = h.gw || undefined;
+    if (h.dns !== undefined) d.host.dns = h.dns || undefined;
+    if (h.dhcp !== undefined) d.host.dhcp = h.dhcp;
+    if (h.ipv6 === 'auto') d.host.ipv6Mode = 'auto';
+    else if (h.ipv6) {
+      d.host.ipv6Mode = 'static';
+      d.host.ipv6 = h.ipv6;
+      if (h.gw6) d.host.ipv6Gateway = h.gw6;
+    }
+  }
+  if (h.ssid !== undefined) {
+    d.wifi = { ssid: h.ssid, password: h.wpw };
+    if (!h.ip && d.type === 'laptop') {
+      const w = d.interfaces.find((i) => i.kind === 'wireless');
+      if (w && h.ip) {
+        w.ip = h.ip;
+        w.mask = h.mask;
+      }
+    }
+  }
+  topo.rev++;
+}
+
+export function buildScenario(spec: ScenarioSpec, opts: { strict?: boolean } = {}): { topo: Topology; errors: string[] } {
+  const topo = emptyTopology();
+  const errors: string[] = [];
+  for (const dv of spec.devices) {
+    const d = createDevice(topo, dv.type, { id: dv.id, name: dv.name || dv.id, x: dv.x, y: dv.y });
+    topo.devices[d.id] = d;
+  }
+  spec.links.forEach(([a, ai, b, bi, cable], idx) => {
+    const da = topo.devices[a];
+    const db = topo.devices[b];
+    if (!da || !db) return void errors.push(`link ${idx}: unknown device ${!da ? a : b}`);
+    const ia = findIface(da, ai);
+    const ib = findIface(db, bi);
+    if (!ia || !ib) return void errors.push(`link ${idx}: unknown interface ${!ia ? `${a} ${ai}` : `${b} ${bi}`}`);
+    topo.links.push({ id: `L${idx + 1}`, a: { device: a, iface: ia.name }, b: { device: b, iface: ib.name }, cable: cable || (ia.kind === 'serial' ? 'serial' : 'copper-straight') });
+  });
+  for (const [id, s] of Object.entries(spec.ssids || {})) topo.devices[id].ssids = s;
+  for (const [id, v] of Object.entries(spec.apNative || {})) topo.devices[id].apNativeVlan = v;
+  for (const [id, w] of Object.entries(spec.wrouter || {})) Object.assign(topo.devices[id].wrouter!, w);
+  for (const [id, f] of Object.entries(spec.firewall || {})) if (f.rules) topo.devices[id].firewall!.rules = f.rules;
+  for (const [id, n] of Object.entries(spec.internet || {})) {
+    const d = topo.devices[id];
+    for (const i of n.ifaces || []) Object.assign(findIface(d, i.name)!, { ip: i.ip, mask: i.mask });
+    if (n.hosts) d.publicHosts = n.hosts;
+  }
+  for (const [id, s] of Object.entries(spec.servers || {})) {
+    const sv = topo.devices[id].services!;
+    if (s.dhcp) sv.dhcp = s.dhcp;
+    if (s.dns) sv.dns = s.dns;
+    if (s.http) Object.assign(sv.http, s.http);
+    if (s.tftp) sv.tftp = s.tftp;
+    if (s.ntp) sv.ntp = s.ntp;
+    if (s.syslog) sv.syslog = s.syslog;
+    if (s.ftp) sv.ftp = s.ftp;
+  }
+  for (const [id, h] of Object.entries(spec.hosts || {})) applyHost(topo, id, h);
+  for (const [id, script] of Object.entries(spec.config || {})) {
+    if (!topo.devices[id] || !isIosDevice(topo.devices[id])) {
+      errors.push(`config for unknown/non-IOS device ${id}`);
+      continue;
+    }
+    errors.push(...applyConfig(topo, id, script));
+  }
+  if (spec.save) for (const d of Object.values(topo.devices)) if (d.ios && isIosDevice(d)) saveStartup(d);
+  for (const id of spec.dhcp || []) dhcpRenew(topo, id);
+  topo.notes = (spec.notes || []).map((n, i) => ({ id: `n${i}`, ...n }));
+  topo.rev++;
+  if (opts.strict && errors.length) throw new Error(errors.join('\n'));
+  return { topo, errors };
+}
+
+export function cloneTopology(t: Topology): Topology {
+  return JSON.parse(JSON.stringify(t));
+}

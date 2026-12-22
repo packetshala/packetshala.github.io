@@ -1,0 +1,778 @@
+import { TYPE_LABEL, modelsFor, type HwType } from '../engine/hardware';
+import { AssistantButton } from '../components/Assistant';
+import { CABLE_CHOICES, autoConnection } from '../engine/cables';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, PictureInPicture2, PanelBottom, PanelLeft, Cpu } from 'lucide-react';
+import { useSim, useApp } from '../lib/store';
+import { api, download, type ProjectMeta } from '../lib/api';
+import { DEVICE_TEMPLATES } from '../engine/devices';
+import { emptyTopology } from '../engine/devices';
+import type { CableType, DeviceType, Topology } from '../engine/types';
+import { TopologyCanvas } from '../components/topology/Canvas';
+import { ConnectDialog } from '../components/topology/ConnectDialog';
+import { PacketFlow } from '../components/topology/PacketFlow';
+import { DevicePanel } from '../components/device/DevicePanel';
+import { DeviceWindow } from '../components/device/DeviceWindow';
+import { DeviceIcon } from '../components/DeviceIcon';
+import { MissionBar } from '../components/MissionBar';
+import { clearTerminalBuffers } from '../components/Terminal';
+import { Button, Empty, Input, Modal, cx } from '../components/ui';
+import { getState } from '../engine/compute';
+import { usePref } from '../lib/prefs';
+
+export function validateTopology(t: unknown): t is Topology {
+  const x = t as Topology;
+  return !!x && typeof x === 'object' && typeof x.devices === 'object' && Array.isArray(x.links);
+}
+
+export function SimulatorPage() {
+  return (
+    <ReactFlowProvider>
+      <Simulator />
+    </ReactFlowProvider>
+  );
+}
+
+function Simulator() {
+  const topo = useSim((s) => s.topo);
+  const version = useSim((s) => s.version);
+  const selected = useSim((s) => s.selected);
+  const selectedLink = useSim((s) => s.selectedLink);
+  const select = useSim((s) => s.select);
+  const pending = useSim((s) => s.pendingConnect);
+  const cableSel = useSim((s) => s.cable);
+  const set = useSim((s) => s.set);
+  const showIps = useSim((s) => s.showIps);
+  const showPorts = useSim((s) => s.showPorts);
+  const removeLink = useSim((s) => s.removeLink);
+  const sim = useSim((s) => s.sim);
+  const [connect, setConnect] = useState<{ a: string; b: string; cable?: CableType } | null>(null);
+  const connectFn = useSim((s) => s.connect);
+  const toast = useApp((s) => s.toast);
+  const [flowOpen, setFlowOpen] = useState(false);
+  const [panelW, setPanelW] = useState(560);
+  const [panelDev, setPanelDev] = useState<string | null>(selected);
+  // device window: floats over the canvas (default, like Packet Tracer) or docks to the right
+  const [winMode, setWinMode] = useState<'float' | 'dock'>(() => (localStorage.getItem('netlab.devwin.mode') === 'dock' ? 'dock' : 'float'));
+  const changeWinMode = (m: 'float' | 'dock') => {
+    setWinMode(m);
+    localStorage.setItem('netlab.devwin.mode', m);
+    // the docked panel follows the selection, so keep the shown device selected
+    if (m === 'dock' && panelDev) select(panelDev);
+  };
+  const canvasArea = useRef<HTMLDivElement>(null);
+  // the floating window stays open when the canvas is clicked; the docked panel closes as before
+  useEffect(() => {
+    if (selected) setPanelDev(selected);
+    else if (winMode === 'dock') setPanelDev(null);
+  }, [selected, winMode]);
+  const shownDev = panelDev && topo.devices[panelDev] ? panelDev : null;
+  const closePanel = () => {
+    setPanelDev(null);
+    select(null);
+  };
+  const onRequestConnect = useCallback(
+    (a: string, b: string) => {
+      const c = useSim.getState().cable;
+      if (c !== 'auto') return setConnect({ a, b, cable: c });
+      const t = useSim.getState().topo;
+      const r = autoConnection(t, a, b);
+      if ('error' in r) return toast(r.error, 'error');
+      const e = connectFn(a, r.ai, b, r.bi, r.cable);
+      if (e) toast(e, 'error');
+      else toast(`Auto: ${t.devices[a].name} ${r.ai} ↔ ${t.devices[b].name} ${r.bi} with ${CABLE_CHOICES.find((x) => x.id === r.cable)?.label}${r.cable === 'serial-dce' ? ` (${t.devices[a].name} is the DCE end and provides the clock)` : ''}`, 'ok');
+    },
+    [connectFn, toast],
+  );
+
+  useEffect(() => {
+    if (sim) setFlowOpen(true);
+  }, [sim]);
+  useCanvasKeys();
+  const placing = useSim((s) => s.placing);
+  const [keysOpen, setKeysOpen] = useState(false);
+
+  const st = getState(topo);
+  void version;
+  const devCount = Object.keys(topo.devices).length;
+  const link = selectedLink ? topo.links.find((l) => l.id === selectedLink) : null;
+  const pal = usePalettePos();
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <Toolbar onFlow={() => setFlowOpen(!flowOpen)} flowOpen={flowOpen} />
+      <MissionBar />
+      <div className="flex min-h-0 flex-1">
+        {!pal.bottom && <Palette onMove={() => pal.setPos('bottom')} />}
+        <div className="relative min-w-0 flex-1" ref={canvasArea}>
+          <TopologyCanvas onRequestConnect={onRequestConnect} />
+          {devCount === 0 && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="max-w-md rounded-lg border border-dashed border-line bg-panel/90 p-6 text-center text-sm text-muted">
+                <p className="mb-1 text-base font-semibold text-fg">Empty network</p>
+                Click a device in the palette and then click the canvas (Ctrl+click places many), or drag it on. Connect them with a cable from <b>Connections</b> (pick a cable type, then click two devices), or drag from the blue dot under a device. Click a device to configure it or open its CLI.
+              </div>
+            </div>
+          )}
+          {pending && (
+            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow">
+              <Cable size={14} className="mr-1 inline text-accent" />
+              <b>{CABLE_CHOICES.find((x) => x.id === cableSel)?.short}</b>: {pending.a ? `now click the second device (from ${topo.devices[pending.a]?.name})` : 'click the first device'}
+              {pending.sticky && <span className="text-muted"> · multi-connect on</span>} ·{' '}
+              <button className="cursor-pointer text-accent underline" onClick={() => set({ pendingConnect: null })}>
+                {pending.sticky ? 'done (Esc)' : 'cancel'}
+              </button>
+            </div>
+          )}
+          {placing && (
+            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow">
+              <MousePointerClick size={14} className="mr-1 inline text-accent" />
+              Click the canvas to place <b>{placing.type === 'note' ? 'a note' : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
+              {placing.sticky ? <span className="text-muted"> · keeps placing until Esc or right-click</span> : <span className="text-muted"> · Ctrl+click the palette to place many</span>} ·{' '}
+              <button className="cursor-pointer text-accent underline" onClick={() => set({ placing: null })}>
+                {placing.sticky ? 'done (Esc)' : 'cancel'}
+              </button>
+            </div>
+          )}
+          {link && (
+            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md border border-line bg-panel px-3 py-1.5 text-sm shadow">
+              <span>
+                {topo.devices[link.a.device]?.name} {link.a.iface}{link.dce === link.a.device ? ' (DCE)' : ''} ↔ {topo.devices[link.b.device]?.name} {link.b.iface}{link.dce === link.b.device ? ' (DCE)' : ''} <span className="text-muted">({CABLE_CHOICES.find((c) => c.id === link.cable)?.label ?? link.cable})</span>
+              </span>
+              <Button size="sm" variant="danger" onClick={() => removeLink(link.id)}>
+                <Trash2 size={13} /> Remove cable
+              </Button>
+            </div>
+          )}
+          <div className="absolute top-2 left-2 flex gap-1">
+            <Button size="sm" variant={showIps ? 'primary' : 'default'} onClick={() => set({ showIps: !showIps })} title="Show IP addresses">
+              {showIps ? <Eye size={13} /> : <EyeOff size={13} />} IPs
+            </Button>
+            <Button size="sm" variant={showPorts ? 'primary' : 'default'} onClick={() => set({ showPorts: !showPorts })} title="Show port labels">
+              <Tag size={13} /> Ports
+            </Button>
+            <Button size="sm" variant={placing?.type === 'note' ? 'primary' : 'default'} onClick={(e) => set({ placing: placing?.type === 'note' ? null : { type: 'note', sticky: e.ctrlKey || e.metaKey }, pendingConnect: null })} title="Place a note on the canvas (N)">
+              <StickyNote size={13} /> Note
+            </Button>
+            <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)">
+              <Keyboard size={13} />
+            </Button>
+          </div>
+          {st.warnings.length > 0 && (
+            <div className="absolute right-2 bottom-2 max-w-sm rounded-md border border-warn/50 bg-panel/95 p-2 text-xs text-warn shadow" title={st.warnings.join('\n')}>
+              ⚠ {st.warnings[0]}
+              {st.warnings.length > 1 && ` (+${st.warnings.length - 1} more)`}
+            </div>
+          )}
+          {winMode === 'float' && shownDev && <DeviceWindow deviceId={shownDev} area={canvasArea} onClose={closePanel} onDock={() => changeWinMode('dock')} />}
+        </div>
+        {flowOpen && (
+          <aside className="w-[340px] shrink-0 border-l border-line bg-panel">
+            <PacketFlow onClose={() => setFlowOpen(false)} />
+          </aside>
+        )}
+        {winMode === 'dock' && shownDev && (
+          <aside className="relative shrink-0 border-l border-line bg-panel" style={{ width: panelW }}>
+            <Resizer width={panelW} setWidth={setPanelW} />
+            <DevicePanel
+              deviceId={shownDev}
+              onClose={closePanel}
+              headerActions={
+                <Button size="sm" variant="ghost" onClick={() => changeWinMode('float')} title="Open as a floating window over the canvas">
+                  <PictureInPicture2 size={15} />
+                </Button>
+              }
+            />
+          </aside>
+        )}
+      </div>
+      {pal.bottom && <BottomPalette onMove={() => pal.setPos('left')} />}
+      {connect && <ConnectDialog a={connect.a} b={connect.b} cable={connect.cable} onClose={() => setConnect(null)} />}
+      <Modal open={keysOpen} onClose={() => setKeysOpen(false)} title="Canvas shortcuts">
+        <table className="w-full text-sm">
+          <tbody className="divide-y divide-line">
+            {SHORTCUTS.map(([k, d]) => (
+              <tr key={k}>
+                <td className="py-1 pr-3 font-mono text-xs whitespace-nowrap">{k}</td>
+                <td className="py-1 text-muted">{d}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-xs text-muted">Undo covers canvas changes (devices, cables, moves, notes, names). Settings typed in the CLI or the config tabs are not undone.</p>
+      </Modal>
+    </div>
+  );
+}
+
+const SHORTCUTS: [string, string][] = [
+  ['Click device in palette', 'then click the canvas to place one'],
+  ['Ctrl + click device', 'place many: every canvas click adds another (Esc / right-click to stop)'],
+  ['Drag from palette', 'drop a device where you release'],
+  ['Ctrl + click cable', 'connect many pairs without picking the cable again'],
+  ['Ctrl + Z / Ctrl + Y', 'undo / redo'],
+  ['Ctrl + C / Ctrl + V', 'copy / paste selected devices (cables between them too; IP addresses are cleared)'],
+  ['Ctrl + D', 'duplicate selected devices'],
+  ['Shift + drag', 'draw a box to select several devices'],
+  ['Ctrl + click device', 'add / remove a device from the selection'],
+  ['Delete', 'delete selected devices, cables or notes'],
+  ['Double-click name', 'rename a device on the canvas'],
+  ['Hover a device', 'see its ports, link state and addresses'],
+  ['N', 'place a note'],
+  ['F', 'fit the whole network on screen'],
+  ['Esc', 'cancel the current tool / clear the selection'],
+];
+
+function isTyping(t: EventTarget | null) {
+  const el = t as HTMLElement | null;
+  if (!el) return false;
+  return !!el.closest?.('input, textarea, select, [contenteditable="true"], .xterm');
+}
+
+/** Packet Tracer style canvas shortcuts */
+function useCanvasKeys() {
+  const rf = useReactFlow();
+  const toast = useApp((s) => s.toast);
+  useEffect(() => {
+    const selectedIds = () => {
+      const ids = rf
+        .getNodes()
+        .filter((n) => n.selected && n.type === 'device')
+        .map((n) => n.id);
+      const one = useSim.getState().selected;
+      if (!ids.length && one) ids.push(one);
+      return ids;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || document.querySelector('[role="dialog"]')) return;
+      const s = useSim.getState();
+      const locked = s.mission?.kind === 'exam';
+      const ctrl = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (e.key === 'Escape') {
+        if (s.placing || s.pendingConnect) s.set({ placing: null, pendingConnect: null });
+        else {
+          s.select(null);
+          rf.setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
+        }
+        return;
+      }
+      if (ctrl && k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        toast(s.undo() ? 'Undo' : 'Nothing to undo', 'info');
+      } else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) {
+        e.preventDefault();
+        toast(s.redo() ? 'Redo' : 'Nothing to redo', 'info');
+      } else if (ctrl && k === 'c') {
+        if (window.getSelection()?.toString()) return; // let normal text copy work
+        const n = s.copyDevices(selectedIds());
+        if (n) toast(`Copied ${n} device${n > 1 ? 's' : ''}`, 'info');
+      } else if (ctrl && k === 'v') {
+        if (locked) return toast('Paste is off during an exam', 'error');
+        if (!s.clipboard) return;
+        e.preventDefault();
+        const ids = s.pasteDevices();
+        if (ids.length) toast(`Pasted ${ids.length} device${ids.length > 1 ? 's' : ''} (IP addresses cleared)`, 'ok');
+      } else if (ctrl && k === 'd') {
+        e.preventDefault();
+        if (locked) return toast('Duplicate is off during an exam', 'error');
+        const keep = s.clipboard;
+        if (s.copyDevices(selectedIds())) s.pasteDevices();
+        useSim.setState({ clipboard: keep });
+      } else if (!ctrl && !e.altKey && k === 'n') {
+        s.set({ placing: { type: 'note', sticky: false }, pendingConnect: null });
+      } else if (!ctrl && !e.altKey && k === 'f') {
+        rf.fitView({ padding: 0.25, maxZoom: 1.2, duration: 200 });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rf, toast]);
+}
+
+function Resizer({ width, setWidth }: { width: number; setWidth: (n: number) => void }) {
+  const start = useRef<{ x: number; w: number } | null>(null);
+  return (
+    <div
+      className="absolute top-0 left-0 z-10 h-full w-1.5 -translate-x-1/2 cursor-col-resize hover:bg-accent/40"
+      onPointerDown={(e) => {
+        start.current = { x: e.clientX, w: width };
+        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!start.current) return;
+        setWidth(Math.max(340, Math.min(window.innerWidth - 400, start.current.w + start.current.x - e.clientX)));
+      }}
+      onPointerUp={() => (start.current = null)}
+      role="separator"
+      aria-label="Resize panel"
+    />
+  );
+}
+
+const GROUPS: { title: string; types: DeviceType[] }[] = [
+  { title: 'Network', types: ['router', 'switch', 'l3switch', 'firewall'] },
+  { title: 'Wireless', types: ['wrouter', 'ap'] },
+  { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipcam'] },
+  { title: 'WAN', types: ['cloud', 'internet'] },
+];
+
+type PalettePos = 'auto' | 'left' | 'bottom';
+
+/** Where the device palette sits: on the left, or at the bottom like Packet Tracer. 'auto' puts it
+ *  at the bottom when the window is narrow (half a screen next to a video call). */
+function usePalettePos(): { bottom: boolean; pos: PalettePos; setPos: (p: PalettePos) => void } {
+  const [pos, setPos] = usePref<PalettePos>('palette.pos', 'auto');
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < NARROW_PX);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth < NARROW_PX);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return { bottom: pos === 'bottom' || (pos === 'auto' && narrow), pos, setPos };
+}
+const NARROW_PX = 1000;
+
+function DeviceButton({ t, small, onHover }: { t: DeviceType; small?: boolean; onHover?: (label: string | null) => void }) {
+  const placing = useSim((s) => s.placing);
+  const set = useSim((s) => s.set);
+  const locked = useSim((s) => s.mission?.kind === 'exam');
+  const tp = DEVICE_TEMPLATES.find((x) => x.type === t)!;
+  return (
+    <button
+      draggable={!locked}
+      disabled={locked}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('application/packetshala-device', t);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onClick={(e) => {
+        const sticky = e.ctrlKey || e.metaKey;
+        if (placing?.type === t && placing.sticky === sticky) return set({ placing: null });
+        set({ placing: { type: t, sticky }, pendingConnect: null });
+      }}
+      onMouseEnter={() => onHover?.(`${tp.label}: ${tp.description}`)}
+      onMouseLeave={() => onHover?.(null)}
+      aria-pressed={placing?.type === t}
+      title={`${tp.label}: ${tp.description}\nClick, then click the canvas. Ctrl+click to place many. Or drag onto the canvas.`}
+      className={cx(
+        'flex shrink-0 cursor-pointer flex-col items-center rounded-md border p-1 hover:border-line hover:bg-panel2 disabled:opacity-40',
+        small && 'w-[62px]',
+        placing?.type === t ? 'border-accent bg-accent/15' : 'border-transparent',
+      )}
+    >
+      <DeviceIcon type={t} size={small ? 28 : 34} />
+      <span className="text-center text-[10.5px] leading-tight">{tp.label}</span>
+    </button>
+  );
+}
+
+function PaletteMoveButton({ to, onClick }: { to: 'left' | 'bottom'; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title={to === 'bottom' ? 'Move the devices and cables to the bottom (like Packet Tracer) for a wider canvas' : 'Move the devices and cables back to the left side'}
+      aria-label={to === 'bottom' ? 'Move palette to the bottom' : 'Move palette to the left'}
+      className="cursor-pointer rounded p-0.5 text-muted hover:bg-panel2 hover:text-fg"
+    >
+      {to === 'bottom' ? <PanelBottom size={14} /> : <PanelLeft size={14} />}
+    </button>
+  );
+}
+
+function Palette({ onMove }: { onMove: () => void }) {
+  return (
+    <aside className="w-[148px] shrink-0 overflow-y-auto border-r border-line bg-panel p-2">
+      <div className="-mb-5 flex justify-end">
+        <PaletteMoveButton to="bottom" onClick={onMove} />
+      </div>
+      <CablePicker />
+      {GROUPS.map((g) => (
+        <div key={g.title} className="mb-2">
+          <div className="mb-1 px-1 text-[10px] font-semibold tracking-wide text-muted uppercase">{g.title}</div>
+          <div className="grid grid-cols-2 gap-1">
+            {g.types.map((t) => (
+              <DeviceButton key={t} t={t} />
+            ))}
+          </div>
+        </div>
+      ))}
+      <ModelPicker />
+      <p className="px-1 text-[10.5px] leading-snug text-muted">Click a device, then the canvas. Ctrl+click = place many. Del deletes, Ctrl+Z undoes.</p>
+    </aside>
+  );
+}
+
+const BOTTOM_TABS = ['Connections', ...GROUPS.map((g) => g.title), 'Models'] as const;
+type BottomTab = (typeof BOTTOM_TABS)[number];
+
+function TabIcon({ tab }: { tab: BottomTab }) {
+  if (tab === 'Connections') return <CableIcon id="auto" />;
+  if (tab === 'Models') return <Cpu size={20} className="text-muted" />;
+  const g = GROUPS.find((x) => x.title === tab)!;
+  return <DeviceIcon type={g.types[0]} size={24} />;
+}
+
+/** Packet Tracer style bar under the canvas: categories on the left, their items on the right. */
+function BottomPalette({ onMove }: { onMove: () => void }) {
+  const [tab, setTab] = usePref<BottomTab>('palette.tab', 'Network');
+  const [hover, setHover] = useState<string | null>(null);
+  const cable = useSim((s) => s.cable);
+  const placing = useSim((s) => s.placing);
+  const cur = BOTTOM_TABS.includes(tab) ? tab : 'Network';
+  const chosen =
+    hover ??
+    (cur === 'Connections'
+      ? CABLE_CHOICES.find((c) => c.id === cable)?.label
+      : placing && placing.type !== 'note'
+        ? `${DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}: click the canvas to place it`
+        : cur === 'Models'
+          ? 'Model used for new devices (change an existing device in its Physical tab)'
+          : 'Click a device, then the canvas. Ctrl+click = place many. Or drag it onto the canvas.');
+  return (
+    <div className="flex h-[100px] shrink-0 border-t border-line bg-panel" aria-label="Devices and cables">
+      <div className="flex shrink-0 flex-col border-r border-line p-1">
+        <div className="grid grid-cols-4 gap-0.5" role="tablist">
+          {BOTTOM_TABS.map((t) => (
+            <button
+              key={t}
+              role="tab"
+              aria-selected={cur === t}
+              onClick={() => setTab(t)}
+              title={t}
+              aria-label={t}
+              className={cx('flex h-[34px] w-[38px] cursor-pointer items-center justify-center rounded-md border', cur === t ? 'border-accent bg-accent/15' : 'border-transparent hover:border-line hover:bg-panel2')}
+            >
+              <TabIcon tab={t} />
+            </button>
+          ))}
+          <div className="flex items-center justify-center">
+            <PaletteMoveButton to="left" onClick={onMove} />
+          </div>
+        </div>
+        <div className="mt-auto truncate px-1 text-[10.5px] font-semibold tracking-wide text-muted uppercase">{cur}</div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 items-start gap-1 overflow-x-auto p-1">
+          {cur === 'Connections' && <CableButtons onHover={setHover} row />}
+          {GROUPS.filter((g) => g.title === cur).flatMap((g) => g.types.map((t) => <DeviceButton key={t} t={t} small onHover={setHover} />))}
+          {cur === 'Models' && <ModelPicker compact />}
+        </div>
+        <div className="truncate border-t border-line px-2 py-0.5 text-center text-[11px] text-muted">{chosen}</div>
+      </div>
+    </div>
+  );
+}
+
+function CableIcon({ id }: { id: CableType | 'auto' }) {
+  const red = '#d0453a';
+  const st: Record<string, ReactNode> = {
+    auto: <path d="M17 3 L8 15 h6 l-3 10 L21 11 h-6 z" fill="#f2a516" stroke="#c2410c" strokeWidth={1} />,
+    console: <path d="M5 23 C 6 10, 14 6, 23 5" stroke="#38bdf8" strokeWidth={2.4} fill="none" />,
+    'usb-console': (
+      <>
+        <path d="M5 23 C 6 10, 14 6, 23 5" stroke="#a78bfa" strokeWidth={2.4} fill="none" />
+        <text x={14} y={25} fontSize={7} fill="currentColor">USB</text>
+      </>
+    ),
+    'copper-straight': <path d="M5 23 L23 5" stroke="currentColor" strokeWidth={2.4} />,
+    'copper-cross': <path d="M5 23 L23 5" stroke="currentColor" strokeWidth={2.4} strokeDasharray="4 3" />,
+    'fiber-sm': (
+      <>
+        <path d="M5 23 L21 7" stroke="#e08a1e" strokeWidth={2.4} />
+        <text x={19} y={25} fontSize={8} fill="currentColor">S</text>
+      </>
+    ),
+    'fiber-mm': (
+      <>
+        <path d="M5 23 L21 7" stroke="#e08a1e" strokeWidth={2.4} />
+        <text x={18} y={25} fontSize={8} fill="currentColor">M</text>
+      </>
+    ),
+    'serial-dce': (
+      <>
+        <path d="M6 22 L14 14 L10 12 L20 5" stroke={red} strokeWidth={2.4} fill="none" />
+        <circle cx={21} cy={21} r={4} fill="none" stroke="currentColor" strokeWidth={1.2} />
+        <path d="M21 18.5 V21 H23" stroke="currentColor" strokeWidth={1.1} fill="none" />
+      </>
+    ),
+    'serial-dte': <path d="M6 22 L14 14 L10 12 L20 5" stroke={red} strokeWidth={2.4} fill="none" />,
+  };
+  return (
+    <svg viewBox="0 0 28 28" width={26} height={26} aria-hidden>
+      {st[id]}
+    </svg>
+  );
+}
+
+function CableButtons({ onHover, row }: { onHover: (id: string | null) => void; row?: boolean }) {
+  const pending = useSim((s) => s.pendingConnect);
+  const cable = useSim((s) => s.cable);
+  const set = useSim((s) => s.set);
+  return (
+    <div className={row ? 'flex shrink-0 gap-1' : 'grid grid-cols-3 gap-1'}>
+      {CABLE_CHOICES.map((c) => {
+        const active = !!pending && cable === c.id;
+        return (
+          <button
+            key={c.id}
+            onClick={(e) => set(active ? { pendingConnect: null } : { cable: c.id, placing: null, pendingConnect: { a: '', b: '', sticky: e.ctrlKey || e.metaKey } })}
+            onMouseEnter={() => onHover(row ? c.label : c.id)}
+            onMouseLeave={() => onHover(null)}
+            title={`${c.label}: ${c.help}\nCtrl+click to connect several pairs in a row.`}
+            aria-label={c.label}
+            aria-pressed={active}
+            className={cx('flex shrink-0 cursor-pointer items-center justify-center rounded-md border p-0.5', row && 'h-[40px] w-[40px]', active ? 'border-accent bg-accent/15' : 'border-line bg-panel2 hover:border-accent/60')}
+          >
+            <CableIcon id={c.id} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function CablePicker() {
+  const cable = useSim((s) => s.cable);
+  const [hover, setHover] = useState<string | null>(null);
+  const shown = CABLE_CHOICES.find((c) => c.id === (hover ?? cable))!;
+  return (
+    <div className="mb-2">
+      <div className="mb-1 px-1 text-[10px] font-semibold tracking-wide text-muted uppercase">Connections</div>
+      <CableButtons onHover={setHover} />
+      <div className="mt-1 rounded border border-line px-1 py-0.5 text-center text-[10.5px] leading-tight">{shown.label}</div>
+    </div>
+  );
+}
+
+function ModelPicker({ compact }: { compact?: boolean } = {}) {
+  const newModels = useSim((s) => s.newModels);
+  const set = useSim((s) => s.set);
+  const [type, setType] = useState<HwType>('router');
+  const cls = 'mt-0.5 w-full rounded border border-line bg-panel2 px-1 py-0.5 text-[11px] text-fg';
+  return (
+    <div className={compact ? 'flex shrink-0 gap-2 p-1' : 'mb-2 rounded-md border border-line p-1.5'}>
+      {!compact && <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted uppercase">Model for new devices</div>}
+      <label className={cx('mb-1 block text-[10.5px] text-muted', compact && 'w-[190px]')}>
+        Device
+        <select value={type} onChange={(e) => setType(e.target.value as HwType)} className={cls} aria-label="Device type for model">
+          {(Object.keys(TYPE_LABEL) as HwType[]).map((t) => (
+            <option key={t} value={t}>
+              {TYPE_LABEL[t]} ({modelsFor(t).length})
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={cx('mb-1 block text-[10.5px] text-muted', compact && 'w-[190px]')}>
+        Model
+        <select value={newModels[type]} onChange={(e) => set({ newModels: { ...newModels, [type]: e.target.value } })} className={cls} aria-label="Model for new devices">
+          {modelsFor(type).map((m) => (
+            <option key={m.id} value={m.id} title={m.name}>
+              {m.name.replace(/^(Cisco|Dell|HP|HPE|Lenovo|Brother|Hikvision|Axis|Linksys|TP-Link) /, '')} ({m.year})
+            </option>
+          ))}
+        </select>
+      </label>
+      {!compact && <p className="text-[10px] leading-snug text-muted">Change an existing device in its Physical tab.</p>}
+    </div>
+  );
+}
+
+function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }) {
+  const topo = useSim((s) => s.topo);
+  const load = useSim((s) => s.load);
+  const projectId = useSim((s) => s.projectId);
+  const projectName = useSim((s) => s.projectName);
+  const setProject = useSim((s) => s.setProject);
+  const dirty = useSim((s) => s.dirty);
+  const mission = useSim((s) => s.mission);
+  const backendOk = useApp((s) => s.backendOk);
+  const toast = useApp((s) => s.toast);
+  const [openList, setOpenList] = useState(false);
+  const [saveAs, setSaveAs] = useState(false);
+  const [name, setName] = useState(projectName);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const save = async (asNew: boolean, nm = projectName) => {
+    if (!backendOk) return toast('Backend not running - use Export to save a file instead', 'error');
+    try {
+      const data = JSON.parse(JSON.stringify(topo));
+      if (projectId && !asNew) {
+        await api.updateProject(projectId, { name: nm, data });
+        setProject(projectId, nm);
+      } else {
+        const p = await api.createProject({ name: nm, data, kind: 'topology' });
+        setProject(p.id, p.name);
+      }
+      toast(`Saved "${nm}"`, 'ok');
+      api.event('project_saved', String(projectId ?? ''), nm);
+    } catch (e) {
+      toast(`Save failed: ${(e as Error).message}`, 'error');
+    }
+  };
+
+  const fresh = () => {
+    if (dirty && !confirm('Discard unsaved changes and start a new network?')) return;
+    clearTerminalBuffers();
+    load(emptyTopology(), { projectId: null, projectName: 'Untitled network', mission: null });
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panel px-3 py-1.5">
+      <div className="mr-2 min-w-0">
+        <div className="truncate text-sm font-semibold">
+          {projectName}
+          {dirty && <span className="text-muted"> •</span>}
+        </div>
+        <div className="text-[11px] text-muted">
+          {Object.keys(topo.devices).length} devices · {topo.links.length} links {projectId ? `· project #${projectId}` : '· not saved to library'} {mission ? `· ${mission.kind}` : ''}
+        </div>
+      </div>
+      <Button size="sm" onClick={fresh} title="New empty network">
+        <FilePlus2 size={14} /> New
+      </Button>
+      <Button size="sm" onClick={() => setOpenList(true)} title="Open a saved project">
+        <FolderOpen size={14} /> Open
+      </Button>
+      <Button size="sm" onClick={() => (projectId ? save(false) : (setName(projectName), setSaveAs(true)))} title="Save project (Ctrl+S)">
+        <Save size={14} /> Save
+      </Button>
+      <Button size="sm" onClick={() => (setName(projectName + ' copy'), setSaveAs(true))} title="Save as a new project">
+        <SaveAll size={14} /> Save as
+      </Button>
+      <Button size="sm" onClick={() => download(`${projectName.replace(/[^\w-]+/g, '_')}.packetshala.json`, JSON.stringify({ app: 'PacketShala', type: 'topology', name: projectName, topology: topo }, null, 1))} title="Export to a .json file">
+        <Download size={14} /> Export
+      </Button>
+      <Button size="sm" onClick={() => fileRef.current?.click()} title="Import a PacketShala .json file (Packet Tracer .pkt files cannot be opened)">
+        <Upload size={14} /> Import
+      </Button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".json,application/json,.pkt,.pka"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          if (/\.(pkt|pka)$/i.test(f.name)) {
+            // Packet Tracer files are encrypted in a Cisco format that PacketShala cannot read
+            toast(
+              `${f.name} is a Packet Tracer file. PacketShala cannot open .pkt / .pka files: they are encrypted in Cisco's own format. Build the same network here, then in Packet Tracer copy each device's "show running-config" and paste it into the PacketShala CLI (all lines run one after another).`,
+              'error',
+            );
+            return;
+          }
+          try {
+            const j = JSON.parse(await f.text());
+            const t = j.topology ?? j;
+            if (!validateTopology(t)) throw new Error('not a PacketShala topology file');
+            clearTerminalBuffers();
+            load(t, { projectId: null, projectName: j.name || f.name.replace(/\.json$/, ''), mission: null });
+            toast('Topology imported', 'ok');
+          } catch (err) {
+            toast(`Import failed: ${(err as Error).message}`, 'error');
+          }
+        }}
+      />
+      <UndoRedo />
+      <div className="ml-auto" />
+      <AssistantButton compact />
+      <Button size="sm" variant={flowOpen ? 'primary' : 'default'} onClick={onFlow} title="Packet flow / simulation panel">
+        <Zap size={14} /> Packet flow
+      </Button>
+      <ProjectList open={openList} onClose={() => setOpenList(false)} />
+      <Modal open={saveAs} onClose={() => setSaveAs(false)} title="Save project">
+        <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus onKeyDown={(e) => e.key === 'Enter' && name.trim() && (save(true, name.trim()), setSaveAs(false))} />
+        <div className="mt-3 flex justify-end gap-2">
+          <Button onClick={() => setSaveAs(false)}>Cancel</Button>
+          <Button variant="primary" disabled={!name.trim()} onClick={() => (save(true, name.trim()), setSaveAs(false))}>
+            Save
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function UndoRedo() {
+  const past = useSim((s) => s.past.length);
+  const future = useSim((s) => s.future.length);
+  const undo = useSim((s) => s.undo);
+  const redo = useSim((s) => s.redo);
+  return (
+    <>
+      <Button size="sm" onClick={undo} disabled={!past} title="Undo (Ctrl+Z)" aria-label="Undo">
+        <Undo2 size={14} />
+      </Button>
+      <Button size="sm" onClick={redo} disabled={!future} title="Redo (Ctrl+Y)" aria-label="Redo">
+        <Redo2 size={14} />
+      </Button>
+    </>
+  );
+}
+
+function ProjectList({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const load = useSim((s) => s.load);
+  const dirty = useSim((s) => s.dirty);
+  const toast = useApp((s) => s.toast);
+  const [list, setList] = useState<ProjectMeta[] | null>(null);
+  const [err, setErr] = useState('');
+  const refresh = () =>
+    api
+      .projects()
+      .then(setList)
+      .catch((e) => setErr(e.message));
+  useEffect(() => {
+    if (open) refresh();
+  }, [open]);
+  const openP = async (id: number) => {
+    if (dirty && !confirm('Discard unsaved changes?')) return;
+    try {
+      const p = await api.project(id);
+      if (!validateTopology(p.data)) throw new Error('project data is not a topology');
+      clearTerminalBuffers();
+      load(p.data as Topology, { projectId: p.id, projectName: p.name, mission: null });
+      onClose();
+    } catch (e) {
+      toast(`Open failed: ${(e as Error).message}`, 'error');
+    }
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="Saved projects" wide>
+      {err && <p className="text-bad">{err}</p>}
+      {list && list.length === 0 && <Empty>No saved projects yet. Build a network and press Save.</Empty>}
+      <div className="divide-y divide-line">
+        {list?.map((p) => (
+          <div key={p.id} className="flex items-center gap-3 py-2">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{p.name}</div>
+              <div className="text-xs text-muted">
+                {p.devices} devices · {p.links} links · {p.kind} · updated {new Date(p.updated_at + 'Z').toLocaleString()}
+              </div>
+            </div>
+            <Button size="sm" variant="primary" onClick={() => openP(p.id)}>
+              Open
+            </Button>
+            <Button size="sm" onClick={() => api.duplicateProject(p.id).then(refresh)} title="Duplicate">
+              <Copy size={13} />
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                if (confirm(`Delete project "${p.name}"?`)) api.deleteProject(p.id).then(refresh);
+              }}
+              title="Delete"
+            >
+              <Trash2 size={13} />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+export const _unused = cx;
