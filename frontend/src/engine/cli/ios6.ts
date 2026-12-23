@@ -366,6 +366,6 @@ export function doPing6(c: CliCtx, host: string, count: number, source?: string)
 export function doTrace6(c: CliCtx, host: string) {
   const r = traceroute6(c.topo, c.d.id, host);
   c.out.push('Type escape sequence to abort.', `Tracing the route to ${fmt6(parse6(host)!)}`, '');
-  for (const h of r.hops) c.out.push(`  ${h.ttl} ${h.ip ? `${h.ip} 1 msec 0 msec 1 msec` : '*  *  *'}`);
+  for (const h of r.hops) c.out.push(`${String(h.ttl).padStart(3)} ${h.ip ? `${h.ip} 1 msec 0 msec 1 msec` : '*  *  *'}`);
   c.s.lastSim = { title: `traceroute ${host} from ${c.d.name} (IPv6)`, steps: r.steps, ok: r.reached };
 }

@@ -233,7 +233,7 @@ export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opt
   return { results, ok, steps: ctx.steps, reason, srcIp: fwd.pkt.src, dstIp: dn };
 }
 
-export function traceroute6(topo: Topology, srcId: string, dst: string, maxHops = 15): { hops: { ttl: number; ip?: string; name?: string }[]; reached: boolean; steps: SimStep[] } {
+export function traceroute6(topo: Topology, srcId: string, dst: string, maxHops = 30): { hops: { ttl: number; ip?: string; name?: string }[]; reached: boolean; steps: SimStep[] } {
   const hops: { ttl: number; ip?: string; name?: string }[] = [];
   let steps: SimStep[] = [];
   const d6 = parse6(dst);

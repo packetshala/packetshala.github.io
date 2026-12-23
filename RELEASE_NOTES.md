@@ -1,4 +1,9 @@
-**What is new in 1.9.8: PacketShala has a new home**
+**What is new in 1.9.9: traceroute on long paths**
+
+- **Fix: `traceroute` on a router stopped after 15 hops.** It now goes up to 30, the default of Cisco routers, for IPv4 and IPv6 (`tracert` on a PC already did). In a line of 18 routers you see all 17 hops from the first to the last. In a routing loop it now also names the router you started from, instead of `*`.
+- **Fix: a network you open no longer touches the edges of the window.** There is a small margin on every side, also when you press the F key.
+
+**Also in 1.9.8: PacketShala has a new home**
 
 - **The website:** [packetshala.github.io](https://packetshala.github.io/) has the download, the installation steps and screenshots. *Check for updates* in the app now looks at the new place.
 - **Do you have 1.9.7 or older?** Those versions ask at the old place and find no more updates. Download PacketShala.exe once from the website and put it in place of the old file. Your networks, notes and progress stay. After that, *Update now* works as before.

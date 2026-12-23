@@ -788,7 +788,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       loadedTopo.current = topo;
       // (an empty canvas is not fitted: React Flow would queue the fit and jump on the first device placed)
       const empty = !Object.keys(topo.devices).length && !topo.notes?.length;
-      if ((first || !undoRedo) && !empty) setTimeout(() => rf.fitView({ padding: 0.25, maxZoom: 1.2, duration: 200 }), 50);
+      if ((first || !undoRedo) && !empty) setTimeout(() => rf.fitView({ padding: '5%', maxZoom: 1.2, duration: 200 }), 50);
     }
   }, [topo, rf]);
 

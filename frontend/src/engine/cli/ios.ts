@@ -1488,7 +1488,7 @@ function doTrace(c: CliCtx, host: string) {
   if (!ip) return;
   const r = traceroute(c.topo, c.d.id, ip);
   c.out.push('Type escape sequence to abort.', `Tracing the route to ${ip}`, '');
-  for (const h of r.hops) c.out.push(`  ${h.ttl} ${h.ip ? `${h.ip} 0 msec 1 msec 0 msec` : '*  *  *'}`);
+  for (const h of r.hops) c.out.push(`${String(h.ttl).padStart(3)} ${h.ip ? `${h.ip} 0 msec 1 msec 0 msec` : '*  *  *'}`);
   c.s.lastSim = { title: `traceroute ${ip} from ${c.d.name}`, steps: r.steps, ok: r.reached };
 }
 

@@ -283,7 +283,7 @@ function useCanvasKeys() {
       } else if (!ctrl && !e.altKey && k === 'n') {
         s.set({ placing: { type: 'note', sticky: false }, pendingConnect: null });
       } else if (!ctrl && !e.altKey && k === 'f') {
-        rf.fitView({ padding: 0.25, maxZoom: 1.2, duration: 200 });
+        rf.fitView({ padding: '5%', maxZoom: 1.2, duration: 200 });
       }
     };
     window.addEventListener('keydown', onKey);

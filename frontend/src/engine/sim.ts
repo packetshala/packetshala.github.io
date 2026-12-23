@@ -406,7 +406,8 @@ export function sendPacket(ctx: SimCtx, devId: string, pkt0: Packet, opts: { sou
         step(ctx, d, { kind: 'drop', text: `TTL expired at ${d.name}`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
         const res = fail(`TTL exceeded at ${d.name}`, 'time-exceeded');
         res.reason = `ttl-exceeded`;
-        res.icmp = res.icmp || { from: inIf.ip || '', type: 'time-exceeded', delivered: false };
+        // in a routing loop the packet can expire at the sender itself: that answer never has to travel
+        res.icmp = res.icmp || { from: inIf.ip || '', type: 'time-exceeded', delivered: d.id === originDev };
         res.icmp.from = inIf.ip || res.icmp.from;
         return res;
       }
@@ -578,7 +579,8 @@ export interface TraceHop {
   done?: boolean;
 }
 
-export function traceroute(topo: Topology, srcId: string, dst: string, maxHops = 15): { hops: TraceHop[]; reached: boolean; steps: SimStep[] } {
+/** maxHops: 30 is the default maximum TTL of traceroute on Cisco routers (and of tracert on Windows) */
+export function traceroute(topo: Topology, srcId: string, dst: string, maxHops = 30): { hops: TraceHop[]; reached: boolean; steps: SimStep[] } {
   const hops: TraceHop[] = [];
   let steps: SimStep[] = [];
   for (let t = 1; t <= maxHops; t++) {
