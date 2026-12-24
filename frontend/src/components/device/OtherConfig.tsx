@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useSim, useApp } from '../../lib/store';
+import { getState } from '../../engine/compute';
 import { isIp, isValidMask } from '../../engine/ip';
 import type { Device, FirewallRule, Ssid } from '../../engine/types';
 import { Badge, Button, Callout, Field, Input, Select, Toggle } from '../ui';
@@ -13,6 +14,23 @@ function useBump() {
     topo.rev++;
     touch();
   };
+}
+
+/** access point, camera, phone: own power adapter, or power from the switch port */
+export function PoePower({ dev }: { dev: Device }) {
+  const bump = useBump();
+  const topo = useSim((s) => s.topo);
+  const off = getState(topo).off.has(dev.id) && !dev.hw?.off;
+  return (
+    <section className="space-y-1">
+      <Toggle checked={!!dev.poePowered} onChange={(v) => ((dev.poePowered = v || undefined), bump())} label="Powered by the switch (PoE), no power adapter" />
+      {off && (
+        <Callout tone="warn">
+          This device has no power. Connect it with a copper cable to a PoE port, for example a 2960-24PC-L, 3560-24PS, 3650-24PS or C9200L-24P switch, and check <span className="font-mono">show power inline</span> there.
+        </Callout>
+      )}
+    </section>
+  );
 }
 
 export function SsidEditor({ dev }: { dev: Device }) {

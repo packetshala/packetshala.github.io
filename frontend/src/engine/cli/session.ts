@@ -7,7 +7,10 @@ import { completeLine, helpFor, matchLine } from './parser';
 import { findIface, isHostType, isIosDevice, normalizeIfName, matchIfaceType } from '../devices';
 import { isIp } from '../ip';
 import { dnsResolve } from '../services';
+import { asksUser, authenticate, lineMethods } from '../aaa';
+import { pwOk } from '../md5crypt';
 import { runPc } from './pc';
+import { hostPrompt } from './pcos';
 
 export interface Output {
   text: string;
@@ -51,6 +54,7 @@ export class Session {
   lineKind: 'con' | 'vty' | 'aux' = 'con';
   vlans: number[] = [];
   pool = '';
+  sub = ''; // name of the object being configured (radius server, RA guard policy ...)
   acl = '';
   ospfPid = 1;
   eigrpAsn = 0;
@@ -105,50 +109,49 @@ export class Session {
     const out: string[] = [];
     out.push(`\n${d.name} - PacketShala IOS-style CLI (simulated, not Cisco IOS). Press ? for help.\n`);
     if (d.ios!.banner) out.push(d.ios!.banner, '');
-    this.loginFlow(this.vty ? d.ios!.lineVty : d.ios!.lineCon);
+    this.loginFlow();
     return out.join('\n');
   }
 
-  private loginFlow(line: { login: string; password?: string }) {
+  /** ask for the login of a line: password only, or user name and password (local users or AAA) */
+  private loginFlow() {
     const d = this.d;
-    if (line.login === 'login' && line.password) {
+    const kind = this.vty ? 'vty' : 'con';
+    const plan = lineMethods(d, kind);
+    if (!plan) return;
+    const aaa = d.ios!.aaaNewModel;
+    const bad = aaa ? '% Authentication failed' : asksUser(plan.methods) ? '% Login invalid' : '';
+    const check = (user: string, pw: string, again: () => void) => {
+      const r = authenticate(this.topo, this.d, kind, user, pw);
+      if (r.ok) {
+        if (r.priv) this.mode = 'priv';
+        return '';
+      }
+      again();
+      const why = r.hints.length ? `\n! PacketShala hint: ${r.hints.join('; ')}` : '';
+      return `${bad}${why}`.trim();
+    };
+    if (!asksUser(plan.methods)) {
+      const line = kind === 'vty' ? d.ios!.lineVty : d.ios!.lineCon;
+      if (!aaa && !line.password) return;
       let tries = 0;
-      const ask = () =>
-        this.ask('Password: ', true, (pw) => {
-          if (pw === line.password) return '';
-          if (++tries >= 3) {
-            this.closed = this.vty;
-            if (!this.vty) {
-              tries = 0;
-              ask();
-            }
-            return '% Bad passwords';
-          }
-          ask();
-          return '';
+      const ask = (first: boolean) =>
+        this.ask(`${first ? 'User Access Verification\n\n' : ''}Password: `, true, (pw) => {
+          const t = check('', pw, () => {
+            if (++tries % 3 || !this.vty) ask(false);
+            else this.closed = true;
+          });
+          return tries % 3 === 0 && tries ? t || '% Bad passwords' : t;
         });
-      this.ask('User Access Verification\n\nPassword: ', true, (pw) => {
-        if (pw === line.password) return '';
-        tries++;
-        ask();
+      ask(true);
+      return;
+    }
+    const askUser = (msg: string) =>
+      this.ask(msg, false, (user) => {
+        this.ask('Password: ', true, (pw) => check(user, pw, () => askUser('\nUsername: ')));
         return '';
       });
-    } else if (line.login === 'local') {
-      const askUser = (msg: string) =>
-        this.ask(msg, false, (user) => {
-          this.ask('Password: ', true, (pw) => {
-            const u = d.ios!.users.find((x) => x.name === user);
-            if (u && u.password === pw) {
-              if (u.privilege >= 15) this.mode = 'priv';
-              return '';
-            }
-            askUser('% Login invalid\n\nUsername: ');
-            return '';
-          });
-          return '';
-        });
-      askUser('User Access Verification\n\nUsername: ');
-    }
+    askUser('User Access Verification\n\nUsername: ');
   }
 
   prompt(): string {
@@ -156,7 +159,7 @@ export class Session {
     if (this.pending.length) return this.pending[this.pending.length - 1].prompt.split('\n').pop()!;
     const d = this.d;
     if (!d) return '> ';
-    if (this.isPc) return 'C:\\>';
+    if (this.isPc) return hostPrompt(d);
     const n = d.name;
     const map: Record<Mode, string> = {
       user: '>',
@@ -174,6 +177,10 @@ export class Session {
       dhcp: '(dhcp-config)#',
       stdacl: '(config-std-nacl)#',
       extacl: '(config-ext-nacl)#',
+      radius: '(config-radius-server)#',
+      tacacs: '(config-server-tacacs)#',
+      aaagroup: d.ios?.aaa?.groups.find((g) => g.name === this.sub)?.kind === 'tacacs+' ? '(config-sg-tacacs+)#' : '(config-sg-radius)#',
+      raguard: '(config-nd-raguard)#',
     };
     return n + map[this.mode];
   }
@@ -336,7 +343,7 @@ export class Session {
     let tries = 0;
     const ask = () =>
       this.ask('Password: ', true, (pw) => {
-        if (pw === secret) {
+        if (pwOk(secret, pw)) {
           this.setMode('priv');
           return '';
         }
@@ -353,14 +360,12 @@ export class Session {
       return;
     }
     this.setMode('user');
-    const l = this.d.ios!.lineCon;
-    if (l.login !== 'none') this.needLogin = true;
+    if (lineMethods(this.d, 'con')) this.needLogin = true;
   }
 
   afterReload() {
     this.setMode('user');
-    const l = this.d.ios!.lineCon;
-    if (l.login !== 'none') this.needLogin = true;
+    if (lineMethods(this.d, 'con')) this.needLogin = true;
   }
 
   enterLine(kind: 'con' | 'vty' | 'aux') {
@@ -437,6 +442,9 @@ export class Session {
     if (!chk.ok) throw new CliError(chk.msg!);
     const t = chk.target!;
     const line = t.ios!.lineVty;
+    const aaa = t.ios!.aaaNewModel;
+    const login = (u: string, pw: string) => authenticate(this.topo, t, 'vty', u, pw);
+    const why = (r: { hints: string[] }) => (r.hints.length ? `\n! PacketShala hint: ${r.hints.join('; ')}` : '');
     const quiet = loginQuietLeft(t);
     if (quiet) throw new CliError(`Trying ${ip} ...\n% Connection refused by remote host\n! PacketShala: ${t.name} is in quiet mode ("login block-for") for ${quiet} more seconds after too many failed logins`);
     const fail = () => loginFailed(t);
@@ -448,38 +456,39 @@ export class Session {
     };
     if (proto === 'ssh') {
       if (!user) throw new CliError('% Use: ssh -l <username> <address>');
-      if (line.login !== 'local' && !t.ios!.aaaNewModel) throw new CliError(`% Authentication failed - ${t.name} has no local login configured for SSH\n! PacketShala hint: on ${t.name} use "line vty 0 4" + "login local" and create "username ... secret ..."`);
+      if (line.login !== 'local' && !aaa) throw new CliError(`% Authentication failed - ${t.name} has no local login configured for SSH\n! PacketShala hint: on ${t.name} use "line vty 0 4" + "login local" and create "username ... secret ..."`);
       let tries = 0;
       const ask = () =>
         this.ask('Password: ', true, (pw) => {
-          const u = t.ios!.users.find((x) => x.name === user);
-          if (u && u.password === pw) return open(u.privilege >= 15);
+          const r = login(user, pw);
+          if (r.ok) return `${open(r.priv)}${why(r).trimStart()}`;
           fail();
-          if (++tries >= 3 || loginQuietLeft(t)) return '% Authentication failed.';
+          if (++tries >= 3 || loginQuietLeft(t)) return `% Authentication failed.${why(r)}`;
           ask();
-          return '% Authentication failed, try again.';
+          return `% Authentication failed, try again.${why(r)}`;
         });
       ask();
       return;
     }
     // telnet
-    if (line.login === 'none') {
+    const plan = lineMethods(t, 'vty');
+    if (!plan) {
       open(false);
       return;
     }
-    if (line.login === 'login') {
-      if (!line.password) throw new CliError(`Trying ${ip} ...Open\n\nPassword required, but none set\n\n[Connection to ${ip} closed by foreign host]`);
+    if (!asksUser(plan.methods)) {
+      if (!aaa && !line.password) throw new CliError(`Trying ${ip} ...Open\n\nPassword required, but none set\n\n[Connection to ${ip} closed by foreign host]`);
       let tries = 0;
       const ask = () =>
         this.ask('Password: ', true, (pw) => {
-          if (pw === line.password) return open(false);
+          if (login('', pw).ok) return open(false);
           fail();
           if (++tries >= 3 || loginQuietLeft(t)) return '% Bad passwords\n\n[Connection to ' + ip + ' closed by foreign host]';
           ask();
           return '';
         });
       this.ask(`Trying ${ip} ...Open\n\nUser Access Verification\n\nPassword: `, true, (pw) => {
-        if (pw === line.password) return open(false);
+        if (login('', pw).ok) return open(false);
         fail();
         tries++;
         if (loginQuietLeft(t)) return '% Bad passwords\n\n[Connection to ' + ip + ' closed by foreign host]';
@@ -490,10 +499,10 @@ export class Session {
     }
     this.ask(`Trying ${ip} ...Open\n\nUser Access Verification\n\nUsername: `, false, (u) => {
       this.ask('Password: ', true, (pw) => {
-        const acc = t.ios!.users.find((x) => x.name === u);
-        if (acc && acc.password === pw) return open(acc.privilege >= 15);
+        const r = login(u, pw);
+        if (r.ok) return `${open(r.priv)}${why(r).trimStart()}`;
         fail();
-        return '% Login invalid\n\n[Connection to ' + ip + ' closed by foreign host]';
+        return `${aaa ? '% Authentication failed' : '% Login invalid'}${why(r)}\n\n[Connection to ${ip} closed by foreign host]`;
       });
       return '';
     });

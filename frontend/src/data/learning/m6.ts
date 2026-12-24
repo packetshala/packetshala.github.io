@@ -122,7 +122,7 @@ Fun fact: PacketShala itself has a REST API - the frontend uses GET/POST/PUT/DEL
 Status codes: 200 OK, 201 Created, 400 galat request, 401 login nahi, 403 permission nahi, 404 nahi mila, 500 server error.
 
 PacketShala khud REST API use karta hai (/api/notes, /api/projects).`,
-      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "1.9.9", ...} - open it in your browser while PacketShala runs.',
+      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.0.0", ...} - open it in your browser while PacketShala runs.',
       mistakes: ['Using GET to change data.', 'Confusing 401 (not authenticated) and 403 (not allowed).'],
       quiz: [
         { q: 'Which HTTP method creates a new resource?', o: ['GET', 'POST', 'DELETE', 'HEAD'], a: 1, e: 'POST = Create.' },
@@ -183,7 +183,8 @@ Concepts: **idempotency** (running twice gives the same result), **configuration
         { q: 'Which tool is agentless and uses YAML playbooks?', o: ['Puppet', 'Chef', 'Ansible', 'SaltStack (agent mode)'], a: 2, e: 'Ansible connects via SSH/NETCONF without agents.' },
         { q: 'What is configuration drift?', o: ['Slow WAN links', 'Devices diverging from the intended configuration over time', 'STP convergence', 'NAT pool exhaustion'], a: 1, e: 'Manual changes cause devices to drift from the standard.' },
       ],
-      exercise: 'Write (in Notes) a YAML list of 3 VLANs with id and name, as you would for an Ansible playbook.',
+      exercise: 'Write (in Notes) a YAML list of 3 VLANs with id and name, as you would for an Ansible playbook. Then run a real playbook in Lab 46.',
+      labs: ['lab-46'],
     },
     {
       id: 'm6-python',

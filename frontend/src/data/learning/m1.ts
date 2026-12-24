@@ -422,7 +422,7 @@ Types: Global unicast (2000::/3), Unique local (FD..), **Link-local (FE80::/10)*
 
 Address milne ke tareeke: static, **SLAAC**, DHCPv6. EUI-64 MAC ke beech FFFE daalta hai aur 7th bit flip karta hai.
 
-PacketShala mein IPv6 commands store aur display hoti hain, par IPv6 forwarding simulate nahi hoti (limitation).`,
+PacketShala mein IPv6 poora chalta hai: SLAAC, static route, OSPFv3 aur ping. Module 7 aur Lab 34, 37 dekho.`,
       example: 'MAC 00:1A:2B:3C:4D:5E with prefix 2001:db8:1:1::/64 -> EUI-64 interface ID 021A:2BFF:FE3C:4D5E -> 2001:db8:1:1:21a:2bff:fe3c:4d5e.',
       commands: [
         ['ipv6 unicast-routing', 'Enable IPv6 routing on a router'],
@@ -611,7 +611,7 @@ Speed mismatch ho to link **down** ho jaata hai. Dono side auto rakho ya dono sa
         { q: 'A switch port is set to auto, the PC is hard-coded to 100/full. What will the switch port most likely use?', o: ['100/full', '100/half', '10/half', 'Link down'], a: 1, e: 'It detects speed but cannot negotiate duplex, so it uses half for 10/100.' },
         { q: 'Which symptom points to a duplex mismatch?', o: ['Link is down', 'Late collisions on one side', 'err-disabled port', 'STP blocking'], a: 1, e: 'Late collisions on the half-duplex side are typical.' },
       ],
-      exercise: 'On a switch port, configure "speed 100" and "duplex full", check "show running-config interface", then return them to auto with "speed auto" / "duplex auto". (PacketShala stores speed/duplex but does not simulate the performance impact.)',
+      exercise: 'On a switch port, configure "speed 100" and "duplex full", check "show running-config interface", and look at the message about the duplex mismatch. Ping 20 times through the link and read the collision and CRC counters in "show interfaces". Then return both sides to auto with "speed auto" / "duplex auto". Lab 43 has more of these faults.',
     },
     {
       id: 'm1-wireless',

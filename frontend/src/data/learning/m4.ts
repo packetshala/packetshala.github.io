@@ -74,7 +74,7 @@ On Cisco devices:
 Troubleshoot: if \`ping 8.8.8.8\` works but \`ping www.example.com\` fails, the problem is DNS (wrong/missing DNS server or record).`,
       hi: `**DNS** naam ko IP mein badalta hai. UDP 53.
 
-Records: **A** (IPv4), AAAA (IPv6), CNAME (alias), MX (mail).
+Records: **A** (IPv4), **AAAA** (IPv6), **CNAME** (alias), **MX** (mail), **NS** (DNS server), **PTR** (IP se naam).
 
 Agar \`ping 8.8.8.8\` chal raha hai par \`ping www.example.com\` nahi, to problem **DNS** mein hai - PC ka DNS server galat ya record missing.
 
@@ -91,7 +91,8 @@ Lab mein \`no ip domain-lookup\` lagao taaki galat command type karne par router
         { q: 'Which DNS record maps a name to an IPv4 address?', o: ['AAAA', 'A', 'MX', 'PTR'], a: 1, e: 'A = IPv4, AAAA = IPv6.' },
         { q: 'A user can ping 8.8.8.8 but not www.example.com. What is the most likely issue?', o: ['Default gateway', 'DNS', 'NAT', 'Duplex'], a: 1, e: 'IP connectivity works; name resolution fails.' },
       ],
-      exercise: 'Add a DNS record on a server, point a PC to it, and use nslookup and the Web Browser by name.',
+      exercise: 'Add a DNS record on a server, point a PC to it, and use nslookup and the Web Browser by name. Lab 42 practises all record types.',
+      labs: ['lab-42'],
     },
     {
       id: 'm4-nat',
@@ -350,14 +351,16 @@ Config backup: \`copy running-config tftp:\` -> server IP -> filename. PacketSha
       example: 'Before an upgrade, the engineer backs up R1 to the TFTP server 192.168.1.10 as "r1-confg".',
       commands: [
         ['copy running-config tftp:', 'Back up the config to a TFTP server'],
-        ['ftp 192.168.1.10', 'PC: open FTP (connectivity test in PacketShala)'],
+        ['ftp 192.168.1.10', 'PC: open FTP, then dir, put FILE, get FILE, quit'],
+        ['copy running-config ftp:', 'Router: needs "ip ftp username" and "ip ftp password"'],
       ],
       mistakes: ['Using TFTP across untrusted networks (no security).', 'TFTP service disabled on the server.', 'ACL blocking UDP 69.'],
       quiz: [
         { q: 'Which transport and port does TFTP use?', o: ['TCP 21', 'UDP 69', 'TCP 69', 'UDP 21'], a: 1, e: 'TFTP = UDP 69.' },
         { q: 'Which protocol supports user authentication?', o: ['TFTP', 'FTP', 'Both', 'Neither'], a: 1, e: 'FTP has username/password; TFTP has none.' },
       ],
-      exercise: 'Enable TFTP on a server and back up a router configuration to it.',
+      exercise: 'Enable TFTP on a server and back up a router configuration to it. Then do the same with SCP (Lab 41): it needs a login and is encrypted.',
+      labs: ['lab-41'],
     },
     {
       id: 'm4-time-services',

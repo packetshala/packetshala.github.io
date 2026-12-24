@@ -397,7 +397,7 @@ router eigrp 100
 | Protocol | Standard | Roles | Load balancing |
 |---|---|---|---|
 | **HSRP** | Cisco | Active / Standby | per group |
-| **VRRP** | IEEE (RFC 5798) | Master / Backup | per group |
+| **VRRP** | IETF (RFC 5798) | Master / Backup | per group |
 | **GLBP** | Cisco | AVG / AVF | yes, per host (multiple vMACs) |
 
 HSRP details: version 1 vMAC **0000.0c07.acXX** (XX = group), version 2 0000.0c9f.fXXX; default priority **100** (highest wins, then highest IP); **preemption is off by default** (\`standby 1 preempt\`); hellos every 3 s, hold 10 s.
@@ -426,8 +426,8 @@ PCs ka gateway = **virtual IP**, kisi router ka real IP nahi.`,
         { q: 'What is the default HSRP priority?', o: ['0', '1', '100', '255'], a: 2, e: 'Default 100; higher wins.' },
         { q: 'What should hosts use as their default gateway in an HSRP group?', o: ['The Active router physical IP', 'The virtual IP', 'The Standby router IP', 'The HSRP multicast address'], a: 1, e: 'Hosts use the VIP.' },
       ],
-      exercise: 'Do Lab 29 (Redundant Network Design): configure HSRP, then shut the Active router interface and keep a ping running from a PC.',
-      labs: ['lab-29'],
+      exercise: 'Do Lab 29 (Redundant Network Design): configure HSRP, then shut the Active router interface and keep a ping running from a PC. Lab 38 does the same with VRRP and tracking.',
+      labs: ['lab-29', 'lab-38'],
     },
     {
       id: 'm3-lpm',

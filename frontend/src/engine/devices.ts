@@ -12,11 +12,11 @@ export interface DeviceTemplate {
 
 export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'router', label: 'Router', model: 'Cisco 2911 (default) - 9 models', prefix: 'Router', ios: true, description: 'Default 2911: 3x GigabitEthernet + HWIC-2T (2x Serial). Choose other models (2621XM ... Catalyst 8200) and add WIC/HWIC/NIM modules in the Physical tab. Routing, NAT, DHCP, ACL, OSPF.' },
-  { type: 'switch', label: 'L2 Switch', model: 'Catalyst 2960-24TT (default) - 5 models', prefix: 'Switch', ios: true, description: 'Default 2960-24TT: 24x FastEthernet + 2x GigabitEthernet. Other models from 2950 to Catalyst 9200. VLANs, trunks, STP, port-security.' },
-  { type: 'l3switch', label: 'L3 Switch', model: 'Catalyst 3650-24PS (default) - 3 models', prefix: 'MLS', ios: true, description: 'Default 3650-24PS: 24x GigabitEthernet + 4x SFP uplinks. Also 3560 and Catalyst 9300. SVIs, routed ports, ip routing.' },
+  { type: 'switch', label: 'L2 Switch', model: 'Catalyst 2960-24TT (default) - 9 models', prefix: 'Switch', ios: true, description: 'Default 2960-24TT: 24x FastEthernet + 2x GigabitEthernet. Other models from 2950 to Catalyst 9200, two of them with PoE. VLANs, trunks, STP, port-security.' },
+  { type: 'l3switch', label: 'L3 Switch', model: 'Catalyst 3650-24PS (default) - 5 models', prefix: 'MLS', ios: true, description: 'Default 3650-24PS: 24x GigabitEthernet + 4x SFP uplinks. Also 3560 and Catalyst 9300. SVIs, routed ports, ip routing.' },
   { type: 'pc', label: 'PC', model: 'PC', prefix: 'PC', ios: false, description: 'Desktop with one Ethernet NIC.' },
   { type: 'laptop', label: 'Laptop', model: 'Laptop', prefix: 'Laptop', ios: false, description: 'Ethernet NIC + wireless NIC.' },
-  { type: 'server', label: 'Server', model: 'Server', prefix: 'Server', ios: false, description: 'DHCP, DNS, HTTP, FTP, TFTP, NTP, Syslog services.' },
+  { type: 'server', label: 'Server', model: 'Server', prefix: 'Server', ios: false, description: 'DHCP, DNS, HTTP, FTP, TFTP, SCP/SFTP, NTP, Syslog and AAA (RADIUS, TACACS+) services.' },
   { type: 'printer', label: 'Printer', model: 'Network Printer', prefix: 'Printer', ios: false, description: 'Network printer (end host).' },
   { type: 'ipcam', label: 'IP Camera', model: 'CCTV IP Camera', prefix: 'Camera', ios: false, description: 'CCTV camera (end host).' },
   { type: 'firewall', label: 'Firewall', model: 'NL-FW (simplified zone firewall)', prefix: 'Firewall', ios: true, description: 'IOS-style CLI + zone/security-level rule table, stateful.' },
@@ -94,6 +94,8 @@ export function defaultServices(): ServerServices {
     tftp: { enabled: false, files: [] },
     ntp: { enabled: false },
     syslog: { enabled: false, logs: [] },
+    ssh: { enabled: false, users: [{ name: 'admin', password: 'cisco' }], files: [] },
+    aaa: { enabled: false, clients: [], users: [] },
   };
 }
 

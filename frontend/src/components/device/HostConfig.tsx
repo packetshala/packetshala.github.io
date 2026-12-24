@@ -4,7 +4,7 @@ import { useSim, useApp } from '../../lib/store';
 import { dhcpRelease, dhcpRenew } from '../../engine/services';
 import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
 import type { Device, Iface } from '../../engine/types';
-import { Badge, Button, Callout, Field, Input } from '../ui';
+import { Badge, Button, Callout, Field, Input, Select } from '../ui';
 import { fmt6, parse6, parseCidr6 } from '../../engine/ip6';
 import { getState6, hostNic6 } from '../../engine/compute6';
 
@@ -104,6 +104,22 @@ export function HostConfig({ dev }: { dev: Device }) {
         )}
       </section>
       <Ipv6Form dev={dev} onApply={bump} />
+      <section className="space-y-1">
+        <h4 className="font-semibold">Operating system</h4>
+        <Select
+          value={h.os ?? 'windows'}
+          onChange={(e) => {
+            h.os = e.target.value === 'windows' ? undefined : (e.target.value as 'linux' | 'macos');
+            bump();
+          }}
+          aria-label="Operating system"
+        >
+          <option value="windows">Windows (ipconfig, tracert, nslookup)</option>
+          <option value="linux">Linux (ip addr, ip route, dig)</option>
+          <option value="macos">macOS (ifconfig, networksetup, dig)</option>
+        </Select>
+        <p className="text-xs text-muted">Only the commands of the Command Prompt change; the network settings stay the same. Type help there to see the list.</p>
+      </section>
       {dev.type === 'laptop' && <WifiForm dev={dev} onApply={bump} />}
     </div>
   );

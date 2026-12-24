@@ -5,13 +5,13 @@ import { emptyTopology, createDevice } from '../../engine/devices';
 
 const ERR = /^% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)/;
 const switchCats = ['Switching', 'STP & EtherChannel'];
-const switchCmds = /switchport|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel/;
+const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel/;
 
 it('every reference example runs in PacketShala', () => {
   const bad: string[] = [];
   for (const r of COMMAND_REF) {
-    const sw = switchCats.includes(r.category) || switchCmds.test(r.cmd);
-    const l3 = /ip routing|no switchport|trunk encapsulation/.test(r.cmd);
+    const sw = switchCats.includes(r.category) || switchCmds.test(r.cmd) || /switchport/.test(r.purpose + r.syntax);
+    const l3 = /ip routing|no switchport|trunk encapsulation|power inline/.test(r.cmd);
     const type = l3 ? 'l3switch' : sw ? 'switch' : 'router';
     const topo = emptyTopology();
     const d = createDevice(topo, type);
@@ -30,6 +30,10 @@ it('every reference example runs in PacketShala', () => {
       router6: ['enable', 'configure terminal', 'ipv6 unicast-routing', 'ipv6 router ospf 1'],
       eigrp: ['enable', 'configure terminal', 'router eigrp 1'],
       rip: ['enable', 'configure terminal', 'router rip'],
+      radius: ['enable', 'configure terminal', 'radius server T'],
+      tacacs: ['enable', 'configure terminal', 'tacacs server T'],
+      aaagroup: ['enable', 'configure terminal', 'aaa new-model', 'aaa group server radius T'],
+      raguard: ['enable', 'configure terminal', 'ipv6 nd raguard policy T'],
     };
     if (r.cmd === 'clock rate' || r.cmd === 'encapsulation ppp') pre.if = ['enable', 'configure terminal', 'interface s0/1/0'];
     if (r.cmd === 'ppp authentication') pre.if = ['enable', 'configure terminal', 'interface s0/1/0', 'encapsulation ppp'];

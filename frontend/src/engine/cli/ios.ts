@@ -22,8 +22,11 @@ import { registerIpv6, doPing6, doTrace6 } from './ios6';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
 import { isIp6 } from '../ip6';
+import { dhcpClientRequest, duplexWarning, pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } from './ccna2';
+import { flashText, registerFiles } from './files';
+import { isType5 } from '../md5crypt';
 
-export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip';
+export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard';
 
 export interface CliCtx {
   s: Session;
@@ -42,7 +45,7 @@ function cmd(modes: string, pattern: string, handler: Handler, opts: { devs?: st
 }
 
 const EXEC = 'user,priv';
-const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip';
+const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip,radius,tacacs,aaagroup,raguard';
 const IFM = 'if,subif,ifrange';
 const SW = 'switch,l3switch';
 const RT = 'router,l3switch,firewall';
@@ -97,12 +100,12 @@ cmd('priv', 'configure', (c) => {
 });
 cmd(EXEC, 'terminal length <num:n:0-512>', () => {});
 cmd(EXEC, 'terminal monitor', () => {});
-cmd(EXEC, 'ping <word:host>', (c, a) => doPing(c, str(a, 'host'), 5));
-cmd(EXEC, 'ping <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), Math.min(Number(a.n), 20)));
-cmd(EXEC, 'ping <word:host> source <word:src>', (c, a) => doPing(c, str(a, 'host'), 5, str(a, 'src')));
-cmd(EXEC, 'ping <word:host> source <word:src> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), Math.min(Number(a.n), 20), str(a, 'src')));
-cmd(EXEC, 'ping ipv6 <word:host>', (c, a) => doPing(c, str(a, 'host'), 5));
-cmd(EXEC, 'ping ipv6 <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), Math.min(Number(a.n), 20)));
+cmd(EXEC, 'ping <word:host>', (c, a) => doPing(c, str(a, 'host'), { count: 5 }));
+cmd(EXEC, 'ping <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), { count: Number(a.n) }));
+cmd(EXEC, 'ping <word:host> source <word:src>', (c, a) => doPing(c, str(a, 'host'), { count: 5, source: str(a, 'src') }));
+cmd(EXEC, 'ping <word:host> source <word:src> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), { count: Number(a.n), source: str(a, 'src') }));
+cmd(EXEC, 'ping ipv6 <word:host>', (c, a) => doPing(c, str(a, 'host'), { count: 5 }));
+cmd(EXEC, 'ping ipv6 <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), { count: Number(a.n) }));
 cmd(EXEC, 'traceroute ipv6 <word:host>', (c, a) => doTrace(c, str(a, 'host')));
 cmd(EXEC, 'traceroute <word:host>', (c, a) => doTrace(c, str(a, 'host')));
 cmd(EXEC, 'ssh -l <word:user> <word:host>', (c, a) => c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')));
@@ -122,21 +125,6 @@ cmd('priv', 'write', (c) => {
 cmd('priv', 'write memory', (c) => {
   saveStartup(c.d);
   c.out.push('Building configuration...', '[OK]');
-});
-cmd('priv', 'copy startup-config running-config', (c) => {
-  if (!c.d.startup) return void c.out.push('%Error opening nvram:/startup-config (No such file or directory)');
-  restoreStartup(c.topo, c.d, true);
-  c.out.push('Destination filename [running-config]? ', `${c.d.startup ? 1200 : 0} bytes copied in 0.416 secs`);
-});
-cmd('priv', 'copy running-config tftp:', (c) => {
-  c.s.ask('Address or name of remote host []? ', false, (host) => {
-    const def = `${c.d.name.toLowerCase()}-confg`;
-    c.s.ask(`Destination filename [${def}]? `, false, (fname) => {
-      const r = tftpPut(c.topo, c.d.id, host.trim(), fname.trim() || def, runningConfig(c.d));
-      return r.ok ? `Writing running-config...!!\n[OK - ${runningConfig(c.d).length} bytes]` : `%Error opening tftp://${host.trim()}/${fname.trim() || def} (Timed out)\n! PacketShala hint: ${r.reason}`;
-    });
-    return '';
-  });
 });
 cmd('priv', '{erase} startup-config', (c) => {
   c.s.ask('Erasing the nvram filesystem will remove all configuration files! Continue? [confirm]', false, (x) => {
@@ -182,7 +170,6 @@ cmd('priv', 'clear ip nat translation *', (c) => {
 cmd('priv', 'clear ip ospf process', (c) => {
   c.s.ask('Reset ALL OSPF processes? [no]: ', false, () => '');
 });
-cmd('priv', 'clear counters', (c) => c.out.push('Clear "show interface" counters on all interfaces [confirm]'));
 cmd('priv', 'clear access-list counters', (c) => {
   for (const acl of Object.values(ios(c).acls)) for (const e of acl.entries) e.hits = 0;
 });
@@ -252,6 +239,8 @@ cmd(EXEC, 'show mac address-table', (c) => c.out.push(S.showMacTable(c.topo, c.d
 cmd(EXEC, 'show mac address-table dynamic', (c) => c.out.push(S.showMacTable(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show ip ospf neighbor', (c) => c.out.push(S.showOspfNeighbor(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip ospf database', (c) => c.out.push(S.showOspfDatabase(c.topo, c.d)), { devs: RT });
+cmd(EXEC, 'show ip ospf interface', (c) => c.out.push(showOspfInterface(c.topo, c.d)), { devs: RT });
+cmd(EXEC, 'show ip ospf interface <if:if>', (c, a) => c.out.push(showOspfInterface(c.topo, c.d, findIface(c.d, str(a, 'if'))?.name ?? '-')), { devs: RT });
 cmd(EXEC, 'show ip ospf interface brief', (c) => c.out.push(S.showOspfIntBrief(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip ospf', (c) => c.out.push(S.showOspf(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip protocols', (c) => c.out.push([S.showIpProtocols(c.topo, c.d), eigrpProtocolsText(c).join('\n'), ripProtocolsText(c)].filter(Boolean).join('\n\n')), { devs: RT });
@@ -311,12 +300,12 @@ cmd(EXEC, 'show logging', (c) => {
   const o = ios(c);
   c.out.push('Syslog logging: enabled (0 messages dropped, 0 flushes, 0 overruns)', '    Console logging: level debugging', `    Trap logging: level informational, ${o.loggingHosts.length} message lines logged`);
   for (const h of o.loggingHosts) c.out.push(`        Logging to ${h}  (udp port 514)`);
-  c.out.push('', 'Log Buffer:', ...c.d.runtime.log.slice(-30));
+  // a switch repeats this CDP message every minute as long as the mismatch is there
+  const cdp = c.d.interfaces.map((i) => duplexWarning(c.topo, c.d, i)).filter((x) => x && !c.d.runtime.log.some((l) => l.includes(x)));
+  c.out.push('', 'Log Buffer:', ...c.d.runtime.log.slice(-30), ...cdp.map((x) => `*${x}`));
 });
-cmd(EXEC, 'show standby brief', (c) => c.out.push(S.showStandby(c.topo, c.d)), { devs: RT });
-cmd(EXEC, 'show standby', (c) => c.out.push(S.showStandby(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show users', (c) => c.out.push('    Line       User       Host(s)              Idle       Location', `*  0 con 0                idle                 00:00:00`));
-cmd(EXEC, 'show flash:', (c) => c.out.push('Directory of flash:/', '    1  -rw-    33591768          <no date>  packetshala-universalk9.bin', '', '64016384 bytes total (30424616 bytes free)'));
+cmd(EXEC, 'show flash:', (c) => c.out.push(flashText(c.d)));
 cmd(EXEC, 'show snmp community', (c) => c.out.push(...ios(c).snmpCommunities.map((s) => `Community name: ${s.name}\nCommunity Index: ${s.name}\nstorage-type: nonvolatile  active  access: ${s.mode === 'RO' ? 'read-only' : 'read-write'}\n`)));
 cmd(EXEC, 'show vtp status', (c) => c.out.push(`VTP Version                     : 2`, `VTP Operating Mode              : ${ios(c).vtpMode ?? 'Server'}`, `VTP Domain Name                 : ${ios(c).vtpDomain ?? ''}`, `Number of existing VLANs        : ${Object.keys(ios(c).vlans).length + 4}`, '(VTP propagation is not simulated)'), { devs: SW, approx: true });
 
@@ -361,6 +350,11 @@ cmd('config', 'enable secret <word:pw>', (c, a) => {
   if (ios(c).enablePassword === str(a, 'pw')) c.out.push('% The enable secret you have chosen is the same as your enable password.');
 });
 cmd('config', 'enable secret 0 <word:pw>', (c, a) => void (ios(c).enableSecret = str(a, 'pw')));
+cmd('config', 'enable secret 5 <word:h>', (c, a) => {
+  if (!isType5(str(a, 'h'))) return void c.out.push('ERROR: The secret you entered is not a valid encrypted secret.', 'To enter an UNENCRYPTED secret, do not specify type 5 encryption.');
+  ios(c).enableSecret = str(a, 'h');
+});
+cmd('config', 'enable password 7 <word:pw>', (c, a) => void (ios(c).enablePassword = plain7(str(a, 'pw'))));
 cmd('config', 'enable password <word:pw>', (c, a) => {
   if (pwTooShort(c, str(a, 'pw'))) return;
   ios(c).enablePassword = str(a, 'pw');
@@ -416,6 +410,16 @@ cmd('config', 'username <word:u> secret <word:pw>', (c, a) => addUser(c, str(a, 
 cmd('config', 'username <word:u> password <word:pw>', (c, a) => addUser(c, str(a, 'u'), str(a, 'pw'), false));
 cmd('config', 'username <word:u> privilege <num:p:0-15> secret <word:pw>', (c, a) => addUser(c, str(a, 'u'), str(a, 'pw'), true, Number(a.p)));
 cmd('config', 'username <word:u> privilege <num:p:0-15> password <word:pw>', (c, a) => addUser(c, str(a, 'u'), str(a, 'pw'), false, Number(a.p)));
+for (const p of ['', 'privilege <num:p:0-15> ']) {
+  const lvl = (a: Args) => (a.p === undefined ? 1 : Number(a.p));
+  cmd('config', `username <word:u> ${p}secret 5 <word:h>`, (c, a) => {
+    if (!isType5(str(a, 'h'))) return void c.out.push('ERROR: The secret you entered is not a valid encrypted secret.');
+    addUser(c, str(a, 'u'), str(a, 'h'), true, lvl(a));
+  });
+  cmd('config', `username <word:u> ${p}secret 0 <word:pw>`, (c, a) => addUser(c, str(a, 'u'), str(a, 'pw'), true, lvl(a)));
+  cmd('config', `username <word:u> ${p}password 0 <word:pw>`, (c, a) => addUser(c, str(a, 'u'), str(a, 'pw'), false, lvl(a)));
+  cmd('config', `username <word:u> ${p}password 7 <word:pw>`, (c, a) => addUser(c, str(a, 'u'), plain7(str(a, 'pw')), false, lvl(a)));
+}
 cmd('config', 'no username <word:u>', (c, a) => {
   ios(c).users = ios(c).users.filter((u) => u.name !== str(a, 'u'));
   bump(c);
@@ -472,15 +476,6 @@ cmd('config', 'banner motd <rest:text>', (c, a) => {
   ios(c).banner = end > 0 ? t.slice(1, end) : t.slice(1);
 });
 cmd('config', 'no banner motd', (c) => void (ios(c).banner = undefined));
-cmd('config', 'aaa new-model', (c) => {
-  ios(c).aaaNewModel = true;
-  c.out.push('% PacketShala: AAA is stored; login uses the local username database (AAA method lists are approximated).');
-}, { approx: true });
-cmd('config', 'no aaa new-model', (c) => void (ios(c).aaaNewModel = false));
-cmd('config', 'aaa authentication login default local', (c) => {
-  if (!ios(c).extraLines.includes('aaa authentication login default local')) ios(c).extraLines.push('aaa authentication login default local');
-}, { approx: true });
-
 // lines
 cmd('config', 'line console 0', (c) => c.s.enterLine('con'));
 cmd('config', 'line vty <num:a:0-15> <num:b:0-15>', (c) => c.s.enterLine('vty'));
@@ -489,14 +484,18 @@ cmd('config', 'line aux 0', (c) => c.s.enterLine('aux'));
 const auxLine: LineCfg = { login: 'none', transport: 'none' };
 const line = (c: CliCtx): LineCfg => (c.s.lineKind === 'con' ? ios(c).lineCon : c.s.lineKind === 'vty' ? ios(c).lineVty : auxLine);
 cmd('line', 'password <word:pw>', (c, a) => void (pwTooShort(c, str(a, 'pw')) || (line(c).password = str(a, 'pw'))));
-cmd('line', 'password 7 <word:pw>', (c, a) => void (line(c).password = str(a, 'pw')));
+cmd('line', 'password 7 <word:pw>', (c, a) => void (line(c).password = plain7(str(a, 'pw'))));
+cmd('line', 'password 0 <word:pw>', (c, a) => void (line(c).password = str(a, 'pw')));
 cmd('line', 'no password', (c) => void (line(c).password = undefined));
 cmd('line', 'login', (c) => {
   const l = line(c);
   l.login = 'login';
   if (!l.password) c.out.push('% Login disabled on line, until \'password\' is set');
 });
-cmd('line', 'login local', (c) => void (line(c).login = 'local'));
+cmd('line', 'login local', (c) => {
+  line(c).login = 'local';
+  if (ios(c).aaaNewModel) c.out.push('% PacketShala: "aaa new-model" is on, so this line uses AAA method lists ("login authentication <list>"); real IOS does not accept "login local" now.');
+});
 cmd('line', 'no login', (c) => void (line(c).login = 'none'));
 cmd('line', 'transport input {ssh|telnet|all|none}:t', (c, a) => void (line(c).transport = str(a, 't') as 'ssh'));
 cmd('line', 'transport input {ssh|telnet} {ssh|telnet}', (c) => void (line(c).transport = 'all'));
@@ -972,6 +971,15 @@ cmd(IFM, 'no shutdown', (c) => {
     if (i.portSecurity) i.portSecurity.learned = [];
     bump(c);
     linkMessages(c, i, b);
+    const dup = duplexWarning(c.topo, c.d, i);
+    if (dup) {
+      c.out.push(dup);
+      sendSyslog(c.topo, c.d.id, dup);
+    }
+    if (i.dhcpClient && !i.ip) {
+      const m = dhcpClientRequest(c.topo, c.d, i);
+      if (m) c.out.push(m);
+    }
   }
 });
 
@@ -992,6 +1000,7 @@ cmd(IFM, 'ip address <ip:ip> <ip:mask>', (c, a) => {
     i.ip = ip;
     i.mask = mask;
     i.dhcpClient = false;
+    delete i.lease;
     bump(c);
   }
 });
@@ -1000,14 +1009,10 @@ cmd(IFM, 'no ip address', (c) => {
     i.ip = undefined;
     i.mask = undefined;
     i.dhcpClient = false;
+    delete i.lease;
   }
   bump(c);
 });
-cmd(IFM, 'ip address dhcp', (c) => {
-  for (const i of ifaces(c)) i.dhcpClient = true;
-  c.out.push('% PacketShala: "ip address dhcp" is stored; router DHCP clients are not simulated - use a static address.');
-}, { approx: true });
-
 // switchport
 const swIfaces = (c: CliCtx) => {
   const list = ifaces(c);
@@ -1307,13 +1312,6 @@ cmd(IFM, 'no ip arp inspection trust', (c) => {
   for (const i of ifaces(c)) i.arpInspTrust = false;
 }, { devs: SW });
 cmd(IFM, 'ip dhcp snooping limit rate <num:r:1-2048>', () => {}, { devs: SW, approx: true });
-cmd(IFM, 'speed {10|100|1000|auto}:s', (c, a) => {
-  for (const i of ifaces(c)) i.speedSetting = str(a, 's');
-}, { approx: true });
-cmd(IFM, 'duplex {half|full|auto}:s', (c, a) => {
-  for (const i of ifaces(c)) i.duplexSetting = str(a, 's');
-  if (str(a, 's') === 'half') c.out.push('% PacketShala: duplex is stored; half/full duplex mismatch effects (late collisions) are not simulated.');
-}, { approx: true });
 cmd(IFM, 'clock rate <num:r:300-8000000>', (c, a) => {
   for (const i of ifaces(c)) {
     if (i.kind !== 'serial') return void c.out.push('% Invalid input detected: clock rate is only valid on serial interfaces');
@@ -1377,34 +1375,6 @@ cmd(IFM, 'cdp enable', (c) => {
 cmd(IFM, 'no cdp enable', (c) => {
   for (const i of ifaces(c)) i.cdp = false;
 });
-cmd(IFM, 'standby <num:g:0-255> ip <ip:vip>', (c, a) => {
-  for (const i of ifaces(c)) {
-    i.standby = i.standby || [];
-    const g = i.standby.find((x) => x.group === Number(a.g));
-    if (g) g.ip = str(a, 'vip');
-    else i.standby.push({ group: Number(a.g), ip: str(a, 'vip'), priority: 100, preempt: false });
-  }
-  bump(c);
-}, { devs: RT });
-cmd(IFM, 'standby <num:g:0-255> priority <num:p:0-255>', (c, a) => {
-  for (const i of ifaces(c)) {
-    const g = i.standby?.find((x) => x.group === Number(a.g));
-    if (!g) return void c.out.push('% Configure "standby <group> ip <virtual-ip>" first');
-    g.priority = Number(a.p);
-  }
-  bump(c);
-}, { devs: RT });
-cmd(IFM, 'standby <num:g:0-255> preempt', (c, a) => {
-  for (const i of ifaces(c)) {
-    const g = i.standby?.find((x) => x.group === Number(a.g));
-    if (g) g.preempt = true;
-  }
-  bump(c);
-}, { devs: RT });
-cmd(IFM, 'no standby <num:g:0-255>', (c, a) => {
-  for (const i of ifaces(c)) i.standby = (i.standby || []).filter((x) => x.group !== Number(a.g));
-  bump(c);
-}, { devs: RT });
 cmd(IFM, 'nameif <word:z>', (c, a) => {
   for (const i of ifaces(c)) i.zone = str(a, 'z');
   bump(c);
@@ -1462,31 +1432,40 @@ function resolveHost(c: CliCtx, host: string): string | null {
   return r.ip!;
 }
 
-function doPing(c: CliCtx, host: string, count: number, source?: string) {
-  if (isIp6(host)) return doPing6(c, host, count, source);
+function doPing(c: CliCtx, host: string, o: PingOpts) {
+  const { count, size = 100, timeout = 2 } = o;
+  if (isIp6(host)) return doPing6(c, host, Math.min(count, 100), o.source);
   const ip = resolveHost(c, host);
   if (!ip) return;
-  if (source && !isIp(source)) {
-    const n = normalizeIfName(source);
-    if (!n || !findIface(c.d, n)) return void c.out.push('% Invalid source interface');
-    source = n;
+  let source: string | undefined;
+  if (o.source) {
+    source = pingSource(c.d, o.source);
+    if (!source) return void c.out.push('% Invalid source interface - use an interface name or one of the addresses of this device');
   }
-  const r = ping(c.topo, c.d.id, ip, count, { source });
-  c.out.push('Type escape sequence to abort.', `Sending ${count}, 100-byte ICMP Echos to ${ip}, timeout is 2 seconds:`);
+  const r = ping(c.topo, c.d.id, ip, count, { source, size: o.size, df: o.df });
+  c.out.push('Type escape sequence to abort.', `Sending ${count}, ${size}-byte ICMP Echos to ${ip}, timeout is ${timeout} seconds:`);
   if (source) c.out.push(`Packet sent with a source address of ${r.srcIp}`);
-  c.out.push(r.results.join(''));
+  if (o.df) c.out.push('Packet sent with the DF bit set');
+  const marks = r.results.join('');
+  for (let k = 0; k < marks.length; k += 70) c.out.push(marks.slice(k, k + 70));
   const okN = r.results.filter((x) => x === '!').length;
-  c.out.push(`Success rate is ${Math.round((okN / count) * 100)} percent (${okN}/${count})${okN ? ', round-trip min/avg/max = 0/1/4 ms' : ''}`);
+  c.out.push(`Success rate is ${Math.floor((okN / count) * 100)} percent (${okN}/${count})${okN ? ', round-trip min/avg/max = 0/1/4 ms' : ''}`);
   if (!r.ok && r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
+  else if (r.lossy) c.out.push('! PacketShala hint: packets are lost on a link of this path - look at "show interfaces" (CRC, late collisions) for a duplex mismatch or a bad cable.');
   else if (r.results[0] === '.' && okN) c.out.push('! PacketShala note: the first packet was lost while ARP resolved the next-hop MAC address (normal Cisco behaviour).');
   c.s.lastSim = { title: `ping ${ip} from ${c.d.name}`, steps: r.steps, ok: r.ok };
 }
 
-function doTrace(c: CliCtx, host: string) {
+function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number; maxTtl?: number } = {}) {
   if (isIp6(host)) return doTrace6(c, host);
   const ip = resolveHost(c, host);
   if (!ip) return;
-  const r = traceroute(c.topo, c.d.id, ip);
+  let source: string | undefined;
+  if (o.source) {
+    source = pingSource(c.d, o.source);
+    if (!source) return void c.out.push('% Invalid source address');
+  }
+  const r = traceroute(c.topo, c.d.id, ip, o.maxTtl ?? 30, { source, minTtl: o.minTtl });
   c.out.push('Type escape sequence to abort.', `Tracing the route to ${ip}`, '');
   for (const h of r.hops) c.out.push(`${String(h.ttl).padStart(3)} ${h.ip ? `${h.ip} 0 msec 1 msec 0 msec` : '*  *  *'}`);
   c.s.lastSim = { title: `traceroute ${ip} from ${c.d.name}`, steps: r.steps, ok: r.reached };
@@ -1513,3 +1492,5 @@ export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 's
 registerIpv6(cmd);
 registerEigrp(cmd);
 registerRip(cmd);
+registerCcna2(cmd, { linkMessages, ping: doPing, trace: doTrace });
+registerFiles(cmd);

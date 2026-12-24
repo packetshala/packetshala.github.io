@@ -1,4 +1,20 @@
-**What is new in 1.9.9: traceroute on long paths**
+**What is new in 2.0.0: ready for the new CCNA exam (200-301 v2.0)**
+
+Cisco changes the CCNA exam on **3 February 2027**. This version adds the new topics, with lessons, labs and commands that really work.
+
+- **Module 7 "New in CCNA v2.0":** 18 lessons in English and Hinglish. The first one says what changes and shows for every exam topic where you learn it in PacketShala. New subjects: OSPFv3, VRRP, RADIUS and TACACS+, SCP and SFTP, DNS records, storm control and RA guard, PoE, cable problems, Windows/macOS/Linux clients, AI and agents, good prompts, Ansible.
+- **10 new labs** (now 46): OSPFv3, VRRP with tracking, login with a RADIUS server, RA guard and storm control, backup with SCP, DNS records, bad cables and duplex mismatch, PoE, router as DHCP client and relay, Ansible.
+- **11 new tickets** (now 23): broken and too long cables, duplex and speed mismatch, wrong DNS record, empty DHCP pool, OSPF timers, and four IPv6 tickets on a small network of their own.
+- **Cables behave like real ones:** click a cable to set its length, damage it or set speed and duplex. Copper over 100 m loses packets, a duplex mismatch gives late collisions and CRC errors, different speeds take the link down. Look at `show interfaces`, `show interfaces counters errors`, `test cable-diagnostics tdr` and `show interfaces transceiver`.
+- **Servers have two new services:** AAA (RADIUS and TACACS+ with clients and users) and SFTP. DNS now has A, AAAA, CNAME, MX, NS, PTR and TXT records.
+- **PCs with Linux or macOS:** choose the operating system in the Config tab. The terminal then takes `ip addr`, `ip route`, `dig`, `ifconfig`, `networksetup` and more. Windows PCs also know `nslookup -type=mx`, `netstat`, `route print`, `scp`, `sftp` and others.
+- **Ansible:** a Linux or macOS PC has an Ansible tab. Write a playbook and change all routers and switches of your network at once.
+- **PoE:** let the switch power an access point or a camera, with a power budget. Without power the canvas shows NO POWER.
+- **New commands:** `vrrp`, `track`, `standby track`, `aaa`, `radius server`, `tacacs server`, `storm-control`, `ipv6 nd raguard`, `power inline`, `ip address dhcp`, `copy running-config scp:`, `configure replace`, `ping` alone (extended ping) and many `show` commands. See the Command Reference.
+- **Honest limits:** storm control has the commands and the output, but the simulator makes no traffic storm. Ansible and the Linux/macOS terminal are small versions made for practice.
+- Fix: port labels no longer look crossed out when their device or cable is selected.
+
+**Also in 1.9.9: traceroute on long paths**
 
 - **Fix: `traceroute` on a router stopped after 15 hops.** It now goes up to 30, the default of Cisco routers, for IPv4 and IPv6 (`tracert` on a PC already did). In a line of 18 routers you see all 17 hops from the first to the last. In a routing loop it now also names the router you started from, instead of `*`.
 - **Fix: a network you open no longer touches the edges of the window.** There is a small margin on every side, also when you press the F key.

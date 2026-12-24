@@ -108,6 +108,7 @@ export function startMission(kind: Mission['kind'], id: string, opts: { timeLimi
   const info = missionInfo(m);
   const topo = startTopo(m);
   if (!info || !topo) return false;
+  topo.mission = true;
   m.title = info.title;
   useSim.getState().load(topo, { projectId: null, projectName: info.title, mission: m });
   const app = useApp.getState();
@@ -122,5 +123,6 @@ export function restartMission() {
   const m = useSim.getState().mission;
   if (!m) return;
   const topo = startTopo(m);
+  if (topo) topo.mission = true;
   if (topo) useSim.getState().load(topo, { mission: { ...m, startedAt: m.kind === 'exam' ? m.startedAt : Date.now() } });
 }

@@ -2,8 +2,8 @@
 // link/interface status, DTP trunk negotiation, EtherChannel bundling,
 // per-VLAN spanning tree, OSPF adjacencies + SPF, and routing tables.
 // Results are cached per topology revision.
-import { cableProblem, isConsoleCable } from './cables';
-import type { Device, Iface, Link, OspfProcess, SwMode, Topology } from './types';
+import { isConsoleCable } from './cables';
+import type { Device, FhrpGroup, Iface, Link, OspfProcess, SwMode, Topology } from './types';
 import { findIface, isHostType, isL3Iface, isSwitchType } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList, wildMatch } from './ip';
 import { evalAcl } from './acl';
@@ -11,6 +11,7 @@ import { carry, key, l2Flood, otherEnd } from './l2';
 import { computeEigrp, type EigrpDev } from './eigrp';
 import { computeRip, type RipDev } from './rip';
 import { serialProtoProblem } from './ppp';
+import { linkPhy, unpowered, type LinkPhy, type PhyPort } from './phy';
 
 export interface IfStatus {
   admin: boolean;
@@ -120,14 +121,20 @@ export interface DerivedState {
   ospf: Map<string, OspfDev>;
   eigrp?: Map<string, EigrpDev>;
   rip?: Map<string, RipDev>;
-  hsrp: Map<string, HsrpInfo[]>; // key dev|iface
+  hsrp: Map<string, HsrpInfo[]>; // key dev|iface (HSRP and VRRP groups)
+  phy: Map<string, PhyPort>; // key dev|iface: negotiated speed / duplex and cable problems
+  off: Set<string>; // devices without power
   warnings: string[];
 }
 export interface HsrpInfo {
   group: number;
   vip: string;
   priority: number;
-  state: 'Active' | 'Standby' | 'Listen' | 'Init';
+  state: 'Active' | 'Standby' | 'Listen' | 'Init'; // VRRP master = Active, VRRP backup = Standby / Listen
+  proto: 'hsrp' | 'vrrp';
+  base: number; // configured priority, before tracking lowers it
+  activePrio?: number;
+  standbyPrio?: number;
   activeIp?: string;
   standbyIp?: string;
   vmac: string;
@@ -250,6 +257,83 @@ export function deviceRoutes(d: Device): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// First hop redundancy: HSRP and VRRP
+// ---------------------------------------------------------------------------
+/** is the object / interface followed by "track" down? */
+export function trackIsDown(d: Device, st: DerivedState, t: { obj?: number; iface?: string }): boolean {
+  let ifn = t.iface;
+  let what: 'line-protocol' | 'ip routing' = 'line-protocol';
+  if (t.obj !== undefined) {
+    const o = d.ios?.tracks?.find((x) => x.id === t.obj);
+    if (!o) return false;
+    ifn = o.iface;
+    what = o.what;
+  }
+  const i = ifn ? findIface(d, ifn) : undefined;
+  if (!i) return true;
+  return !st.up.get(key(d.id, i.name))?.proto || (what === 'ip routing' && !i.ip);
+}
+
+/** priority after object tracking */
+export function fhrpPriority(d: Device, st: DerivedState, g: FhrpGroup): number {
+  let p = g.priority;
+  for (const t of g.track || []) if (trackIsDown(d, st, t)) p -= t.dec;
+  return Math.max(0, p);
+}
+
+export function fhrpMac(proto: 'hsrp' | 'vrrp', group: number, version: 1 | 2): string {
+  if (proto === 'vrrp') return `0000.5e00.01${group.toString(16).padStart(2, '0')}`;
+  return version === 2 ? `0000.0c9f.f${group.toString(16).padStart(3, '0')}` : `0000.0c07.ac${group.toString(16).padStart(2, '0')}`;
+}
+
+function electFhrp(topo: Topology, st: DerivedState) {
+  for (const d of Object.values(topo.devices)) {
+    for (const i of d.interfaces) {
+      if (!(i.standby?.length || i.vrrp?.length) || !i.ip || !st.up.get(key(d.id, i.name))?.proto) continue;
+      const fl = l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' });
+      const list: HsrpInfo[] = [];
+      for (const proto of ['hsrp', 'vrrp'] as const) {
+        for (const g of (proto === 'hsrp' ? i.standby : i.vrrp) || []) {
+          if (!g.ip) continue;
+          // a VRRP router that owns the virtual address always has priority 255
+          const own = (ip: string, x: FhrpGroup) => proto === 'vrrp' && ip === x.ip;
+          const me = { dev: d.id, ip: i.ip, base: own(i.ip, g) ? 255 : g.priority, prio: own(i.ip, g) ? 255 : fhrpPriority(d, st, g), pre: g.preempt };
+          const members = [me];
+          for (const e of fl.endpoints) {
+            const pd = topo.devices[e.device];
+            const pi = findIface(pd, e.iface);
+            const pg = (proto === 'hsrp' ? pi?.standby : pi?.vrrp)?.find((x) => x.group === g.group && x.ip === g.ip);
+            if (!pi?.ip || !pg || (pg.auth ?? '') !== (g.auth ?? '') || (proto === 'hsrp' && (pi.standbyVersion ?? 1) !== (i.standbyVersion ?? 1))) continue;
+            members.push({ dev: pd.id, ip: pi.ip, base: own(pi.ip, pg) ? 255 : pg.priority, prio: own(pi.ip, pg) ? 255 : fhrpPriority(pd, st, pg), pre: pg.preempt });
+          }
+          const by = (f: 'prio' | 'base') => [...members].sort((a, b) => b[f] - a[f] || ipToInt(b.ip) - ipToInt(a.ip));
+          // The router with the best configured priority became active first. When tracking lowers
+          // its priority, another router takes over only if that router may preempt.
+          const best = by('prio')[0];
+          const first = by('base')[0];
+          const active = best !== first && !best.pre ? first : best;
+          const rest = by('prio').filter((m) => m !== active);
+          list.push({
+            group: g.group,
+            vip: g.ip,
+            priority: me.prio,
+            state: me === active ? 'Active' : me === rest[0] ? 'Standby' : 'Listen',
+            activeIp: active.ip,
+            standbyIp: rest[0]?.ip,
+            vmac: fhrpMac(proto, g.group, i.standbyVersion ?? 1),
+            proto,
+            base: me.base,
+            activePrio: active.prio,
+            standbyPrio: rest[0]?.prio,
+          });
+        }
+      }
+      st.hsrp.set(key(d.id, i.name), list);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) if (d.type === 'wrouter') syncWRouter(d);
 
@@ -269,6 +353,8 @@ export function computeState(topo: Topology): DerivedState {
     routes: new Map(),
     ospf: new Map(),
     hsrp: new Map(),
+    phy: new Map(),
+    off: unpowered(topo),
     warnings: [],
   };
   for (const l of st.links) {
@@ -299,6 +385,14 @@ export function computeState(topo: Topology): DerivedState {
   }
   const errOf = (d: Device, i: Iface) => i.errDisabled || bpduErr.has(key(d.id, i.name));
 
+  // ---- speed / duplex negotiation and cable problems
+  const phys = new Map<string, LinkPhy>();
+  for (const l of st.links) {
+    if (l.cable === 'wireless') continue;
+    const r = linkPhy(topo, l);
+    if (r) phys.set(l.id, r);
+  }
+
   // ---- physical / loopback / sub-interface status
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
@@ -311,12 +405,12 @@ export function computeState(topo: Topology): DerivedState {
         if ((d.type === 'ap' && i.name === 'Radio0') || (d.type === 'wrouter' && i.name === 'Wireless')) line = admin;
         else {
           const p = peerOf(d.id, i.name);
-          line = admin && !err && !!p && !p.iface.shutdown && !errOf(p.dev, p.iface) && !p.dev.hw?.off;
-          const prob = p && cableProblem(topo, p.link);
-          if (prob) {
+          line = admin && !err && !!p && !p.iface.shutdown && !errOf(p.dev, p.iface) && !st.off.has(p.dev.id);
+          const ph = p && phys.get(p.link.id);
+          if (ph?.down) {
             line = false;
-            why = prob;
-          }
+            why = ph.down;
+          } else if (ph && line) st.phy.set(key(d.id, i.name), (p.link.a.device === d.id && p.link.a.iface === i.name ? ph.a : ph.b)!);
           // Serial: the DCE end clocks the line. Without "clock rate" it uses the default
           // DEFAULT_CLOCK_RATE (2000000 bps), as Packet Tracer and IOS 12.4 / 15 ISR routers do,
           // so a missing clock rate does not keep the line protocol down.
@@ -329,7 +423,10 @@ export function computeState(topo: Topology): DerivedState {
             }
           }
         }
-        if (d.hw?.off) line = false;
+        if (st.off.has(d.id)) {
+          line = false;
+          if (!d.hw?.off) why = `${d.name} has no power: it waits for PoE from the switch port`;
+        }
         st.up.set(key(d.id, i.name), { admin, line, proto: line && proto, err: err ? 'err-disabled' : undefined, why });
       } else if (i.kind === 'loopback') {
         st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: !i.shutdown, proto: !i.shutdown });
@@ -486,42 +583,15 @@ export function computeState(topo: Topology): DerivedState {
 
   // ---- powered-off devices: every interface is down
   for (const d of Object.values(topo.devices)) {
-    if (!d.hw?.off) continue;
+    if (!st.off.has(d.id)) continue;
     for (const i of d.interfaces) {
       const k = key(d.id, i.name);
-      st.up.set(k, { admin: !i.shutdown, line: false, proto: false });
+      st.up.set(k, { admin: !i.shutdown, line: false, proto: false, why: st.up.get(k)?.why });
     }
   }
 
-  // ---- HSRP (first hop redundancy) election
-  for (const d of Object.values(topo.devices)) {
-    for (const i of d.interfaces) {
-      if (!i.standby?.length || !i.ip || !st.up.get(key(d.id, i.name))?.proto) continue;
-      const fl = l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' });
-      const list: HsrpInfo[] = [];
-      for (const g of i.standby) {
-        const members = [{ dev: d.id, ip: i.ip, prio: g.priority }];
-        for (const e of fl.endpoints) {
-          const pd = topo.devices[e.device];
-          const pi = findIface(pd, e.iface);
-          const pg = pi?.standby?.find((x) => x.group === g.group && x.ip === g.ip);
-          if (pi?.ip && pg) members.push({ dev: pd.id, ip: pi.ip, prio: pg.priority });
-        }
-        members.sort((a, b) => b.prio - a.prio || ipToInt(b.ip) - ipToInt(a.ip));
-        const me = members.findIndex((m) => m.dev === d.id);
-        list.push({
-          group: g.group,
-          vip: g.ip,
-          priority: g.priority,
-          state: me === 0 ? 'Active' : me === 1 ? 'Standby' : 'Listen',
-          activeIp: members[0].ip,
-          standbyIp: members[1]?.ip,
-          vmac: `0000.0c07.ac${g.group.toString(16).padStart(2, '0')}`,
-        });
-      }
-      st.hsrp.set(key(d.id, i.name), list);
-    }
-  }
+  // ---- HSRP / VRRP (first hop redundancy) election
+  electFhrp(topo, st);
 
   // ---- routing: connected + static (first pass), OSPF, static (second pass)
   for (const d of Object.values(topo.devices)) {
@@ -760,6 +830,11 @@ function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null): Rou
     if (!ok) continue;
     const isDefault = s.prefix === '0.0.0.0' && s.mask === '0.0.0.0';
     statics.push({ code: isDefault ? 'S*' : 'S', prefix: networkOf(s.prefix, s.mask), mask: s.mask, ad: s.ad, metric: 0, nh: [nh] });
+  }
+  // "ip address dhcp": the gateway of the lease becomes a default route with distance 254
+  for (const i of d.interfaces) {
+    const gw = i.dhcpClient && i.ip ? i.lease?.gateway : undefined;
+    if (gw && st.up.get(key(d.id, i.name))?.proto) statics.push({ code: 'S*', prefix: '0.0.0.0', mask: '0.0.0.0', ad: 254, metric: 0, nh: [{ ip: gw }] });
   }
   // select best AD per prefix
   const all = [...base, ...statics, ...(ospf || [])];

@@ -8,6 +8,7 @@ import { useSim, useApp, getSession } from '../../lib/store';
 import { template, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
 import { httpGet } from '../../engine/services';
 import { getState } from '../../engine/compute';
+import { pdClass } from '../../engine/phy';
 import { key } from '../../engine/l2';
 import type { Device } from '../../engine/types';
 import { Terminal } from '../Terminal';
@@ -16,21 +17,24 @@ import { Badge, Button, Callout, Input, Select, Tabs, cx } from '../ui';
 import { IosGui } from './IosGui';
 import { HostConfig } from './HostConfig';
 import { ServerServices } from './ServerServices';
-import { FirewallRules, InternetConfig, SsidEditor, WRouterConfig } from './OtherConfig';
+import { AnsibleTab } from './AnsibleTab';
+import { FirewallRules, InternetConfig, PoePower, SsidEditor, WRouterConfig } from './OtherConfig';
 import { Session } from '../../engine/cli/session';
 
-type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'info';
+type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'ansible' | 'info';
 
 export function tabsFor(d: Device): { id: Tab; label: string }[] {
   const t: { id: Tab; label: string }[] = [];
   if (isIosDevice(d)) t.push({ id: 'cli', label: 'CLI' });
-  if (isHostType(d.type)) t.push({ id: 'desktop', label: 'Command Prompt' });
+  const unix = d.host?.os === 'linux' || d.host?.os === 'macos';
+  if (isHostType(d.type)) t.push({ id: 'desktop', label: unix ? 'Shell' : 'Command Prompt' });
   if (hasHardware(d.type)) t.push({ id: 'physical', label: 'Physical' });
   if (d.type === 'pc' || d.type === 'laptop') t.push({ id: 'terminal', label: 'Terminal' });
   if (d.type !== 'cloud') t.push({ id: 'config', label: 'Config' });
   if (d.type === 'server') t.push({ id: 'services', label: 'Services' });
   if (d.type === 'firewall') t.push({ id: 'rules', label: 'Firewall rules' });
   if (isHostType(d.type)) t.push({ id: 'browser', label: 'Web Browser' });
+  if (unix && (d.type === 'pc' || d.type === 'laptop')) t.push({ id: 'ansible', label: 'Ansible' });
   t.push({ id: 'info', label: 'Info' });
   return t;
 }
@@ -77,7 +81,8 @@ export function DevicePanel({
         {tab === 'services' && <ServerServices dev={dev} />}
         {tab === 'rules' && <FirewallRules dev={dev} />}
         {tab === 'browser' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <Browser dev={dev} />)}
-        {tab === 'info' && <Info dev={dev} />}
+        {tab === 'ansible' && <AnsibleTab dev={dev} />}
+        {tab === 'info' && <Info key={dev.host?.os} dev={dev} />}
       </div>
       </div>
     </div>
@@ -186,12 +191,19 @@ function Header({ dev, onClose, compact, headerProps, actions }: { dev: Device; 
 
 function ConfigTab({ dev }: { dev: Device }) {
   if (isIosDevice(dev)) return <IosGui key={dev.id} dev={dev} />;
-  if (isHostType(dev.type)) return <HostConfig key={dev.id} dev={dev} />;
+  if (isHostType(dev.type))
+    return (
+      <div className="space-y-4">
+        {pdClass(dev) && <PoePower dev={dev} />}
+        <HostConfig key={dev.id} dev={dev} />
+      </div>
+    );
   if (dev.type === 'wrouter') return <WRouterConfig key={dev.id} dev={dev} />;
   if (dev.type === 'ap')
     return (
       <div className="space-y-3 text-sm">
         <Callout tone="info">An autonomous access point bridges each SSID to a VLAN on its wired uplink (GigabitEthernet0). It has no IP routing; clients get addresses from the DHCP server of their VLAN.</Callout>
+        <PoePower dev={dev} />
         <SsidEditor key={dev.id} dev={dev} />
       </div>
     );
@@ -253,14 +265,25 @@ const SHOW_IOS = [
   'show ip dhcp binding',
   'show port-security',
   'show standby brief',
+  'show vrrp brief',
+  'show interfaces counters errors',
+  'show power inline',
+  'show storm-control',
+  'show aaa servers',
   'show startup-config',
   'show version',
 ];
 
+const HOST_INFO = {
+  windows: ['ipconfig /all', 'arp -a', 'route print', 'netstat -an'],
+  linux: ['ip addr', 'ip route', 'ip neigh', 'ethtool eth0'],
+  macos: ['ifconfig', 'netstat -rn', 'arp -a', 'scutil --dns'],
+};
+
 function Info({ dev }: { dev: Device }) {
   const topo = useSim((s) => s.topo);
   const version = useSim((s) => s.version);
-  const [cmd, setCmd] = useState(isIosDevice(dev) ? 'show ip interface brief' : 'ipconfig /all');
+  const [cmd, setCmd] = useState(isIosDevice(dev) ? 'show ip interface brief' : HOST_INFO[dev.host?.os ?? 'windows'][0]);
   const st = getState(topo);
   let output = '';
   if (isIosDevice(dev) || isHostType(dev.type)) {
@@ -307,7 +330,7 @@ function Info({ dev }: { dev: Device }) {
       {(isIosDevice(dev) || isHostType(dev.type)) && (
         <div>
           <Select value={cmd} onChange={(e) => setCmd(e.target.value)} className="mb-2 w-full font-mono">
-            {(isIosDevice(dev) ? SHOW_IOS : ['ipconfig /all', 'arp -a']).map((c) => (
+            {(isIosDevice(dev) ? SHOW_IOS : HOST_INFO[dev.host?.os ?? 'windows']).map((c) => (
               <option key={c}>{c}</option>
             ))}
           </Select>

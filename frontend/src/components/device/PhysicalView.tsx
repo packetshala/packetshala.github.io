@@ -32,14 +32,14 @@ function portInfo(topo: Topology, st: DerivedState, d: Device, spec: PortSpec): 
     peer = { device: pd?.name ?? '?', iface: o.iface, cable: CABLES[link.cable]?.label ?? link.cable, cableColor: CABLES[link.cable]?.color ?? '#888' };
   }
   if (spec.kind === 'wireless') {
-    const off = !!d.hw?.off;
+    const off = st.off.has(d.id);
     const clients = ends.map((l) => topo.devices[l.a.device === d.id ? l.b.device : l.a.device]?.name ?? '?');
     const isRadio = d.type === 'ap' || d.type === 'wrouter';
     const ssids = (d.ssids ?? []).map((s) => `${s.ssid} (${s.security})`).join(', ');
     const rows: [string, string][] = [
       ['Interface', spec.name],
       ['Radio', spec.speed],
-      ['Status', off ? 'Device powered off' : link ? 'associated' : isRadio ? (ssids ? 'broadcasting, no clients' : 'no SSID configured') : 'not associated'],
+      ['Status', off ? (d.hw?.off ? 'Device powered off' : 'No power: waits for PoE') : link ? 'associated' : isRadio ? (ssids ? 'broadcasting, no clients' : 'no SSID configured') : 'not associated'],
     ];
     if (isRadio) {
       rows.push(['SSIDs', ssids || 'none - set one in the Config tab']);
@@ -50,11 +50,11 @@ function portInfo(topo: Topology, st: DerivedState, d: Device, spec: PortSpec): 
     }
     return { spec, led: !off && (link || (isRadio && ssids)) ? 'up' : 'off', status: rows[2][1], peer: undefined, rows };
   }
-  const off = !!d.hw?.off;
+  const off = st.off.has(d.id);
   const stpBlocked = [...st.stp.values()].some((v) => v.bridges.get(d.id)?.ports.some((p) => p.port === spec.name && p.state === 'BLK'));
   let led: Led = 'off';
   let status: string;
-  if (off) status = 'Device powered off';
+  if (off) status = d.hw?.off ? 'Device powered off' : 'No power: waits for PoE from the switch port';
   else if (!i) status = 'not present';
   else if (up?.err) {
     led = 'warn';

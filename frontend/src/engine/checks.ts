@@ -1,7 +1,7 @@
 // Automated completion checks for labs, troubleshooting problems, office
 // scenarios and practical exams. Checks run against a COPY of the topology so
 // grading never changes the student's network.
-import type { Topology } from './types';
+import type { DnsType, Topology } from './types';
 import { getState, lpm } from './compute';
 import { findIface } from './devices';
 import { cidrToMask, isIp, networkOf } from './ip';
@@ -9,8 +9,8 @@ import { key } from './l2';
 import { ping } from './sim';
 import { ping6 } from './sim6';
 import { getState6 } from './compute6';
-import { isIp6 } from './ip6';
-import { dnsResolve, httpGet } from './services';
+import { isIp6, parseCidr6 } from './ip6';
+import { dnsQuery, dnsResolve, httpGet } from './services';
 import { runningConfig } from './cli/runconfig';
 import { Session } from './cli/session';
 import { cloneTopology } from './scenario';
@@ -32,7 +32,15 @@ export type Check =
   | { kind: 'hostip'; device: string; ip?: string; gw?: string; label?: string }
   | { kind: 'dns'; from: string; name: string; ip?: string; label?: string }
   | { kind: 'http'; from: string; url: string; expect?: boolean; label?: string }
-  | { kind: 'ssh'; from: string; to: string; user: string; password: string; label?: string }
+  | { kind: 'ssh'; from: string; to: string; user: string; password: string; via?: 'telnet'; priv?: boolean; expect?: boolean; label?: string }
+  | { kind: 'fhrp'; device: string; iface: string; group: number; role: 'active' | 'standby'; proto?: 'hsrp' | 'vrrp'; label?: string }
+  | { kind: 'record'; from: string; name: string; type: DnsType; value?: string; label?: string }
+  | { kind: 'file'; device: string; where: 'tftp' | 'ftp' | 'ssh' | 'flash'; regex: string; label?: string }
+  | { kind: 'ip6'; device: string; prefix: string; expect?: boolean; label?: string }
+  | { kind: 'route6'; device: string; prefix: string; code?: string; label?: string }
+  | { kind: 'lease'; device: string; iface: string; label?: string }
+  | { kind: 'power'; device: string; label?: string }
+  | { kind: 'cables'; label?: string }
   | { kind: 'saved'; device: string; label?: string }
   | { kind: 'stpRoot'; device: string; vlan: number; label?: string }
   | { kind: 'channel'; device: string; po: number; label?: string }
@@ -81,7 +89,23 @@ export function checkLabel(t: Topology, c: Check): string {
     case 'http':
       return `${devName(t, c.from)} opens ${c.url}`;
     case 'ssh':
-      return `SSH from ${devName(t, c.from)} to ${c.to} as ${c.user} works`;
+      return `${c.via ? 'Telnet' : 'SSH'} from ${devName(t, c.from)} to ${c.to} as ${c.user} ${c.expect === false ? 'is refused' : c.priv ? 'works and starts in privileged mode' : 'works'}`;
+    case 'fhrp':
+      return `${devName(t, c.device)} is ${c.proto === 'vrrp' ? (c.role === 'active' ? 'master' : 'backup') : c.role} for ${c.proto === 'vrrp' ? 'VRRP' : 'HSRP'} group ${c.group}`;
+    case 'record':
+      return `${devName(t, c.from)}: nslookup -type=${c.type.toLowerCase()} ${c.name}${c.value ? ` gives ${c.value}` : ' finds a record'}`;
+    case 'file':
+      return `${devName(t, c.device)} has the file`;
+    case 'ip6':
+      return `${devName(t, c.device)} ${c.expect === false ? 'has no address' : 'has an address'} from ${c.prefix}`;
+    case 'route6':
+      return `${devName(t, c.device)} IPv6 routing table has ${c.prefix}${c.code ? ` (${c.code})` : ''}`;
+    case 'lease':
+      return `${devName(t, c.device)} ${c.iface} got its address from DHCP`;
+    case 'power':
+      return `${devName(t, c.device)} has power`;
+    case 'cables':
+      return 'Every cable is up and runs without errors';
     case 'saved':
       return `${devName(t, c.device)} configuration saved to startup-config`;
     case 'stpRoot':
@@ -208,15 +232,63 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
     }
     case 'ssh': {
       const s = new Session(t, c.from);
-      const d = t.devices[c.from];
-      let out = '';
-      if (d.ios) {
-        s.mode = 'priv';
-        out = s.input(`ssh -l ${c.user} ${c.to}`).text;
-      } else out = s.input(`ssh -l ${c.user} ${c.to}`).text;
+      if (t.devices[c.from].ios) s.mode = 'priv';
+      let out = s.input(c.via ? `telnet ${c.to}` : `ssh -l ${c.user} ${c.to}`).text;
+      const no = c.expect === false;
       if (!s.pending.length) return { pass: false, detail: out.split('\n').filter(Boolean).slice(-1)[0] };
+      if (c.via && /username/i.test(s.prompt())) s.input(c.user);
       out = s.input(c.password).text;
-      return { pass: !!s.remote, detail: s.remote ? undefined : out || 'authentication failed' };
+      const r = s.remote;
+      if (no) return { pass: !r, detail: 'the login was accepted' };
+      if (r && c.priv && r.mode !== 'priv') return { pass: false, detail: 'the login works, but starts in user mode (>)' };
+      return { pass: !!r, detail: r ? undefined : out || 'authentication failed' };
+    }
+    case 'fhrp': {
+      const d = need(c.device);
+      const i = findIface(d, c.iface);
+      const g = i && (st.hsrp.get(key(d.id, i.name)) || []).find((x) => x.group === c.group && x.proto === (c.proto ?? 'hsrp'));
+      if (!g) return { pass: false, detail: 'group not configured (or no virtual IP)' };
+      return { pass: c.role === 'active' ? g.state === 'Active' : g.state === 'Standby', detail: `state is ${g.state}` };
+    }
+    case 'record': {
+      const r = dnsQuery(t, c.from, c.name, c.type);
+      if (!r.ok) return { pass: false, detail: r.reason };
+      const got = r.records.filter((x) => x.type === c.type).map((x) => x.value.toLowerCase());
+      if (!got.length) return { pass: false, detail: `no ${c.type} record for ${c.name}` };
+      return { pass: !c.value || got.some((x) => x === c.value!.toLowerCase() || x.split(/\s+/).pop() === c.value!.toLowerCase()), detail: `the answer is ${got.join(', ')}` };
+    }
+    case 'file': {
+      const d = need(c.device);
+      const list = c.where === 'flash' ? d.flash : c.where === 'ssh' ? d.services?.ssh?.files : c.where === 'ftp' ? d.services?.ftp.files : d.services?.tftp.files;
+      return { pass: !!list?.some((x) => new RegExp(c.regex, 'im').test(x.content)), detail: list?.length ? 'no file with that content' : 'no file' };
+    }
+    case 'ip6': {
+      const p = parseCidr6(c.prefix)!;
+      const d = need(c.device);
+      const s6 = getState6(t);
+      const has = d.interfaces.some((i) => (s6.addrs.get(`${d.id}|${i.name}`) || []).some((a) => a.type === 'global' && a.addr >> BigInt(128 - p.len) === p.addr >> BigInt(128 - p.len)));
+      return { pass: c.expect === false ? !has : has, detail: has ? undefined : (s6.slaacFail.get(d.id) ?? 'no such address') };
+    }
+    case 'route6': {
+      const p = parseCidr6(c.prefix)!;
+      const hit = (getState6(t).routes.get(c.device) || []).some((r) => r.prefix === p.addr && r.len === p.len && (!c.code || r.code.startsWith(c.code)));
+      return { pass: hit, detail: 'route missing' };
+    }
+    case 'lease': {
+      const i = findIface(need(c.device), c.iface);
+      return { pass: !!i?.lease && !!i.ip, detail: 'no address from a DHCP server' };
+    }
+    case 'power':
+      return { pass: !st.off.has(need(c.device).id), detail: 'no power' };
+    case 'cables': {
+      for (const l of t.links) {
+        if (['wireless', 'console', 'usb-console'].includes(l.cable)) continue;
+        const [a, b] = [key(l.a.device, l.a.iface), key(l.b.device, l.b.iface)];
+        const name = `${devName(t, l.a.device)} - ${devName(t, l.b.device)}`;
+        if (!st.up.get(a)?.line || !st.up.get(b)?.line) return { pass: false, detail: `the link ${name} is down` };
+        if (st.phy.get(a)?.issue) return { pass: false, detail: `the link ${name} has errors` };
+      }
+      return { pass: true };
     }
     case 'saved':
       return { pass: !isModified(need(c.device)), detail: 'running-config differs from startup-config (use copy running-config startup-config)' };

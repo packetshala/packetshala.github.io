@@ -1,6 +1,6 @@
 // Application-layer services: DHCP (incl. relay + snooping), DNS, HTTP,
 // TFTP, NTP and Syslog. All use the packet simulator for reachability.
-import type { Device, SimStep, Topology } from './types';
+import type { Device, DnsType, SimStep, Topology } from './types';
 import { getState, isUp } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
 import { inPrefix, intToIp, ipToInt, isIp, networkOf, broadcastOf, sameSubnet } from './ip';
@@ -95,6 +95,15 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   const st = getState(topo);
   const say = (dev: Device, text: string, status: SimStep['status'] = 'ok') => steps.push({ device: dev.id, deviceName: dev.name, kind: 'info', text, status, proto: 'DHCP', l4: 'udp', app: 'DHCP', sport: 68, dport: 67 });
   const apipa = (why: string): DhcpResult => {
+    if (d.ios) {
+      // a router keeps "no address" - APIPA is a host feature
+      nic.ip = undefined;
+      nic.mask = undefined;
+      delete nic.lease;
+      topo.rev++;
+      say(d, `DHCP failed: ${why}`, 'drop');
+      return { ok: false, message: `DHCP request failed: ${why}`, steps };
+    }
     nic.ip = `169.254.${(parseInt(nic.mac.slice(-4, -2), 16) % 254) + 1}.${(parseInt(nic.mac.slice(-2), 16) % 254) + 1}`;
     nic.mask = '255.255.0.0';
     if (d.host) {
@@ -166,6 +175,8 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
     d.host.gateway = offer.gateway;
     d.host.dns = offer.dns;
     d.host.apipa = false;
+  } else if (d.ios) {
+    nic.lease = { server: offer.server.interfaces.find((i) => i.ip)?.ip ?? offer.server.name, gateway: offer.gateway, dns: offer.dns, domain: offer.domain };
   }
   offer.server.runtime.leases = offer.server.runtime.leases.filter((l) => l.mac !== nic.mac || l.pool !== offer!.poolName);
   offer.server.runtime.leases.push({ ip: offer.ip, mac: nic.mac, pool: offer.poolName, clientId: d.name });
@@ -183,10 +194,11 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   return { ok: true, message: `DHCP request successful.\nIP ${offer.ip}  mask ${offer.mask}  gateway ${offer.gateway ?? '-'}  DNS ${offer.dns ?? '-'}  (from ${offer.server.name})`, ip: offer.ip, steps };
 }
 
-export function dhcpRelease(topo: Topology, devId: string) {
+export function dhcpRelease(topo: Topology, devId: string, ifName?: string) {
   const d = topo.devices[devId];
   for (const nic of d.interfaces) {
-    if (!nic.ip) continue;
+    if (!nic.ip || (ifName && nic.name !== ifName)) continue;
+    delete nic.lease;
     for (const s of Object.values(topo.devices)) s.runtime.leases = s.runtime.leases.filter((l) => l.mac !== nic.mac);
     nic.ip = undefined;
     nic.mask = undefined;
@@ -204,29 +216,72 @@ export interface DnsResult {
   steps: SimStep[];
 }
 
+/** what a DNS server knows about a name: the A record, following CNAMEs */
 export function dnsLookupOnServer(topo: Topology, server: Device, name: string, serverIp: string): string | null {
-  const n = name.toLowerCase().replace(/\.$/, '');
+  void topo;
+  void serverIp;
+  const a = dnsAnswer(server, name, 'A').find((r) => r.type === 'A');
+  return a?.value ?? null;
+}
+
+export interface DnsRecord {
+  name: string;
+  type: DnsType;
+  value: string;
+}
+const cleanName = (s: string) => s.trim().toLowerCase().replace(/\.$/, '');
+/** "10.1.168.192.in-addr.arpa" for 192.168.1.10 */
+export const arpaName = (ip: string) => `${ip.split('.').reverse().join('.')}.in-addr.arpa`;
+
+/** records a server returns for a question; a CNAME is followed for A and AAAA questions */
+export function dnsAnswer(server: Device, name: string, type: DnsType): DnsRecord[] {
+  let n = cleanName(name);
+  if (type === 'PTR' && isIp(n)) n = arpaName(n);
   if (server.type === 'internet') {
-    const h = (server.publicHosts || []).find((x) => x.name.toLowerCase() === n);
-    if (h) return h.ip;
-    if (serverIp && (server.publicHosts || []).find((x) => x.ip === serverIp)?.services.includes('dns')) return null;
-    return null;
+    const hosts = server.publicHosts || [];
+    if (type === 'A') return hosts.filter((x) => cleanName(x.name) === n).slice(0, 1).map((h) => ({ name: n, type: 'A' as const, value: h.ip }));
+    if (type === 'PTR') return hosts.filter((x) => arpaName(x.ip) === n).slice(0, 1).map((h) => ({ name: n, type: 'PTR' as const, value: h.name }));
+    return [];
   }
+  const out: DnsRecord[] = [];
   if (server.services?.dns.enabled) {
+    const all = server.services.dns.records;
+    // a PTR record may be written with the address or with the in-addr.arpa name
+    const same = (r: DnsRecord, x: string) => cleanName(r.name) === x || (r.type === 'PTR' && isIp(r.name) && arpaName(r.name) === x);
     let cur = n;
     for (let i = 0; i < 6; i++) {
-      const r = server.services.dns.records.find((x) => x.name.toLowerCase() === cur);
-      if (!r) return null;
-      if (r.type === 'A') return r.value;
-      cur = r.value.toLowerCase();
+      const hit = all.filter((r) => r.type === type && same(r, cur));
+      if (hit.length) return [...out, ...hit.map((r) => ({ ...r, name: cur }))];
+      const cn = type !== 'CNAME' ? all.find((r) => r.type === 'CNAME' && same(r, cur)) : undefined;
+      if (!cn) break;
+      out.push({ ...cn, name: cur });
+      cur = cleanName(cn.value);
     }
   }
-  if (server.ios) {
-    const ip = server.ios.hosts[n];
-    if (ip) return ip;
-  }
-  void topo;
-  return null;
+  if (server.ios && type === 'A' && server.ios.hosts[n]) return [{ name: n, type: 'A', value: server.ios.hosts[n] }];
+  return out;
+}
+
+export interface DnsQuery {
+  ok: boolean; // the server answered (maybe without a record)
+  server?: string;
+  serverName?: string;
+  records: DnsRecord[];
+  reason?: string;
+  steps: SimStep[];
+}
+/** nslookup / dig: ask one server for one record type */
+export function dnsQuery(topo: Topology, devId: string, name: string, type: DnsType, server?: string, depth = 0): DnsQuery {
+  const d = topo.devices[devId];
+  const srv = server ?? (d.ios ? d.ios.nameServers[0] : d.host ? d.host.dns : d.wrouter?.dns);
+  if (!srv) return { ok: false, records: [], reason: 'no DNS server configured', steps: [] };
+  const r = appRequest(topo, devId, srv, 'udp', 53, 'DNS');
+  if (!r.ok || !r.device) return { ok: false, server: srv, records: [], reason: `DNS request to ${srv} timed out (${r.reason})`, steps: r.steps };
+  let records = dnsAnswer(r.device, name, type);
+  const fwd = r.device.services?.dns.enabled ? r.device.host?.dns : undefined;
+  if (!records.length && depth < 2 && fwd && fwd !== srv) records = dnsQuery(topo, r.device.id, name, type, fwd, depth + 1).records;
+  const own = r.device.type === 'internet' ? r.device.publicHosts?.find((h) => h.ip === srv)?.name : r.device.services ? dnsAnswer(r.device, srv, 'PTR')[0]?.value : undefined;
+  return { ok: true, server: srv, serverName: own, records, steps: r.steps };
 }
 
 export function dnsResolve(topo: Topology, devId: string, name: string, depth = 0): DnsResult {

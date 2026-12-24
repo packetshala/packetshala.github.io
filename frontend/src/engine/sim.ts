@@ -17,6 +17,8 @@ export interface SimCtx {
   arpMiss: boolean;
   lastIngress: Map<string, { iface: string; prevHop: string }>;
   cur?: Packet; // packet being processed (fills the PDU details of each step)
+  weight?: number; // this walk stands for so many equal packets (ping with a repeat count)
+  lossEvery?: number; // a link on the way damages frames (duplex mismatch, bad cable): one packet in N is lost
 }
 
 export interface Delivery {
@@ -27,6 +29,7 @@ export interface Delivery {
   reason?: string;
   dropAt?: string;
   icmp?: { from: string; type: 'unreachable' | 'time-exceeded'; delivered: boolean };
+  frag?: boolean; // dropped because it needs fragmentation and DF is set
   hops: number;
 }
 
@@ -43,6 +46,40 @@ export function step(ctx: SimCtx, d: Device, s: Partial<SimStep> & { kind: SimSt
   const pdu = s.kind === 'arp' ? { l4: 'arp' } : s.kind === 'ndp' ? { l4: 'ndp', v6: true } : pduOf(ctx.cur);
   ctx.steps.push({ device: d.id, deviceName: d.name, status: s.kind === 'drop' ? 'drop' : 'ok', ...pdu, ...s } as SimStep);
 }
+
+/** count the frame on every interface it passes (show interfaces) and note damaged links */
+function countFrames(ctx: SimCtx, path: L2Hop[]) {
+  const bump = (dev: string, port: string, dir: 'in' | 'out') => {
+    const d = ctx.topo.devices[dev];
+    if (!d) return;
+    const p = ctx.st.phy.get(key(dev, port));
+    if (p?.lossEvery) ctx.lossEvery = Math.min(ctx.lossEvery ?? 1000, p.lossEvery);
+    if (!ctx.commit) return;
+    const all = (d.runtime.ctr = d.runtime.ctr || {});
+    const c = (all[port] = all[port] || { in: 0, out: 0, crc: 0, late: 0, coll: 0, lost: 0 });
+    const n = ctx.weight ?? 1;
+    c[dir] += n;
+    if (!p?.issue) return;
+    // the first frame is damaged, then one in lossEvery
+    const every = p.lossEvery ?? 4;
+    const k = dir === 'in' ? 'pi' : 'po';
+    const sum = (c[k] ?? every - 1) + n;
+    c[k] = sum % every;
+    const bad = Math.floor(sum / every);
+    // duplex mismatch: late collisions on the half-duplex side, CRC errors on the full-duplex side; a bad cable damages both directions
+    if (p.issue === 'duplex') {
+      if (p.duplex === 'half') {
+        if (dir === 'out') (c.late += bad), (c.coll += bad);
+      } else if (dir === 'in') c.crc += bad;
+    } else if (dir === 'in') c.crc += bad;
+  };
+  for (const h of path) {
+    if (h.inPort) bump(h.device, h.inPort, 'in');
+    if (h.outPort) bump(h.device, h.outPort, 'out');
+  }
+}
+
+export const ifMtu = (i: Iface | undefined) => i?.ipMtu ?? 1500;
 
 /** all IPs owned by a device (up interfaces) */
 export function ownedIps(d: Device, st: DerivedState): string[] {
@@ -428,6 +465,10 @@ export function sendPacket(ctx: SimCtx, devId: string, pkt0: Packet, opts: { sou
     if (!pkt.src) pkt.src = (opts.sourceIface && findIface(d, opts.sourceIface)?.ip) || egress.ip || '';
     ctx.cur = pkt;
     if (!pkt.src) return fail(`${d.name} has no source IP address on ${shortIfName(egress.name)}`);
+    if (pkt.size && pkt.df && pkt.size > ifMtu(egress)) {
+      const r = fail(`${d.name}: the packet is ${pkt.size} bytes, the MTU of ${shortIfName(egress.name)} is ${ifMtu(egress)} bytes and the DF bit forbids fragmentation`, 'unreachable');
+      return { ...r, frag: true };
+    }
     const isRouter = deviceRoutes(d);
     if (isRouter) {
       const r = lpm(ctx.st.routes.get(d.id) || [], pkt.dst);
@@ -473,6 +514,7 @@ export function sendPacket(ctx: SimCtx, devId: string, pkt0: Packet, opts: { sou
     if ('error' in nh) return fail(nh.error, isRouter ? 'unreachable' : undefined);
     const dstMac = findIface(nh.dev, nh.iface)!.mac;
     describeL2(ctx, nh.path, pkt, egress.mac, dstMac);
+    countFrames(ctx, nh.path);
     d = nh.dev;
     inIf = findIface(d, nh.iface);
     // the Internet remembers where each source came from (return routing)
@@ -497,7 +539,7 @@ function maskBits(m: string) {
 // High level operations
 // ---------------------------------------------------------------------------
 export interface PingResult {
-  results: string[]; // '!', '.', 'U', 'A'
+  results: string[]; // '!', '.', 'U', 'M' (needs fragmentation, DF set)
   replyFrom?: string;
   ttl?: number;
   steps: SimStep[];
@@ -506,12 +548,23 @@ export interface PingResult {
   dstIp: string;
   srcIp?: string;
   unreachableFrom?: string;
+  lossy?: boolean; // packets are lost on a damaged link
 }
 
 let icmpId = 1;
 
-export function echoOnce(topo: Topology, srcId: string, dst: string, opts: { source?: string; ttl?: number; commit?: boolean } = {}) {
+export interface EchoOpts {
+  source?: string;
+  ttl?: number;
+  commit?: boolean;
+  size?: number;
+  df?: boolean;
+  weight?: number;
+}
+
+export function echoOnce(topo: Topology, srcId: string, dst: string, opts: EchoOpts = {}) {
   const ctx = newCtx(topo, opts.commit ?? true);
+  ctx.weight = opts.weight;
   const src = topo.devices[srcId];
   let srcIp = '';
   if (opts.source) {
@@ -519,7 +572,7 @@ export function echoOnce(topo: Topology, srcId: string, dst: string, opts: { sou
     srcIp = si?.ip || '';
   }
   const id = (icmpId = (icmpId % 60000) + 1);
-  const fwd = sendPacket(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: opts.ttl ?? (isHostType(src.type) ? 128 : 255), sport: id, dport: id }, { sourceIface: opts.source });
+  const fwd = sendPacket(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: opts.ttl ?? (isHostType(src.type) ? 128 : 255), sport: id, dport: id, size: opts.size, df: opts.df }, { sourceIface: opts.source });
   if (!fwd.ok) return { ctx, fwd, back: null as Delivery | null };
   const target = fwd.device!;
   if (target.type === 'internet') {
@@ -527,11 +580,11 @@ export function echoOnce(topo: Topology, srcId: string, dst: string, opts: { sou
     if (h && !h.services.includes('icmp')) return { ctx, fwd: { ...fwd, ok: false, reason: `${h.name} does not answer ping` }, back: null };
   }
   const replyTtl = isHostType(target.type) ? 128 : 255;
-  const back = sendPacket(ctx, target.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: replyTtl, sport: fwd.pkt.dport, dport: fwd.pkt.sport, reply: true });
+  const back = sendPacket(ctx, target.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: replyTtl, sport: fwd.pkt.dport, dport: fwd.pkt.sport, reply: true, size: opts.size, df: opts.df });
   return { ctx, fwd, back };
 }
 
-export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string } = {}): PingResult {
+export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string; size?: number; df?: boolean } = {}): PingResult {
   const results: string[] = [];
   let steps: SimStep[] = [];
   let reason: string | undefined;
@@ -540,12 +593,16 @@ export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts
   let srcIp: string | undefined;
   let unreachableFrom: string | undefined;
   let stable: string | null = null;
+  let lossEvery: number | undefined;
   for (let i = 0; i < count; i++) {
+    // a damaged link loses one packet in N
+    const lost = lossEvery !== undefined && (i + 2) % lossEvery === 0;
     if (stable !== null) {
-      results.push(stable);
+      results.push(stable === '!' && lost ? '.' : stable);
       continue;
     }
-    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, opts);
+    // from the second echo on nothing changes any more: one walk stands for all the others
+    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, i === 1 ? { ...opts, weight: count - 1 } : opts);
     srcIp = srcIp || fwd.pkt.src;
     let r: string;
     if (fwd.ok && back && back.ok && back.device?.id === srcId) {
@@ -556,7 +613,7 @@ export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts
     } else {
       const del = fwd.ok ? back! : fwd;
       if (del.icmp && del.icmp.delivered) {
-        r = 'U';
+        r = del.frag ? 'M' : 'U';
         unreachableFrom = del.icmp.from;
       } else r = '.';
       reason = del.reason || 'unknown';
@@ -564,12 +621,13 @@ export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts
       if (fwd.ok && back && back.ok && back.device?.id !== srcId) reason = `reply was delivered to ${back.device?.name} instead of the source`;
     }
     if (i === 0) steps = ctx.steps;
+    if (ctx.lossEvery) lossEvery = ctx.lossEvery;
     if (i >= 1) stable = r;
-    results.push(r);
+    results.push(r === '!' && lost ? '.' : r);
   }
   const ok = results.includes('!');
   if (ok) reason = undefined;
-  return { results, replyFrom, ttl, steps, reason, ok, dstIp: dst, srcIp, unreachableFrom };
+  return { results, replyFrom, ttl, steps, reason, ok, dstIp: dst, srcIp, unreachableFrom, lossy: ok && lossEvery !== undefined };
 }
 
 export interface TraceHop {
@@ -580,11 +638,11 @@ export interface TraceHop {
 }
 
 /** maxHops: 30 is the default maximum TTL of traceroute on Cisco routers (and of tracert on Windows) */
-export function traceroute(topo: Topology, srcId: string, dst: string, maxHops = 30): { hops: TraceHop[]; reached: boolean; steps: SimStep[] } {
+export function traceroute(topo: Topology, srcId: string, dst: string, maxHops = 30, opts: { source?: string; minTtl?: number } = {}): { hops: TraceHop[]; reached: boolean; steps: SimStep[] } {
   const hops: TraceHop[] = [];
   let steps: SimStep[] = [];
-  for (let t = 1; t <= maxHops; t++) {
-    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, { ttl: t });
+  for (let t = opts.minTtl ?? 1; t <= maxHops; t++) {
+    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, { ttl: t, source: opts.source });
     steps = ctx.steps;
     if (fwd.ok) {
       const ok = back && back.ok;
@@ -641,7 +699,7 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
   }
   if (d.services) {
     const s = d.services;
-    const map: Record<number, boolean> = { 53: s.dns.enabled, 80: s.http.enabled, 443: s.http.enabled && s.http.https, 21: s.ftp.enabled, 69: s.tftp.enabled, 123: s.ntp.enabled, 514: s.syslog.enabled, 67: s.dhcp.enabled };
+    const map: Record<number, boolean> = { 53: s.dns.enabled, 80: s.http.enabled, 443: s.http.enabled && s.http.https, 21: s.ftp.enabled, 69: s.tftp.enabled, 123: s.ntp.enabled, 514: s.syslog.enabled, 67: s.dhcp.enabled, 22: !!s.ssh?.enabled, 49: !!s.aaa?.enabled, 1645: !!s.aaa?.enabled, 1812: !!s.aaa?.enabled };
     if (map[port]) return { ok: true };
     return no(`${d.name}: no service listening on ${proto.toUpperCase()} port ${port} (service disabled)`);
   }

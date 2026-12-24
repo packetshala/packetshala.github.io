@@ -2,6 +2,8 @@
 import type { Device, Iface, IosConfig } from '../types';
 import { entryText } from '../acl';
 import { isSwitchType } from '../devices';
+import { type5 } from '../md5crypt';
+import { aaaLines, fhrpLines, l2ExtraLines } from './ccna2';
 
 const XLAT = 'dsfd;kfoA,.iyewrkldJKDHSUBsgvca69834ncxv9873254k;fg87';
 
@@ -18,27 +20,6 @@ export function type7Decode(enc: string): string {
   let out = '';
   for (let i = 2, j = 0; i < enc.length; i += 2, j++) out += String.fromCharCode(parseInt(enc.slice(i, i + 2), 16) ^ XLAT.charCodeAt((seed + j) % XLAT.length));
   return out;
-}
-
-/** Display-only stand-in for an MD5-crypt "type 5" hash (NOT the real algorithm). */
-export function type5Display(pw: string): string {
-  const chars = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-  let h1 = 2166136261;
-  let h2 = 5381;
-  for (const c of pw) {
-    h1 = Math.imul(h1 ^ c.charCodeAt(0), 16777619) >>> 0;
-    h2 = (Math.imul(h2, 33) + c.charCodeAt(0)) >>> 0;
-  }
-  let s = '';
-  let x = h1;
-  let y = h2;
-  for (let i = 0; i < 22; i++) {
-    s += chars[(x ^ y) & 63];
-    x = Math.imul(x, 1103515245) + 12345;
-    y = (y >>> 6) | (y << 26);
-  }
-  const salt = chars[h1 & 63] + chars[(h1 >> 6) & 63] + chars[(h2 >> 3) & 63] + chars[(h2 >> 9) & 63];
-  return `$1$${salt}$${s}`;
 }
 
 function pwLine(ios: IosConfig, pw: string) {
@@ -72,8 +53,8 @@ function ifaceLines(d: Device, i: Iface): string[] {
     }
   }
   if (sw && !i.switchport && (i.kind === 'eth' || i.kind === 'portchannel')) L.push(' no switchport');
-  if (i.ip && i.mask) L.push(` ip address ${i.ip} ${i.mask}`);
-  else if (i.dhcpClient) L.push(' ip address dhcp');
+  if (i.dhcpClient) L.push(' ip address dhcp');
+  else if (i.ip && i.mask) L.push(` ip address ${i.ip} ${i.mask}`);
   else if (!(sw && i.switchport && i.kind !== 'vlan') && d.type !== 'wrouter') L.push(' no ip address');
   for (const h of i.helpers || []) L.push(` ip helper-address ${h}`);
   if (i.aclIn) L.push(` ip access-group ${i.aclIn} in`);
@@ -86,11 +67,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.dhcpSnoopTrust) L.push(' ip dhcp snooping trust');
   if (i.arpInspTrust) L.push(' ip arp inspection trust');
   L.push(...ifaceLines6(i));
-  if (i.standby) for (const g of i.standby) {
-    L.push(` standby ${g.group} ip ${g.ip}`);
-    if (g.priority !== 100) L.push(` standby ${g.group} priority ${g.priority}`);
-    if (g.preempt) L.push(` standby ${g.group} preempt`);
-  }
+  L.push(...fhrpLines(i), ...l2ExtraLines(i));
   if (i.channelGroup) L.push(` channel-group ${i.channelGroup.id} mode ${i.channelGroup.mode}`);
   if (i.speedSetting && i.speedSetting !== 'auto') L.push(` speed ${i.speedSetting}`);
   if (i.duplexSetting && i.duplexSetting !== 'auto') L.push(` duplex ${i.duplexSetting}`);
@@ -104,6 +81,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.bpduguard) L.push(' spanning-tree bpduguard enable');
   if (i.stpCost) L.push(` spanning-tree cost ${i.stpCost}`);
   if (i.stpPortPriority !== undefined) L.push(` spanning-tree port-priority ${i.stpPortPriority}`);
+  for (const x of i.extra || []) L.push(` ${x}`);
   if (i.shutdown) L.push(' shutdown');
   return L;
 }
@@ -113,12 +91,13 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   L.push('Building configuration...', '', `Current configuration : ${1000 + ifaces.length * 37} bytes`, '!', 'version 15.7');
   for (const x of ios.extraLines) if (/^(no )?service timestamps /.test(x)) L.push(x);
   L.push(ios.servicePwdEnc ? 'service password-encryption' : 'no service password-encryption', '!', `hostname ${name}`, '!');
-  if (ios.enableSecret) L.push(`enable secret 5 ${type5Display(ios.enableSecret)}`);
+  if (ios.enableSecret) L.push(`enable secret 5 ${type5(ios.enableSecret)}`);
   if (ios.enablePassword) L.push(`enable password ${pwLine(ios, ios.enablePassword)}`);
   if (ios.enableSecret || ios.enablePassword) L.push('!');
   if (ios.minPasswordLength) L.push(`security passwords min-length ${ios.minPasswordLength}`);
   if (ios.loginBlock) L.push(`login block-for ${ios.loginBlock.blockFor} attempts ${ios.loginBlock.attempts} within ${ios.loginBlock.within}`);
-  if (ios.aaaNewModel) L.push('aaa new-model', '!');
+  const aaa = aaaLines(d.ios === ios ? d : { ...d, ios });
+  if (aaa.top.length) L.push(...aaa.top, '!');
   for (const e of ios.dhcpExcluded) L.push(`ip dhcp excluded-address ${e.start}${e.end !== e.start ? ' ' + e.end : ''}`);
   if (ios.dhcpExcluded.length) L.push('!');
   for (const p of ios.dhcpPools) {
@@ -145,10 +124,15 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   L.push('!');
   for (const u of ios.users) {
     const pr = u.privilege !== 1 ? ` privilege ${u.privilege}` : '';
-    if (u.secret) L.push(`username ${u.name}${pr} secret 5 ${type5Display(u.password || '')}`);
+    if (u.secret) L.push(`username ${u.name}${pr} secret 5 ${type5(u.password || '')}`);
     else L.push(`username ${u.name}${pr} password ${pwLine(ios, u.password || '')}`);
   }
   if (ios.users.length) L.push('!');
+  if (ios.scpServer) L.push('ip scp server enable');
+  if (ios.ftpUser) L.push(`ip ftp username ${ios.ftpUser}`);
+  if (ios.ftpPass) L.push(`ip ftp password ${pwLine(ios, ios.ftpPass)}`);
+  for (const t of ios.tracks || []) L.push(`track ${t.id} interface ${t.iface} ${t.what}`);
+  for (const [n, p] of Object.entries(ios.raGuardPolicies || {})) L.push(`ipv6 nd raguard policy ${n}`, ` device-role ${p.role}`, ...(p.trusted ? [' trusted-port'] : []), '!');
   if (ios.vtpMode) L.push(`vtp mode ${ios.vtpMode}`);
   if (ios.vtpDomain) L.push(`vtp domain ${ios.vtpDomain}`);
   if (isSwitchType(d.type)) {
@@ -196,6 +180,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     }
   }
   if (Object.keys(ios.acls).length) L.push('!');
+  if (aaa.servers.length) L.push(...aaa.servers, '!');
   for (const x of ios.extraLines) if (!x.startsWith('__') && !/^(no )?service timestamps /.test(x)) L.push(x);
   for (const s of ios.snmpCommunities) L.push(`snmp-server community ${s.name} ${s.mode}`);
   for (const l of ios.loggingHosts) L.push(`logging host ${l}`);
@@ -208,8 +193,10 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (l.execTimeout) L.push(` exec-timeout ${l.execTimeout}`);
     if (l.password) L.push(` password ${pwLine(ios, l.password)}`);
     if (l.accessClass) L.push(` access-class ${l.accessClass} in`);
-    if (l.login === 'login') L.push(' login');
-    if (l.login === 'local') L.push(' login local');
+    if (ios.aaaNewModel) {
+      if (l.aaaList) L.push(` login authentication ${l.aaaList}`);
+    } else if (l.login === 'login') L.push(' login');
+    else if (l.login === 'local') L.push(' login local');
     if (title.startsWith('line vty') && l.transport !== 'all') L.push(` transport input ${l.transport}`);
   };
   line('line con 0', ios.lineCon);

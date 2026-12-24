@@ -47,7 +47,7 @@ const NO_OFF = { dx: 0, dy: 0 };
 const MAP_MIN = 100;
 const MAP_MAX = 420;
 
-export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean }, 'device'>;
+export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean; off?: boolean }, 'device'>;
 export type NoteNode = Node<{ note: CanvasNote }, 'note'>;
 type AnyNode = DevNode | NoteNode;
 export type LinkEdge = Edge<
@@ -76,7 +76,7 @@ export type LinkEdge = Edge<
 // ---------------------------------------------------------------------------
 const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<DevNode>) {
   const portLit = usePortHover((st) => !!st.k && st.k.startsWith(`${id}|`));
-  const { dev, ips, showIps, connecting } = data;
+  const { dev, ips, showIps, connecting, off } = data;
   const [hover, setHover] = useState<DOMRect | null>(null);
   const [editing, setEditing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -129,10 +129,10 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
           portLit ? 'bg-accent/25 ring-2 ring-accent shadow-[0_0_14px_var(--c-accent)]' : selected ? 'bg-accent/15 ring-2 ring-accent' : 'group-hover:bg-panel2',
         )}
       >
-        <div className={dev.hw?.off ? 'opacity-35 grayscale' : undefined}>
+        <div className={off ? 'opacity-35 grayscale' : undefined}>
           <DeviceIcon type={dev.type} size={46} />
         </div>
-        {dev.hw?.off && <span className="absolute top-0 right-0 rounded bg-bad px-1 text-[9px] font-bold text-white">OFF</span>}
+        {off && <span className="absolute top-0 right-0 rounded bg-bad px-1 text-[9px] font-bold whitespace-nowrap text-white">{dev.hw?.off ? 'OFF' : 'NO POWER'}</span>}
       </div>
       {editing ? (
         <RenameBox dev={dev} onDone={() => setEditing(false)} />
@@ -691,7 +691,7 @@ export function buildFlow(
     type: 'device',
     position: { x: d.x, y: d.y },
     selected: d.id === opts.selected,
-    data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting },
+    data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting, off: st.off.has(d.id) },
   }));
   for (const n of topo.notes || []) nodes.push({ id: n.id, type: 'note', position: { x: n.x, y: n.y }, zIndex: -1, data: { note: n } });
   const groups = new Map<string, Link[]>();
@@ -718,8 +718,8 @@ export function buildFlow(
           link: l,
           idx,
           total: list.length,
-          aState: isConsoleCable(l.cable) ? (topo.devices[l.b.device].hw?.off ? 'down' : 'up') : endState(st, l.a.device, l.a.iface),
-          bState: isConsoleCable(l.cable) ? (topo.devices[l.b.device].hw?.off ? 'down' : 'up') : endState(st, l.b.device, l.b.iface),
+          aState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.a.device, l.a.iface),
+          bState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.b.device, l.b.iface),
           showPorts: opts.showPorts,
           highlight: l.id === opts.hlLink,
           animated: false,
@@ -900,6 +900,8 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         onSelectionDragStop={(e, ns) => onDragStop(e, ns[0], ns)}
         onConnect={onConnect}
         connectionMode={ConnectionMode.Loose}
+        elevateNodesOnSelect={false}
+        elevateEdgesOnSelect={false}
         nodesDraggable={!readOnly}
         nodesConnectable={!readOnly}
         selectionKeyCode="Shift"

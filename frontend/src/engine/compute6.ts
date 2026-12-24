@@ -3,9 +3,9 @@
 // static, OSPFv3) and OSPFv3 adjacencies. Cached per topology revision.
 import type { Device, Iface, Ospf6Process, Topology } from './types';
 import { getState, type DerivedState } from './compute';
-import { findIface, isHostType, isL3Iface } from './devices';
+import { findIface, isHostType, isL3Iface, shortIfName } from './devices';
 import { ipToInt } from './ip';
-import { key, l2Flood } from './l2';
+import { key, l2Flood, type L2Hop } from './l2';
 import { eui64, fmt6, inPrefix6, isLinkLocal, linkLocalFor, parse6, parseCidr6, prefix6 } from './ip6';
 
 export interface Addr6 {
@@ -168,9 +168,10 @@ function computeState6(topo: Topology): State6 {
         if (auto) s6.slaacFail.set(d.id, `${i.name} is down`);
         continue;
       }
-      const ra = findRouterAdvert(topo, st, s6, d, i);
+      const why: { text?: string } = {};
+      const ra = findRouterAdvert(topo, st, s6, d, i, why);
       if (!ra) {
-        if (isHostType(d.type)) s6.slaacFail.set(d.id, 'no router advertisement received: no router with "ipv6 unicast-routing" and a /64 IPv6 address on this LAN');
+        if (isHostType(d.type)) s6.slaacFail.set(d.id, `no router advertisement received: ${why.text ?? 'no router with "ipv6 unicast-routing" and a /64 IPv6 address on this LAN'}`);
         continue;
       }
       const list = s6.addrs.get(key(d.id, i.name))!;
@@ -197,7 +198,20 @@ function computeState6(topo: Topology): State6 {
   return s6;
 }
 
-function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Device, i: Iface): { prefixes: bigint[]; ll: bigint; router: string } | null {
+/** IPv6 RA guard: a router advertisement that enters a switch on a "device-role host" port is dropped */
+function raGuardBlocks(topo: Topology, path: L2Hop[]): string | null {
+  for (const h of path) {
+    const sw = topo.devices[h.device];
+    const port = sw && h.outPort ? findIface(sw, h.outPort) : undefined;
+    if (!port?.raGuard) continue;
+    const p = port.raGuard === 'default' ? undefined : sw.ios?.raGuardPolicies?.[port.raGuard];
+    if (p && (p.trusted || p.role !== 'host')) continue;
+    return `${sw.name}: IPv6 RA guard dropped the router advertisement that came in on ${shortIfName(port.name)} (device-role host)`;
+  }
+  return null;
+}
+
+function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Device, i: Iface, why: { text?: string } = {}): { prefixes: bigint[]; ll: bigint; router: string } | null {
   if (i.kind === 'serial' || i.kind === 'loopback') return null;
   const fl = l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' });
   for (const e of fl.endpoints) {
@@ -208,6 +222,11 @@ function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Devic
     const g = (s6.addrs.get(key(rd.id, ri.name)) || []).filter((a) => a.type === 'global' && a.len === 64 && a.origin !== 'slaac');
     const ll = linkLocalOf(s6, rd, ri.name);
     if (!g.length || ll === undefined) continue;
+    const guard = raGuardBlocks(topo, e.path);
+    if (guard) {
+      why.text = guard;
+      continue;
+    }
     return { prefixes: [...new Set(g.map((a) => prefix6(a.addr, 64)))], ll, router: rd.name };
   }
   return null;

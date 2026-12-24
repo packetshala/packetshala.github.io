@@ -1,6 +1,6 @@
 // Scenario builder: creates a topology from a compact spec and configures
 // IOS devices by running real CLI commands through the CLI engine.
-import type { CableType, DeviceType, FirewallRule, PublicHost, ServerServices, Ssid, Topology, WRouterCfg } from './types';
+import type { CableFault, CableType, DeviceType, FirewallRule, PublicHost, ServerServices, Ssid, Topology, WRouterCfg } from './types';
 import { createDevice, emptyTopology, findIface, isIosDevice } from './devices';
 import { Session } from './cli/session';
 import { dhcpRenew } from './services';
@@ -17,14 +17,17 @@ export interface HostSpec {
   /** 'auto' = SLAAC, or a static "2001:db8:1::10/64" */
   ipv6?: string;
   gw6?: string;
+  os?: 'windows' | 'linux' | 'macos';
 }
 
 export interface ScenarioSpec {
   devices: { id: string; type: DeviceType; name?: string; x: number; y: number }[];
   links: [string, string, string, string, CableType?][];
+  cables?: Record<string, { len?: number; fault?: CableFault }>; // "R1-SW1": physical details of that cable
+  poe?: string[]; // access points / cameras / phones without a power adapter
   config?: Record<string, string>;
   hosts?: Record<string, HostSpec>;
-  servers?: Record<string, Partial<{ dhcp: ServerServices['dhcp']; dns: ServerServices['dns']; http: Partial<ServerServices['http']>; tftp: ServerServices['tftp']; ntp: ServerServices['ntp']; syslog: ServerServices['syslog']; ftp: ServerServices['ftp'] }>>;
+  servers?: Record<string, Partial<{ dhcp: ServerServices['dhcp']; dns: ServerServices['dns']; http: Partial<ServerServices['http']>; tftp: ServerServices['tftp']; ntp: ServerServices['ntp']; syslog: ServerServices['syslog']; ftp: ServerServices['ftp']; ssh: ServerServices['ssh']; aaa: ServerServices['aaa'] }>>;
   ssids?: Record<string, Ssid[]>;
   apNative?: Record<string, number>;
   wrouter?: Record<string, Partial<WRouterCfg>>;
@@ -35,7 +38,7 @@ export interface ScenarioSpec {
   notes?: { x: number; y: number; text: string }[];
 }
 
-const ERR = /^Bad mask|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inconsistent|Command rejected|Unrecognized)|overlaps with|^Command rejected|Internal simulator error|is not a valid|does not exist on/i;
+export const ERR = /^Bad mask|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inconsistent|Command rejected|Unrecognized)|overlaps with|^Command rejected|Internal simulator error|is not a valid|does not exist on/i;
 
 /** Run a configuration script (global config mode) on a device. Returns error lines. */
 export function applyConfig(topo: Topology, deviceId: string, script: string): string[] {
@@ -65,6 +68,7 @@ export function applyHost(topo: Topology, id: string, h: HostSpec) {
     if (h.gw !== undefined) d.host.gateway = h.gw || undefined;
     if (h.dns !== undefined) d.host.dns = h.dns || undefined;
     if (h.dhcp !== undefined) d.host.dhcp = h.dhcp;
+    if (h.os) d.host.os = h.os;
     if (h.ipv6 === 'auto') d.host.ipv6Mode = 'auto';
     else if (h.ipv6) {
       d.host.ipv6Mode = 'static';
@@ -119,7 +123,17 @@ export function buildScenario(spec: ScenarioSpec, opts: { strict?: boolean } = {
     if (s.ntp) sv.ntp = s.ntp;
     if (s.syslog) sv.syslog = s.syslog;
     if (s.ftp) sv.ftp = s.ftp;
+    if (s.ssh) sv.ssh = s.ssh;
+    if (s.aaa) sv.aaa = s.aaa;
   }
+  // physical details of a cable: "R1-SW1": { len, fault }
+  for (const [k, p] of Object.entries(spec.cables || {})) {
+    const l = topo.links.find((x) => [`${x.a.device}-${x.b.device}`, `${x.b.device}-${x.a.device}`].includes(k));
+    if (l) Object.assign(l, p);
+    else errors.push(`cable ${k}: no such link`);
+  }
+  for (const id of spec.poe || []) topo.devices[id].poePowered = true;
+  topo.rev++;
   for (const [id, h] of Object.entries(spec.hosts || {})) applyHost(topo, id, h);
   for (const [id, script] of Object.entries(spec.config || {})) {
     if (!topo.devices[id] || !isIosDevice(topo.devices[id])) {

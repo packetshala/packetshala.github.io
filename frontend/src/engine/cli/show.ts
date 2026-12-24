@@ -7,6 +7,7 @@ import { ipToInt, maskToPrefix, networkOf, vlanListToString } from '../ip';
 import { entryText } from '../acl';
 import { key } from '../l2';
 import { ntpStatus } from '../services';
+import { isFiberCable } from '../cables';
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
 const lpad = (s: string | number, n: number) => String(s).padStart(n);
@@ -57,20 +58,38 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
     else if (i.kind === 'serial') out.push('  Encapsulation HDLC, loopback not set, keepalive set (10 sec)');
     else out.push('  Encapsulation ARPA, loopback not set');
     if (i.kind === 'eth') {
-      const sp = i.bandwidth >= 1000000 ? '1000Mb/s' : '100Mb/s';
-      out.push(`  ${i.duplexSetting === 'half' ? 'Half' : 'Full'}-duplex, ${sp}, media type is RJ45`);
+      const p = st.phy.get(key(d.id, i.name));
+      const set = (v: string | undefined) => (v && v !== 'auto' ? v : undefined);
+      const dup = p ? (p.duplex === 'half' ? 'Half-duplex' : 'Full-duplex') : set(i.duplexSetting) ? `${i.duplexSetting === 'half' ? 'Half' : 'Full'}-duplex` : 'Auto-duplex';
+      const sp = p ? `${p.speed}Mb/s` : set(i.speedSetting) ? `${i.speedSetting}Mb/s` : 'Auto-speed';
+      out.push(`  ${dup}, ${sp}, media type is ${mediaOf(topo, d, i)}`);
     }
     out.push('  ARP type: ARPA, ARP Timeout 04:00:00');
     out.push('  Last input 00:00:01, output 00:00:01, output hang never');
     out.push('  5 minute input rate 0 bits/sec, 0 packets/sec');
-    out.push('  (packet counters are not simulated)');
+    const n = d.runtime.ctr?.[i.name] ?? { in: 0, out: 0, crc: 0, late: 0, coll: 0, lost: 0 };
+    out.push(`     ${n.in} packets input`);
+    if (i.kind === 'eth' || i.kind === 'serial') out.push('     0 runts, 0 giants, 0 throttles', `     ${n.crc} input errors, ${n.crc} CRC, 0 frame, 0 overrun, 0 ignored`);
+    out.push(`     ${n.out} packets output`);
+    if (i.kind === 'eth') out.push(`     ${n.late} output errors, ${n.coll} collisions, 0 interface resets`, `     0 babbles, ${n.late} late collision, 0 deferred`);
+    if (only) {
+      const p = st.phy.get(key(d.id, i.name));
+      if (p?.note && !topo.mission) out.push(`! PacketShala hint: ${p.note}`);
+      out.push('! PacketShala counts the pings and connections of this simulation only.');
+    }
   }
   return out.join('\n');
 }
 
+function mediaOf(topo: Topology, d: Device, i: Iface): string {
+  const l = topo.links.find((x) => (x.a.device === d.id && x.a.iface === i.name) || (x.b.device === d.id && x.b.iface === i.name));
+  if (l && isFiberCable(l.cable)) return l.cable === 'fiber-mm' ? 'SX' : 'LX';
+  return 'RJ45';
+}
+
 export function showIfStatus(topo: Topology, d: Device): string {
   const st = getState(topo);
-  const out = [`${pad('Port', 10)}${pad('Name', 19)}${pad('Status', 13)}${pad('Vlan', 11)}${pad('Duplex', 8)}${pad('Speed', 6)}Type`];
+  const out = [`${pad('Port', 10)}${pad('Name', 19)}${pad('Status', 13)}${pad('Vlan', 11)}${pad('Duplex', 8)}${pad('Speed', 7)}Type`];
   for (const i of d.interfaces) {
     if (!i.switchport && i.kind !== 'eth') continue;
     if (i.kind === 'vlan') continue;
@@ -79,8 +98,13 @@ export function showIfStatus(topo: Topology, d: Device): string {
     if (st.bundle.has(key(d.id, i.name)) && s?.line) status = 'connected';
     const o = st.oper.get(key(d.id, i.name));
     const vlan = !i.switchport ? 'routed' : o?.mode === 'trunk' ? 'trunk' : String(o?.access ?? i.accessVlan ?? 1);
-    const fast = i.bandwidth < 1000000;
-    out.push(`${pad(shortIfName(i.name), 10)}${pad((i.description || '').slice(0, 18), 19)}${pad(status, 13)}${pad(vlan, 11)}${pad(s?.line ? 'a-full' : 'auto', 8)}${pad(s?.line ? (fast ? 'a-100' : 'a-1000') : 'auto', 6)}${fast ? '10/100BaseTX' : '10/100/1000BaseTX'}`);
+    const fast = !/^Gig/.test(i.name);
+    const p = st.phy.get(key(d.id, i.name));
+    const set = (v: string | undefined) => (v && v !== 'auto' ? v : 'auto');
+    const dup = p && s?.line ? `${p.aDuplex ? 'a-' : ''}${p.duplex}` : set(i.duplexSetting);
+    const sp = p && s?.line ? `${p.aSpeed ? 'a-' : ''}${p.speed}` : set(i.speedSetting);
+    const media = mediaOf(topo, d, i);
+    out.push(`${pad(shortIfName(i.name), 10)}${pad((i.description || '').slice(0, 18), 19)}${pad(status, 13)}${pad(vlan, 11)}${pad(dup, 8)}${pad(sp, 7)}${media !== 'RJ45' ? `1000Base${media}` : fast ? '10/100BaseTX' : '10/100/1000BaseTX'}`);
   }
   return out.join('\n');
 }
@@ -552,20 +576,6 @@ export function showVersion(d: Device, uptimeMin: number): string {
   ].join('\n');
 }
 
-export function showStandby(topo: Topology, d: Device): string {
-  const st = getState(topo);
-  const L = ['                     P indicates configured to preempt.', '                     |', `${pad('Interface', 12)}${pad('Grp', 5)}${pad('Pri', 4)}${pad('P', 2)}${pad('State', 8)}${pad('Active', 16)}${pad('Standby', 16)}Virtual IP`];
-  for (const i of d.interfaces) {
-    for (const h of st.hsrp.get(key(d.id, i.name)) || []) {
-      const cfg = i.standby!.find((g) => g.group === h.group)!;
-      const active = h.state === 'Active' ? 'local' : h.activeIp ?? 'unknown';
-      const standby = h.state === 'Standby' ? 'local' : h.standbyIp ?? 'unknown';
-      L.push(`${pad(shortIfName(i.name), 12)}${pad(h.group, 5)}${pad(h.priority, 4)}${pad(cfg.preempt ? 'P' : '', 2)}${pad(h.state, 8)}${pad(active, 16)}${pad(standby, 16)}${h.vip}`);
-    }
-  }
-  return L.join('\n');
-}
-
 export function showNtp(topo: Topology, d: Device, assoc: boolean): string {
   const r = ntpStatus(topo, d.id);
   if (assoc) {
@@ -600,7 +610,7 @@ export function showIpInterface(topo: Topology, d: Device, only?: string): strin
       out.push(i.dhcpClient ? '  Internet address will be negotiated using DHCP' : '  Internet protocol processing disabled');
       continue;
     }
-    out.push(`  Internet address is ${i.ip}/${maskToPrefix(i.mask)}`, '  Broadcast address is 255.255.255.255', `  Address determined by ${i.dhcpClient ? 'DHCP' : 'setup command'}`, '  MTU is 1500 bytes');
+    out.push(`  Internet address is ${i.ip}/${maskToPrefix(i.mask)}`, '  Broadcast address is 255.255.255.255', `  Address determined by ${i.dhcpClient ? 'DHCP' : 'setup command'}`, `  MTU is ${i.ipMtu ?? 1500} bytes`);
     out.push(i.helpers?.length ? `  Helper address${i.helpers.length > 1 ? 'es are' : ' is'} ${i.helpers.join(', ')}` : '  Helper address is not set');
     out.push('  Directed broadcast forwarding is disabled');
     out.push(`  Outgoing access list is ${i.aclOut ?? 'not set'}`, `  Inbound  access list is ${i.aclIn ?? 'not set'}`);

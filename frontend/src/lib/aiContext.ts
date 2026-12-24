@@ -41,7 +41,7 @@ function ifaceLine(topo: Topology, st: DerivedState, d: Device, i: Iface): strin
 }
 
 function deviceBlock(topo: Topology, st: DerivedState, d: Device, withConfig: boolean): string {
-  const L: string[] = [`### ${d.name} (${TYPE_LABEL[d.type] ?? d.type}, ${d.hw?.model ?? d.model})${d.hw?.off ? ' - POWERED OFF' : ''}`];
+  const L: string[] = [`### ${d.name} (${TYPE_LABEL[d.type] ?? d.type}, ${d.hw?.model ?? d.model})${d.hw?.off ? ' - POWERED OFF' : st.off.has(d.id) ? ' - NO POWER (waits for PoE from the switch port)' : ''}`];
   const used = d.interfaces.filter((i) => i.ip || linkOf(topo, d.id, i.name) || (isIosDevice(d) && (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif')));
   if (used.length) {
     L.push('Interfaces (connected or configured):');

@@ -19,6 +19,7 @@ import { MissionBar } from '../components/MissionBar';
 import { clearTerminalBuffers } from '../components/Terminal';
 import { Button, Empty, Input, Modal, cx } from '../components/ui';
 import { getState } from '../engine/compute';
+import { LinkPanel } from '../components/topology/LinkPanel';
 import { usePref } from '../lib/prefs';
 
 export function validateTopology(t: unknown): t is Topology {
@@ -45,7 +46,6 @@ function Simulator() {
   const set = useSim((s) => s.set);
   const showIps = useSim((s) => s.showIps);
   const showPorts = useSim((s) => s.showPorts);
-  const removeLink = useSim((s) => s.removeLink);
   const sim = useSim((s) => s.sim);
   const [connect, setConnect] = useState<{ a: string; b: string; cable?: CableType } | null>(null);
   const connectFn = useSim((s) => s.connect);
@@ -135,16 +135,7 @@ function Simulator() {
               </button>
             </div>
           )}
-          {link && (
-            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md border border-line bg-panel px-3 py-1.5 text-sm shadow">
-              <span>
-                {topo.devices[link.a.device]?.name} {link.a.iface}{link.dce === link.a.device ? ' (DCE)' : ''} ↔ {topo.devices[link.b.device]?.name} {link.b.iface}{link.dce === link.b.device ? ' (DCE)' : ''} <span className="text-muted">({CABLE_CHOICES.find((c) => c.id === link.cable)?.label ?? link.cable})</span>
-              </span>
-              <Button size="sm" variant="danger" onClick={() => removeLink(link.id)}>
-                <Trash2 size={13} /> Remove cable
-              </Button>
-            </div>
-          )}
+          {link && <LinkPanel link={link} />}
           <div className="absolute top-2 left-2 flex gap-1">
             <Button size="sm" variant={showIps ? 'primary' : 'default'} onClick={() => set({ showIps: !showIps })} title="Show IP addresses">
               {showIps ? <Eye size={13} /> : <EyeOff size={13} />} IPs

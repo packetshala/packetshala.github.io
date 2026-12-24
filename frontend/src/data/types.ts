@@ -80,6 +80,8 @@ export interface TroubleProblem {
   why: string;
   fix: string; // explanation + commands
   verify: string[];
+  diagram?: string; // when it is not the branch network
+  ips?: IpRow[];
 }
 
 export interface OfficeChallenge {

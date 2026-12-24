@@ -75,6 +75,27 @@ const EXTRA: X[] = [
   ['m6-sdn', { q: 'Which plane makes the decisions about where traffic should go?', o: ['Data plane', 'Control plane', 'Management plane', 'Physical plane'], a: 1, e: 'The control plane (routing protocols, STP...) builds the tables; the data plane forwards packets using them.' }],
   ['m6-config-mgmt', { q: 'Which tool is agentless and uses YAML playbooks over SSH?', o: ['Puppet', 'Chef', 'Ansible', 'SNMP'], a: 2, e: 'Ansible is agentless (push, SSH, YAML). Puppet and Chef traditionally use agents.' }],
   ['m6-controller', { q: 'Which interface does a controller use to talk to applications above it?', o: ['Southbound API', 'Northbound API', 'Console port', 'CDP'], a: 1, e: 'Northbound APIs (often REST) face applications; southbound APIs (NETCONF, OpenFlow...) face the devices.' }],
+  ['m7-phys', { q: 'A port counts CRC errors. Speed and duplex are the same on both sides. What do you check first?', o: ['The routing table', 'The cable: length, damage, connectors', 'The DHCP pool', 'The VLAN name'], a: 1, e: 'With equal speed and duplex, damaged frames come from the cable, a dirty fibre connector or interference.' }],
+  ['m7-phys', { q: 'What is the maximum length of a copper Ethernet link with Cat 5e or Cat 6 cable at 1 Gb/s?', o: ['55 m', '100 m', '185 m', '550 m'], a: 1, e: '100 metres including the patch cables.' }],
+  ['m7-phys', { q: 'Which interface state shows a missing or broken cable on a router?', o: ['administratively down / down', 'down / down', 'up / down', 'up / up (looped)'], a: 1, e: '"administratively down" means shutdown was typed. Without a signal the state is down / down.' }],
+  ['m7-poe', { q: 'What does a switch do before it gives full PoE power to a port?', o: ['It checks the MAC address', 'It detects a powered device with a small test voltage', 'It waits for a DHCP request', 'It asks the user'], a: 1, e: 'Only a device with the right signature gets power, so normal PCs are safe.' }],
+  ['m7-clients', { q: 'A user on Linux types "ip addr" and sees 169.254.8.3/16 on eth0. What happened?', o: ['The address was set by hand', 'No DHCP server answered', 'The DNS server is wrong', 'The PC is in a guest Wi-Fi'], a: 1, e: '169.254.0.0/16 is chosen by the PC itself when DHCP fails (link-local address).' }],
+  ['m7-dhcpts', { q: 'What is the administrative distance of a default route that a router gets with "ip address dhcp"?', o: ['1', '110', '170', '254'], a: 3, e: 'It is 254, so any other default route is preferred.' }],
+  ['m7-ipv6ts', { q: 'Which two are reasons why a PC gets no global IPv6 address with SLAAC? (Choose two.)', o: ['The prefix on the router is /80', 'ipv6 unicast-routing is missing on the router', 'The PC has a link-local address', 'The DNS server is IPv4 only'], a: [0, 1], e: 'SLAAC needs a /64 prefix, and a router sends advertisements only with ipv6 unicast-routing.' }],
+  ['m7-ospfv3', { q: 'Which multicast address do all OSPFv3 routers listen to?', o: ['224.0.0.5', 'FF02::5', 'FF02::9', 'FF02::1:2'], a: 1, e: 'FF02::5 = all OSPF routers, FF02::6 = DR and BDR.' }],
+  ['m7-vrrp', { q: 'R1 is VRRP master with priority 110 and tracks its uplink with decrement 5. R2 has priority 100. The uplink of R1 fails. Who is master?', o: ['R1, because 105 is still higher than 100', 'R2, because the uplink of R1 failed', 'Both', 'Nobody'], a: 0, e: '110 - 5 = 105. The decrement must bring R1 below 100.' }],
+  ['m7-tools', { q: 'Which command tests if a server can reach the LAN behind this router, and not only the router itself?', o: ['ping 10.2.2.10', 'ping 10.2.2.10 source g0/0', 'traceroute 10.2.2.10', 'show ip route 10.2.2.10'], a: 1, e: 'The echo reply goes to the address of the LAN port, so the way back to the LAN is tested.' }],
+  ['m7-aaa', { q: 'Which two ports does RADIUS use? (Choose two.)', o: ['UDP 1812', 'TCP 49', 'UDP 1813', 'TCP 389'], a: [0, 2], e: 'UDP 1812 for authentication and UDP 1813 for accounting. TCP 49 is TACACS+.' }],
+  ['m7-files', { q: 'Which command brings a router back to exactly the configuration in flash:good.cfg, without a restart?', o: ['copy flash:good.cfg running-config', 'configure replace flash:good.cfg', 'copy flash:good.cfg startup-config', 'reload'], a: 1, e: 'copy to running-config only merges. configure replace also removes lines that are not in the file.' }],
+  ['m7-dnsrec', { q: 'Which record type tells other mail servers where to deliver mail for a domain?', o: ['NS', 'MX', 'PTR', 'CNAME'], a: 1, e: 'MX = mail exchanger.' }],
+  ['m7-l2sec', { q: 'Which feature protects IPv6 hosts against a wrong router on an access port?', o: ['BPDU guard', 'RA guard', 'DAI', 'Storm control'], a: 1, e: 'RA guard drops router advertisements on host ports.' }],
+  ['m7-l2sec', { q: 'Storm control is set with "action shutdown" and the limit is reached. What happens?', o: ['Only broadcast is dropped', 'The port becomes err-disabled', 'The switch restarts', 'The VLAN is deleted'], a: 1, e: 'The port goes to err-disabled and stays there until somebody (or errdisable recovery) brings it back.' }],
+  ['m7-manage', { q: 'Which way of management keeps the wanted configuration as text files in Git?', o: ['SNMP', 'Infrastructure as code', 'Cloud management', 'Syslog'], a: 1, e: 'Files in Git describe the network, and a tool such as Ansible applies them.' }],
+  ['m7-ai', { q: 'An AI tool gives a command that does not exist on your switch. What is this called?', o: ['Drift', 'Hallucination', 'Idempotency', 'Jitter'], a: 1, e: 'The model writes something that sounds right but is not true.' }],
+  ['m7-agent', { q: 'What is prompt injection?', o: ['A very long prompt', 'An order hidden in text that the AI reads, for example in a ticket', 'A way to load a module', 'Typing the prompt two times'], a: 1, e: 'An agent must treat text from outside as data, not as an order.' }],
+  ['m7-prompt', { q: 'Which part of a prompt is "You are a senior network engineer"?', o: ['Persona', 'Output format', 'Context', 'Data classification'], a: 0, e: 'The persona says from whose view the AI should answer.' }],
+  ['m7-ansible', { q: 'Which option shows what a playbook would change, without changing anything?', o: ['--limit', '--check', '--forks', '-v'], a: 1, e: '--check is the dry run.' }],
+  ['m7-ansible', { q: 'In the PLAY RECAP one switch shows unreachable=1. What does it mean?', o: ['The task had a wrong command', 'Ansible could not log in to the switch', 'Nothing had to change', 'The switch has no VLANs'], a: 1, e: 'Unreachable = no SSH connection or login. A refused command would be failed=1.' }],
 ];
 
 export const QUIZ_BANK: QuizItem[] = [
@@ -107,7 +128,7 @@ export function pickExam(n: number, filter?: { module?: string; topic?: string }
   if (filter?.topic) pool = pool.filter((q) => q.topic === filter.topic);
   else if (filter?.module) pool = pool.filter((q) => q.module === filter.module);
   if (filter?.topic || filter?.module) return shuffle(pool).slice(0, n).map(shuffleOptions);
-  const weights: Record<string, number> = { m1: 0.2, m2: 0.2, m3: 0.25, m4: 0.1, m5: 0.15, m6: 0.1 };
+  const weights: Record<string, number> = { m1: 0.17, m2: 0.17, m3: 0.2, m4: 0.1, m5: 0.13, m6: 0.05, m7: 0.18 };
   const out: QuizItem[] = [];
   for (const [m, w] of Object.entries(weights)) out.push(...shuffle(pool.filter((q) => q.module === m)).slice(0, Math.round(n * w)));
   const rest = shuffle(pool.filter((q) => !out.includes(q)));
@@ -129,5 +150,8 @@ export const PRACTICAL_EXAMS = [
   { id: 'px-nat', title: 'PAT for an office LAN', source: { kind: 'lab' as const, id: 'lab-24' }, minutes: 10, level: 'Intermediate' },
   { id: 'px-acl', title: 'Extended ACL policy', source: { kind: 'lab' as const, id: 'lab-26' }, minutes: 15, level: 'Intermediate' },
   { id: 'px-trouble', title: 'Fix a branch network with 2 random faults', source: { kind: 'trouble' as const, id: 'random' }, minutes: 20, level: 'Advanced' },
+  { id: 'px-v2-services', title: 'CCNA v2.0: VRRP gateway with tracking', source: { kind: 'lab' as const, id: 'lab-38' }, minutes: 15, level: 'Intermediate' },
+  { id: 'px-v2-phys', title: 'CCNA v2.0: find the physical faults', source: { kind: 'lab' as const, id: 'lab-43' }, minutes: 15, level: 'Intermediate' },
+  { id: 'px-v2-ospfv3', title: 'CCNA v2.0: OSPFv3 on three routers', source: { kind: 'lab' as const, id: 'lab-37' }, minutes: 15, level: 'Intermediate' },
   { id: 'px-enterprise', title: 'Complete enterprise network from scratch', source: { kind: 'lab' as const, id: 'lab-33' }, minutes: 45, level: 'Advanced' },
 ];

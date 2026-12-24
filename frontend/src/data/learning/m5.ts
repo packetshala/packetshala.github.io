@@ -47,7 +47,8 @@ User training aur physical security bhi utni hi zaroori hai jitna firewall.`,
 \`\`\`
 aaa new-model
 aaa authentication login default local
-\`\`\``,
+\`\`\`
+In PacketShala a server has an **AAA** tab (RADIUS and TACACS+). The lesson "AAA client" in Module 7 and Lab 39 use it.`,
       hi: `**AAA**: **Authentication** (kaun ho?), **Authorization** (kya kar sakte ho?), **Accounting** (kya kiya?).
 
 - **RADIUS**: open standard, UDP 1812/1813, sirf password encrypt. Wi-Fi/802.1X ke liye.
@@ -63,7 +64,8 @@ aaa authentication login default local
         { q: 'Which AAA protocol encrypts the entire packet body and uses TCP?', o: ['RADIUS', 'TACACS+', 'LDAP', 'Kerberos'], a: 1, e: 'TACACS+ uses TCP 49 and full encryption.' },
         { q: 'Recording which commands an admin entered is:', o: ['Authentication', 'Authorization', 'Accounting', 'Auditing only'], a: 2, e: 'Accounting tracks actions.' },
       ],
-      exercise: 'Configure local users and "aaa authentication login default local", then SSH in from a PC.',
+      exercise: 'Configure local users and "aaa authentication login default local", then SSH in from a PC. Lab 39 does the same with a RADIUS server.',
+      labs: ['lab-39'],
     },
     {
       id: 'm5-authn',
@@ -118,7 +120,7 @@ Principle of **least privilege**: give each user only what they need. **Role-bas
       title: 'Accounting & logging',
       en: `**Accounting** records **who did what and when**: login/logout times, commands entered, session duration, data used.
 
-- Sent to a AAA server (TACACS+/RADIUS accounting) or kept in local logs.
+- Sent to an AAA server (TACACS+/RADIUS accounting) or kept in local logs. Command: \`aaa accounting exec default start-stop group tacacs+\`.
 - Combined with **Syslog** and **NTP** so the records are complete and accurately timed.
 - Used for audits, troubleshooting ("who changed this ACL?") and billing (ISPs).
 - \`archive\` / \`log config\` can log configuration changes locally (not simulated in PacketShala).`,

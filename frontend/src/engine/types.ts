@@ -56,11 +56,13 @@ export interface Iface {
   ospf6Dead?: number;
   eigrpHelloSet?: boolean;
   delay?: number; // interface delay in tens of microseconds ("delay" command, EIGRP metric)
-  dhcpClient?: boolean; // router "ip address dhcp" (stored)
+  dhcpClient?: boolean; // router "ip address dhcp": address from a DHCP server
+  lease?: { server: string; gateway?: string; dns?: string; domain?: string }; // details of that lease
   // --- layer 2 (switch ports) ---
   switchport?: boolean; // true = L2 port
   swMode?: SwMode;
   accessVlan?: number;
+  extra?: string[]; // interface lines that are only stored
   voiceVlan?: number;
   nativeVlan?: number;
   allowedVlans?: string; // "all" or "1,10,20-30"
@@ -74,6 +76,9 @@ export interface Iface {
   channelGroup?: { id: number; mode: ChannelMode };
   dhcpSnoopTrust?: boolean;
   arpInspTrust?: boolean;
+  stormControl?: { broadcast?: string; multicast?: string; unicast?: string; shutdown?: boolean; trap?: boolean };
+  raGuard?: string; // "ipv6 nd raguard": name of the attached policy ("default" = no policy, device-role host)
+  powerInline?: 'auto' | 'never' | 'static'; // PoE (default auto on PoE ports)
   // --- layer 3 ---
   parent?: string; // sub-interfaces
   encapVlan?: number;
@@ -93,12 +98,26 @@ export interface Iface {
   papSent?: { user: string; password: string };
   cdp?: boolean; // per-interface cdp enable (default true)
   bandwidthSet?: boolean;
-  standby?: { group: number; ip: string; priority: number; preempt: boolean }[]; // HSRP
+  standby?: FhrpGroup[]; // HSRP
+  standbyVersion?: 1 | 2; // "standby version 2"
+  vrrp?: FhrpGroup[]; // VRRP (preempt is on by default)
+  ipMtu?: number; // "ip mtu" (default 1500)
   speedSetting?: string; // auto | 10 | 100 | 1000
   duplexSetting?: string; // auto | half | full
   // --- firewall / wireless router zone information ---
   zone?: string;
   securityLevel?: number;
+}
+
+/** one HSRP or VRRP group of an interface */
+export interface FhrpGroup {
+  group: number;
+  ip: string;
+  priority: number;
+  preempt: boolean;
+  track?: { obj?: number; iface?: string; dec: number }[]; // object or interface tracking: priority minus dec while it is down
+  timers?: [number, number]; // hello / hold (HSRP), advertise / - (VRRP)
+  auth?: string; // both routers need the same string or key
 }
 
 export interface LineCfg {
@@ -107,6 +126,29 @@ export interface LineCfg {
   transport: 'all' | 'ssh' | 'telnet' | 'none';
   accessClass?: string;
   execTimeout?: string;
+  aaaList?: string; // "login authentication <list>" (AAA)
+}
+
+export interface AaaServer {
+  name: string; // "radius server <name>", or the address for the old "radius-server host" form
+  kind: 'radius' | 'tacacs+';
+  ip?: string;
+  key?: string;
+  port?: number; // RADIUS authentication port (1645 / 1812) or TACACS+ port (49)
+  acctPort?: number;
+  old?: boolean; // written with the old one-line command
+}
+export interface AaaConfig {
+  servers: AaaServer[];
+  groups: { name: string; kind: 'radius' | 'tacacs+'; servers: string[] }[];
+  login: Record<string, string[]>; // method lists: "group radius", "group tacacs+", "group NAME", "local", "enable", "line", "none"
+  enable?: string[];
+  exec?: string[]; // "aaa authorization exec default ...": who decides the privilege level
+  acct?: string[]; // "aaa accounting exec default start-stop ..."
+  radiusKey?: string; // global "radius-server key"
+  tacacsKey?: string;
+  radiusSource?: string; // "ip radius source-interface"
+  tacacsSource?: string;
 }
 
 export interface StaticRoute {
@@ -257,6 +299,12 @@ export interface IosConfig {
   eigrp?: EigrpProcess[];
   rip?: RipProcess;
   aaaNewModel: boolean;
+  aaa?: AaaConfig;
+  tracks?: { id: number; iface: string; what: 'line-protocol' | 'ip routing' }[]; // "track <n> interface <if> line-protocol"
+  raGuardPolicies?: Record<string, { role: 'host' | 'router' | 'switch' | 'monitor'; trusted?: boolean }>;
+  scpServer?: boolean; // "ip scp server enable"
+  ftpUser?: string;
+  ftpPass?: string;
   vtpMode?: string;
   vtpDomain?: string;
   extraLines: string[]; // accepted-but-not-simulated global commands (shown in running-config)
@@ -273,6 +321,13 @@ export interface HostConfig {
   ipv6Mode?: 'off' | 'static' | 'auto'; // auto = SLAAC
   ipv6Gateway?: string;
   apipa?: boolean;
+  os?: 'windows' | 'linux' | 'macos'; // command prompt style (default Windows)
+}
+
+export type DnsType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'PTR' | 'TXT';
+export interface FileEntry {
+  name: string;
+  content: string;
 }
 
 export interface WirelessClientCfg {
@@ -289,12 +344,20 @@ export interface Ssid {
 
 export interface ServerServices {
   dhcp: { enabled: boolean; pools: { name: string; gateway: string; dns: string; start: string; mask: string; max: number }[] };
-  dns: { enabled: boolean; records: { name: string; type: 'A' | 'CNAME'; value: string }[] };
+  dns: { enabled: boolean; records: { name: string; type: DnsType; value: string }[] };
   http: { enabled: boolean; https: boolean; page: string };
-  ftp: { enabled: boolean; users: { name: string; password: string }[] };
-  tftp: { enabled: boolean; files: { name: string; content: string }[] };
+  ftp: { enabled: boolean; users: { name: string; password: string }[]; files?: FileEntry[] };
+  tftp: { enabled: boolean; files: FileEntry[] };
   ntp: { enabled: boolean };
   syslog: { enabled: boolean; logs: string[] };
+  // added later: missing in old project files
+  ssh?: { enabled: boolean; users: { name: string; password: string }[]; files: FileEntry[] }; // SSH server: SCP and SFTP file copy
+  aaa?: {
+    enabled: boolean;
+    clients: { name: string; ip: string; key: string; type: 'radius' | 'tacacs+' }[];
+    users: { name: string; password: string }[];
+    log?: string[];
+  };
 }
 
 export interface FirewallRule {
@@ -369,6 +432,19 @@ export interface Runtime {
   log: string[];
   natPortCounter: number;
   nd?: ArpEntry[]; // IPv6 neighbour cache (NDP)
+  ctr?: Record<string, IfCounters>; // frames of simulated traffic per interface
+  aaa?: Record<string, { req: number; ok: number; no: number; to: number }>; // AAA requests per server
+}
+
+export interface IfCounters {
+  in: number;
+  out: number;
+  crc: number; // input errors (CRC / FCS)
+  late: number; // late collisions
+  coll: number;
+  lost: number; // frames lost on the cable
+  pi?: number; // frames since the last damaged one, in and out
+  po?: number;
 }
 
 export interface StartupSnapshot {
@@ -398,6 +474,8 @@ export interface Device {
   runtime: Runtime;
   notes?: string;
   hw?: import('./hardware').HwState; // routers/switches: model, installed modules, power
+  poePowered?: boolean; // access point / camera / phone: no power adapter, the switch must supply PoE
+  flash?: FileEntry[]; // files copied to flash: (besides the software image)
 }
 
 export interface LinkEnd {
@@ -413,7 +491,11 @@ export interface Link {
   dce?: string; // serial DCE/DTE cables: device id at the DCE end
   derived?: boolean; // wireless associations are derived, not stored
   lab?: { a?: { dx: number; dy: number }; b?: { dx: number; dy: number } }; // port labels moved by hand (canvas units from their automatic place)
+  len?: number; // cable length in metres (undefined = short enough)
+  fault?: CableFault; // a physical problem to find
 }
+
+export type CableFault = 'broken' | 'damaged' | 'dirty' | 'miswired';
 
 export interface CanvasNote {
   id: string;
@@ -428,6 +510,7 @@ export interface Topology {
   notes: CanvasNote[];
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter
+  mission?: boolean; // a lab, ticket or exam: "show interfaces" does not name the fault
 }
 
 // ---------------------------------------------------------------------------
@@ -446,6 +529,8 @@ export interface Packet {
   ttl: number;
   app?: string; // DNS, HTTP, SSH...
   reply?: boolean; // reply direction (used by stateful firewall)
+  size?: number; // bytes of the IP packet (extended ping); undefined = small
+  df?: boolean; // don't fragment
 }
 
 export interface SimStep {

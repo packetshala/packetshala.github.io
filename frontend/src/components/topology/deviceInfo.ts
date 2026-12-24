@@ -70,7 +70,7 @@ function vlanOf(st: DerivedState, d: Device, i: Iface): string {
 }
 
 function linkOf(st: DerivedState, d: Device, i: Iface): LinkText {
-  if (d.hw?.off) return 'Down';
+  if (st.off.has(d.id)) return 'Down';
   if (i.shutdown) return 'Admin down';
   if (i.errDisabled) return 'Err-disabled';
   const s = endState(st, d.id, i.name);
@@ -131,7 +131,7 @@ export function deviceSummary(topo: Topology, d: Device): DeviceSummary {
     name: d.name,
     kind: template(d.type)?.label ?? d.type,
     model: d.hw ? (hwModel(d.hw.model)?.name ?? d.model) : d.model,
-    off: !!d.hw?.off,
+    off: st.off.has(d.id),
     // Packet Tracer shows a VLAN column on routers and switches, not on PCs
     showVlan: isIosDevice(d) || d.type === 'ap' || d.type === 'wrouter',
     // and no IPv6 column on a layer-2 switch

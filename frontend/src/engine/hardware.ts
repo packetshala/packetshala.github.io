@@ -63,6 +63,7 @@ export interface HwModel {
   antennas?: number;
   specs?: [string, string][];
   vendor?: string;
+  poe?: { watts: number; perPort: number }; // Power over Ethernet budget and the most one port gives
 }
 
 export interface ModuleSpec {
@@ -332,6 +333,7 @@ export const HW_MODELS: HwModel[] = [
     slots: [],
     mgmt: SWITCH_MGMT_OLD,
     powerSwitch: false,
+    poe: { watts: 370, perPort: 15.4 },
   },
   {
     id: '3650-24PS',
@@ -345,6 +347,7 @@ export const HW_MODELS: HwModel[] = [
     slots: [],
     mgmt: SWITCH_MGMT,
     powerSwitch: false,
+    poe: { watts: 390, perPort: 30 },
   },
   {
     id: 'C9300-24T',
@@ -579,6 +582,34 @@ HW_MODELS.push(
     powerSwitch: false,
   },
   {
+    id: '2960-24PC',
+    type: 'switch',
+    name: 'Cisco Catalyst 2960-24PC-L',
+    series: 'Catalyst 2960',
+    year: 2008,
+    era: 'Legacy',
+    summary: '24 x FastEthernet PoE (15.4 W per port, 370 W in total) + 2 x Gigabit uplinks. Powers IP phones, access points and cameras.',
+    ports: [...range(24, 1).map((i) => eth(`FastEthernet0/${i}`, FE)), ...range(2, 1).map((i) => eth(`GigabitEthernet0/${i}`, GE))],
+    slots: [],
+    mgmt: SWITCH_MGMT_OLD,
+    powerSwitch: false,
+    poe: { watts: 370, perPort: 15.4 },
+  },
+  {
+    id: 'C9200L-24P',
+    type: 'switch',
+    name: 'Cisco Catalyst 9200L-24P-4G',
+    series: 'Catalyst 9200',
+    year: 2019,
+    era: 'Current',
+    summary: '24 x Gigabit Ethernet PoE+ (30 W per port, 370 W in total) + 4 x 1G SFP uplinks. Access switch for phones, access points and cameras.',
+    ports: [...range(24, 1).map((i) => eth(`GigabitEthernet1/0/${i}`, GE)), ...range(4, 1).map((i) => eth(`GigabitEthernet1/1/${i}`, GE, 'SFP'))],
+    slots: [],
+    mgmt: SWITCH_MGMT,
+    powerSwitch: false,
+    poe: { watts: 370, perPort: 30 },
+  },
+  {
     id: '3850-24T',
     type: 'l3switch',
     name: 'Cisco Catalyst 3850-24T',
@@ -603,6 +634,7 @@ HW_MODELS.push(
     slots: [],
     mgmt: SWITCH_MGMT,
     powerSwitch: false,
+    poe: { watts: 437, perPort: 30 },
   },
 );
 

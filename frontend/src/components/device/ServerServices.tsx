@@ -2,10 +2,22 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useSim } from '../../lib/store';
 import { isIp, isValidMask } from '../../engine/ip';
-import type { Device } from '../../engine/types';
+import { parse6 } from '../../engine/ip6';
+import type { Device, DnsType, FileEntry } from '../../engine/types';
 import { Button, Field, Input, Select, Tabs, Textarea, Toggle } from '../ui';
 
-type Svc = 'dhcp' | 'dns' | 'http' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
+type Svc = 'dhcp' | 'dns' | 'http' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
+const TABS: [Svc, string][] = [
+  ['dhcp', 'DHCP'],
+  ['dns', 'DNS'],
+  ['http', 'HTTP'],
+  ['aaa', 'AAA'],
+  ['ssh', 'SFTP'],
+  ['ftp', 'FTP'],
+  ['tftp', 'TFTP'],
+  ['ntp', 'NTP'],
+  ['syslog', 'Syslog'],
+];
 
 export function ServerServices({ dev }: { dev: Device }) {
   const topo = useSim((s) => s.topo);
@@ -13,18 +25,20 @@ export function ServerServices({ dev }: { dev: Device }) {
   useSim((s) => s.version);
   const [tab, setTab] = useState<Svc>('dhcp');
   const sv = dev.services!;
+  // projects saved by an older version do not have these two
+  sv.ssh ??= { enabled: false, users: [{ name: 'admin', password: 'cisco' }], files: [] };
+  sv.aaa ??= { enabled: false, clients: [], users: [] };
+  const [ssh, aaa] = [sv.ssh, sv.aaa];
   const bump = () => {
     topo.rev++;
     touch();
   };
+  const now = tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : sv[tab];
+  const label = TABS.find((t) => t[0] === tab)![1];
   return (
     <div className="space-y-3 text-sm">
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        tabs={(['dhcp', 'dns', 'http', 'ftp', 'tftp', 'ntp', 'syslog'] as Svc[]).map((s) => ({ id: s, label: <span className={sv[s].enabled ? '' : 'opacity-60'}>{s.toUpperCase()}</span> }))}
-      />
-      <Toggle checked={sv[tab].enabled} onChange={(v) => ((sv[tab].enabled = v), bump())} label={`${tab.toUpperCase()} service ${sv[tab].enabled ? 'ON' : 'OFF'}`} />
+      <Tabs value={tab} onChange={setTab} tabs={TABS.map(([id, text]) => ({ id, label: <span className={sv[id]?.enabled ? '' : 'opacity-60'}>{text}</span> }))} />
+      <Toggle checked={now.enabled} onChange={(v) => ((now.enabled = v), bump())} label={`${label} service ${now.enabled ? 'ON' : 'OFF'}`} />
       {tab === 'dhcp' && <DhcpPools dev={dev} bump={bump} />}
       {tab === 'dns' && <DnsRecords dev={dev} bump={bump} />}
       {tab === 'http' && (
@@ -35,35 +49,29 @@ export function ServerServices({ dev }: { dev: Device }) {
           </Field>
         </div>
       )}
+      {tab === 'aaa' && <AaaService dev={dev} bump={bump} />}
+      {tab === 'ssh' && (
+        <div className="space-y-3">
+          <p className="text-muted">
+            SSH server (port 22) for file copy: <span className="font-mono">copy running-config scp:</span> on a router or switch, <span className="font-mono">sftp admin@&lt;server-ip&gt;</span> or <span className="font-mono">scp</span> on a PC.
+          </p>
+          <Users title="Users" users={ssh.users} bump={bump} />
+          <Files files={ssh.files} bump={bump} />
+        </div>
+      )}
       {tab === 'ftp' && (
-        <div className="space-y-1">
-          <p className="text-muted">FTP users (port 21). Test from a PC with: ftp &lt;server-ip&gt;</p>
-          {sv.ftp.users.map((u, i) => (
-            <div key={i} className="flex gap-2">
-              <Input value={u.name} onChange={(e) => ((u.name = e.target.value), bump())} />
-              <Input value={u.password} onChange={(e) => ((u.password = e.target.value), bump())} />
-              <Button size="sm" variant="ghost" onClick={() => (sv.ftp.users.splice(i, 1), bump())} aria-label="Remove user">
-                <Trash2 size={14} />
-              </Button>
-            </div>
-          ))}
-          <Button size="sm" onClick={() => (sv.ftp.users.push({ name: 'user', password: 'pass' }), bump())}>
-            <Plus size={14} /> Add user
-          </Button>
+        <div className="space-y-3">
+          <p className="text-muted">
+            FTP server (port 21, not encrypted). PC: <span className="font-mono">ftp &lt;server-ip&gt;</span>, then dir, put, get. Router: <span className="font-mono">ip ftp username</span>, <span className="font-mono">ip ftp password</span> and <span className="font-mono">copy running-config ftp:</span>
+          </p>
+          <Users title="Users" users={sv.ftp.users} bump={bump} />
+          <Files files={(sv.ftp.files ??= [])} bump={bump} />
         </div>
       )}
       {tab === 'tftp' && (
-        <div className="space-y-1">
-          <p className="text-muted">Files received with "copy running-config tftp:" from routers/switches:</p>
-          {sv.tftp.files.length === 0 && <p className="text-muted italic">No files yet.</p>}
-          {sv.tftp.files.map((f, i) => (
-            <details key={i} className="rounded border border-line p-2">
-              <summary className="cursor-pointer font-mono text-xs">
-                {f.name} ({f.content.length} bytes)
-              </summary>
-              <pre className="mt-1 max-h-60 overflow-auto text-xs">{f.content}</pre>
-            </details>
-          ))}
+        <div className="space-y-2">
+          <p className="text-muted">TFTP server (port 69, no user name and no password). Router: copy running-config tftp:</p>
+          <Files files={sv.tftp.files} bump={bump} />
         </div>
       )}
       {tab === 'ntp' && <p className="text-muted">When ON, routers configured with "ntp server &lt;this server's IP&gt;" show as synchronised in "show ntp status" (if reachable).</p>}
@@ -78,6 +86,108 @@ export function ServerServices({ dev }: { dev: Device }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function Users({ title, users, bump }: { title: string; users: { name: string; password: string }[]; bump: () => void }) {
+  return (
+    <div className="space-y-1">
+      <h4 className="font-semibold">{title}</h4>
+      {users.map((u, i) => (
+        <div key={i} className="flex gap-2">
+          <Input value={u.name} onChange={(e) => ((u.name = e.target.value.trim()), bump())} aria-label="User name" />
+          <Input value={u.password} onChange={(e) => ((u.password = e.target.value), bump())} aria-label="Password" />
+          <Button size="sm" variant="ghost" onClick={() => (users.splice(i, 1), bump())} aria-label="Remove user">
+            <Trash2 size={14} />
+          </Button>
+        </div>
+      ))}
+      <Button size="sm" onClick={() => (users.push({ name: `user${users.length + 1}`, password: 'Pass123' }), bump())}>
+        <Plus size={14} /> Add user
+      </Button>
+    </div>
+  );
+}
+
+function Files({ files, bump }: { files: FileEntry[]; bump: () => void }) {
+  return (
+    <div className="space-y-1">
+      <h4 className="font-semibold">Files on this server</h4>
+      {files.length === 0 && <p className="text-muted italic">No files yet.</p>}
+      {files.map((f, i) => (
+        <details key={f.name} className="rounded border border-line p-2">
+          <summary className="cursor-pointer font-mono text-xs">
+            {f.name} ({f.content.length} bytes)
+          </summary>
+          <pre className="mt-1 max-h-60 overflow-auto text-xs">{f.content}</pre>
+          <Button size="sm" variant="ghost" onClick={() => (files.splice(i, 1), bump())}>
+            <Trash2 size={13} /> Delete file
+          </Button>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function AaaService({ dev, bump }: { dev: Device; bump: () => void }) {
+  const a = dev.services!.aaa!;
+  const [c, setC] = useState<{ name: string; ip: string; key: string; type: 'radius' | 'tacacs+' }>({ name: '', ip: '', key: '', type: 'radius' });
+  return (
+    <div className="space-y-3">
+      <p className="text-muted">RADIUS uses UDP 1812 (login) and 1813 (accounting), TACACS+ uses TCP 49. A router or switch must be in the client list with the same key, otherwise the server does not answer.</p>
+      <div className="space-y-1">
+        <h4 className="font-semibold">Network clients (routers and switches)</h4>
+        {a.clients.map((x, i) => (
+          <div key={i} className="flex items-center justify-between rounded border border-line px-2 py-1 font-mono text-xs">
+            <span>
+              {x.name} · {x.ip} · {x.type === 'radius' ? 'RADIUS' : 'TACACS+'} · key {x.key}
+            </span>
+            <button className="cursor-pointer text-bad" onClick={() => (a.clients.splice(i, 1), bump())} aria-label="Remove client">
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1fr_110px_auto] sm:items-end">
+          <Field label="Client name">
+            <Input value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} placeholder="R1" />
+          </Field>
+          <Field label="Client IP">
+            <Input value={c.ip} onChange={(e) => setC({ ...c, ip: e.target.value.trim() })} placeholder="192.168.1.1" />
+          </Field>
+          <Field label="Key">
+            <Input value={c.key} onChange={(e) => setC({ ...c, key: e.target.value })} />
+          </Field>
+          <Field label="Type">
+            <Select value={c.type} onChange={(e) => setC({ ...c, type: e.target.value as 'radius' | 'tacacs+' })}>
+              <option value="radius">RADIUS</option>
+              <option value="tacacs+">TACACS+</option>
+            </Select>
+          </Field>
+          <Button
+            size="sm"
+            aria-label="Add client"
+            disabled={!isIp(c.ip) || !c.key}
+            onClick={() => {
+              a.clients.push({ ...c, name: c.name || c.ip });
+              setC({ name: '', ip: '', key: '', type: c.type });
+              bump();
+            }}
+          >
+            <Plus size={14} /> Add
+          </Button>
+        </div>
+      </div>
+      <Users title="Users" users={a.users} bump={bump} />
+      <div>
+        <h4 className="font-semibold">Requests</h4>
+        <pre className="max-h-52 overflow-auto rounded bg-term p-2 font-mono text-xs text-termfg">{a.log?.join('\n') || '(no requests yet)'}</pre>
+        {!!a.log?.length && (
+          <Button size="sm" className="mt-1" onClick={() => ((a.log = []), bump())}>
+            Clear
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -126,46 +236,63 @@ function DhcpPools({ dev, bump }: { dev: Device; bump: () => void }) {
   );
 }
 
+const DNS: Record<DnsType, { name: string; value: string; label: string; what: string }> = {
+  A: { name: 'www.office.local', value: '192.168.1.20', label: 'IPv4 address', what: 'name → IPv4 address' },
+  AAAA: { name: 'www.office.local', value: '2001:db8:1::20', label: 'IPv6 address', what: 'name → IPv6 address' },
+  CNAME: { name: 'intranet.office.local', value: 'www.office.local', label: 'Real name', what: 'alias → the real name' },
+  MX: { name: 'office.local', value: '10 mail.office.local', label: 'Preference and mail server', what: 'domain → its mail server (lowest number first)' },
+  NS: { name: 'office.local', value: 'ns1.office.local', label: 'Name server', what: 'domain → the DNS server that is responsible for it' },
+  PTR: { name: '192.168.1.20', value: 'www.office.local', label: 'Name', what: 'IP address → name (reverse lookup)' },
+  TXT: { name: 'office.local', value: 'v=spf1 mx -all', label: 'Text', what: 'domain → a text, for example for mail checks' },
+};
+
 function DnsRecords({ dev, bump }: { dev: Device; bump: () => void }) {
   const recs = dev.services!.dns.records;
-  const [r, setR] = useState<{ name: string; type: 'A' | 'CNAME'; value: string }>({ name: '', type: 'A', value: '' });
+  const [r, setR] = useState<{ name: string; type: DnsType; value: string }>({ name: '', type: 'A', value: '' });
+  const v = r.value.trim();
+  const ok = !!r.name.trim() && (r.type === 'A' ? isIp(v) : r.type === 'AAAA' ? parse6(v) !== null : !!v);
   return (
     <div className="space-y-2">
       {recs.map((x, i) => (
         <div key={i} className="flex items-center justify-between rounded border border-line px-2 py-1 font-mono text-xs">
           <span>
-            {x.name} {x.type} {x.value}
+            {x.name} <b>{x.type}</b> {x.value}
           </span>
           <button className="cursor-pointer text-bad" onClick={() => (recs.splice(i, 1), bump())} aria-label="Remove record">
             <Trash2 size={14} />
           </button>
         </div>
       ))}
-      <div className="grid grid-cols-[1fr_90px_1fr_auto] items-end gap-2">
-        <Field label="Name">
-          <Input value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} placeholder="www.office.local" />
+      <div className="grid grid-cols-[1fr_100px_1fr_auto] items-end gap-2">
+        <Field label={r.type === 'PTR' ? 'IP address' : 'Name'}>
+          <Input value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} placeholder={DNS[r.type].name} />
         </Field>
         <Field label="Type">
-          <Select value={r.type} onChange={(e) => setR({ ...r, type: e.target.value as 'A' | 'CNAME' })}>
-            <option>A</option>
-            <option>CNAME</option>
+          <Select value={r.type} onChange={(e) => setR({ ...r, type: e.target.value as DnsType })}>
+            {(Object.keys(DNS) as DnsType[]).map((t) => (
+              <option key={t}>{t}</option>
+            ))}
           </Select>
         </Field>
-        <Field label={r.type === 'A' ? 'IPv4 address' : 'Canonical name'}>
-          <Input value={r.value} onChange={(e) => setR({ ...r, value: e.target.value })} />
+        <Field label={DNS[r.type].label}>
+          <Input value={r.value} onChange={(e) => setR({ ...r, value: e.target.value })} placeholder={DNS[r.type].value} />
         </Field>
         <Button
           size="sm"
-          disabled={!r.name || (r.type === 'A' ? !isIp(r.value) : !r.value)}
+          aria-label="Add record"
+          disabled={!ok}
           onClick={() => {
-            recs.push({ ...r, name: r.name.toLowerCase() });
-            setR({ name: '', type: 'A', value: '' });
+            recs.push({ type: r.type, name: r.name.trim().toLowerCase(), value: v });
+            setR({ name: '', type: r.type, value: '' });
             bump();
           }}
         >
           <Plus size={14} />
         </Button>
       </div>
+      <p className="text-xs text-muted">
+        {r.type}: {DNS[r.type].what}. Ask from a PC: <span className="font-mono">nslookup -type={r.type.toLowerCase()} {DNS[r.type].name}</span>
+      </p>
     </div>
   );
 }

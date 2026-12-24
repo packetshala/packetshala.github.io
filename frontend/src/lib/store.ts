@@ -499,6 +499,7 @@ export const useSim = create<SimState>((set, get) => ({
     autosave(get());
   },
   setMission: (m) => {
+    if (!m) delete get().topo.mission; // the network stays open as a normal project
     set({ mission: m });
     autosave(get());
   },

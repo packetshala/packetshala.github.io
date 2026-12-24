@@ -22,7 +22,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { usePalette } from './components/paletteStore';
 import { NAV_GROUPS, SETTINGS_NAV, type NavItem } from './components/nav';
 
-export const VERSION = '1.9.9';
+export const VERSION = '2.0.0';
 
 const SIDEBAR_KEY = 'netlab.sidebar';
 

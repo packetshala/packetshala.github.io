@@ -1,12 +1,13 @@
 // Windows-style command prompt for simulated end hosts.
 import type { Session } from './session';
 import { CliError } from './session';
-import { ping, traceroute, appRequest } from '../sim';
+import { ping, traceroute } from '../sim';
 import { dhcpRelease, dhcpRenew, dnsResolve } from '../services';
 import { isIp, isValidMask, macToWindows, sameSubnet } from '../ip';
 import { fmt6, isIp6, parse6, parseCidr6 } from '../ip6';
 import { getState6, hostNic6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
+import { runUnix, runWinExtra, winPingOpts, WIN_HELP } from './pcos';
 
 const HELP = `Available commands (PacketShala simulated host):
   ipconfig [/all]          Show IP configuration
@@ -21,10 +22,8 @@ const HELP = `Available commands (PacketShala simulated host):
   tracert <host>           Trace the route to a host
   arp -a                   Show the ARP cache
   arp -d                   Clear the ARP cache
-  nslookup <name>          Query the DNS server
   ssh -l <user> <host>     Open an SSH session to a router/switch
   telnet <host>            Open a Telnet session
-  ftp <host>               Test FTP connectivity
   hostname                 Show this computer's name
   cls                      Clear the screen`;
 
@@ -72,10 +71,12 @@ function run(s: Session, line: string, out: string[]): string | void {
       if (all) out.push(`   DNS Servers . . . . . . . . . . . : ${d.host?.dns ?? ''}`);
     }
   };
+  if (d.host?.os === 'linux' || d.host?.os === 'macos') return runUnix(s, args, out);
+  if (runWinExtra(s, args, out)) return;
   switch (c) {
     case 'help':
     case '?':
-      out.push(HELP);
+      out.push(HELP.replace('  hostname  ', `${WIN_HELP.slice(1)}\n  hostname  `));
       return;
     case 'cls':
       return 'clear';
@@ -146,15 +147,11 @@ function run(s: Session, line: string, out: string[]): string | void {
       return;
     }
     case 'ping': {
-      let count = 4;
-      let host = '';
-      for (let k = 1; k < args.length; k++) {
-        if (args[k] === '-n') count = Math.min(20, Number(args[++k]) || 4);
-        else if (args[k] === '-t') count = 10;
-        else host = args[k];
-      }
+      const o = winPingOpts(args);
+      const { count, host } = o;
+      if (o.bad) return void out.push(`Bad option ${o.bad}.`, 'Usage: ping [-n count] [-l size] [-f] [-t] <target>');
       if (!host) {
-        out.push('Usage: ping [-n count] <target>');
+        out.push('Usage: ping [-n count] [-l size] [-f] [-t] <target>');
         return;
       }
       if (isIp6(host)) {
@@ -178,10 +175,11 @@ function run(s: Session, line: string, out: string[]): string | void {
         }
         ip = r.ip!;
       }
-      const r = ping(s.topo, d.id, ip, count);
-      out.push('', `Pinging ${host !== ip ? `${host} [${ip}]` : ip} with 32 bytes of data:`, '');
+      const r = ping(s.topo, d.id, ip, count, o.size !== 32 || o.df ? { size: o.size + 28, df: o.df } : {});
+      out.push('', `Pinging ${host !== ip ? `${host} [${ip}]` : ip} with ${o.size} bytes of data:`, '');
       for (const x of r.results) {
-        if (x === '!') out.push(`Reply from ${ip}: bytes=32 time<1ms TTL=${r.ttl}`);
+        if (x === '!') out.push(`Reply from ${ip}: bytes=${o.size} time<1ms TTL=${r.ttl}`);
+        else if (x === 'M' || (o.df && o.size + 28 > 1500)) out.push(r.unreachableFrom ? `Reply from ${r.unreachableFrom}: Packet needs to be fragmented but DF set.` : 'Packet needs to be fragmented but DF set.');
         else if (x === 'U') out.push(`Reply from ${r.unreachableFrom}: Destination host unreachable.`);
         else out.push('Request timed out.');
       }
@@ -190,6 +188,7 @@ function run(s: Session, line: string, out: string[]): string | void {
       out.push('', `Ping statistics for ${ip}:`, `    Packets: Sent = ${count}, Received = ${recv}, Lost = ${count - recv} (${Math.round(((count - recv) / count) * 100)}% loss),`);
       if (ok) out.push('Approximate round trip times in milli-seconds:', '    Minimum = 0ms, Maximum = 1ms, Average = 0ms');
       if (!r.ok && r.reason) out.push('', `! PacketShala hint: ${r.reason}`);
+      else if (r.lossy) out.push('', '! PacketShala hint: a link on the way damages packets (duplex mismatch or a bad cable). Check "show interfaces" on the switches and routers.');
       s.lastSim = { title: `ping ${ip} from ${d.name}`, steps: r.steps, ok: r.ok };
       return;
     }
@@ -229,36 +228,17 @@ function run(s: Session, line: string, out: string[]): string | void {
       for (const a of d.runtime.arp) out.push(`  ${a.ip.padEnd(22)}${macToWindows(a.mac).toLowerCase().padEnd(22)}dynamic`);
       return;
     }
-    case 'nslookup': {
-      const name = args[1];
-      const srv = d.host?.dns;
-      if (!name) return void out.push(`Default Server:  ${srv ?? 'UnKnown'}\nAddress:  ${srv ?? ''}`);
-      if (!srv) return void out.push('*** Default servers are not available (no DNS server configured)');
-      const r = dnsResolve(s.topo, d.id, name);
-      s.lastSim = { title: `DNS query ${name}`, steps: r.steps, ok: r.ok };
-      out.push(`Server:  ${srv}`, `Address:  ${srv}`, '');
-      if (r.ok) out.push('Non-authoritative answer:', `Name:    ${name}`, `Address:  ${r.ip}`);
-      else if ((r.reason || '').startsWith('Non-existent')) out.push(`*** ${srv} can't find ${name}: Non-existent domain`);
-      else out.push('DNS request timed out.', '    timeout was 15000 ms.', `! PacketShala hint: ${r.reason}`);
-      return;
-    }
     case 'ssh': {
       const li = args.indexOf('-l');
-      if (li < 0 || !args[li + 1] || !args[li + 2]) return void out.push('Usage: ssh -l <username> <ip-address>');
+      const at = args.slice(1).find((x) => x.includes('@'));
+      if (at) return void s.openVty(at.split('@')[1], 'ssh', at.split('@')[0]);
+      if (li < 0 || !args[li + 1] || !args[li + 2]) return void out.push('Usage: ssh -l <username> <ip-address>   (or ssh <username>@<ip-address>)');
       s.openVty(args[li + 2], 'ssh', args[li + 1]);
       return;
     }
     case 'telnet': {
       if (!args[1]) return void out.push('Usage: telnet <ip-address>');
       s.openVty(args[1], 'telnet');
-      return;
-    }
-    case 'ftp': {
-      if (!args[1]) return void out.push('Usage: ftp <ip-address>');
-      const r = appRequest(s.topo, d.id, args[1], 'tcp', 21, 'FTP');
-      s.lastSim = { title: `FTP to ${args[1]}`, steps: r.steps, ok: r.ok };
-      if (r.ok) out.push(`Trying to connect...${args[1]}`, `Connected to ${args[1]}`, '220- Welcome to PacketShala FTP (simulated)', 'FTP control connection works. File transfers are not simulated; use TFTP from a router (copy running-config tftp:).');
-      else out.push(`Trying to connect...${args[1]}`, '%Error opening ftp://' + args[1] + ' (Timed out)', `! PacketShala hint: ${r.reason}`);
       return;
     }
     case 'exit':
