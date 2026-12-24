@@ -1,4 +1,13 @@
-**What is new in 2.0.0: ready for the new CCNA exam (200-301 v2.0)**
+**What is new in 2.1.0: PacketShala in the browser**
+
+- **No download needed:** open [packetshala.github.io/app](https://packetshala.github.io/app/) and start. It is the same simulator with all labs, lessons and quizzes, on Windows, Mac, Linux, tablets and phones. After the first visit it also works without internet.
+- **Your work stays with you:** the browser version saves projects, notes and progress in your browser. Settings > Export backup and Import backup move them between the browser and this Windows app.
+- **Works on phones:** menu, simulator, device windows and command line fit a small screen, with keys for Tab, ? and the older commands.
+- **AI assistant with Gemini:** when the free limit of the Flash model is used up, "Automatic" goes on with Flash-Lite, which has its own limit. The error message now says which limit was reached and how long to wait. The assistant also knows the new CCNA topics.
+- **Fix: Ctrl+S in the simulator** now saves the project, as the button always said.
+- **Fix: undo, copy, delete and the other shortcuts of the canvas** also work while a device window is open next to it.
+
+**Also in 2.0.0: ready for the new CCNA exam (200-301 v2.0)**
 
 Cisco changes the CCNA exam on **3 February 2027**. This version adds the new topics, with lessons, labs and commands that really work.
 

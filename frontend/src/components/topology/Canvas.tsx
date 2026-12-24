@@ -1,3 +1,4 @@
+import { usePhone } from '../../lib/usePhone';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   ReactFlow,
@@ -861,6 +862,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
 
   // overview map (bottom right): can be hidden, resized from its top-left corner, and never
   // takes more than about a third of a small canvas
+  const phone = usePhone();
   const [mapOn, setMapOn] = usePref('minimap.on', true);
   const [mapSize, setMapSize] = usePref('minimap.width', 200);
   const mapDrag = useRef<{ x: number; w: number } | null>(null);
@@ -953,13 +955,13 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       >
         <Background gap={24} size={1} color="var(--c-line)" />
         <Controls showInteractive={false}>
-          <ControlButton onClick={() => setMapOn(!mapOn)} title={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-label={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-pressed={mapOn}>
+          {!phone && <ControlButton onClick={() => setMapOn(!mapOn)} title={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-label={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-pressed={mapOn}>
             <MapIcon size={14} />
-          </ControlButton>
+          </ControlButton>}
         </Controls>
-        {mapOn && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'note' ? '#e3cf5a' : 'var(--c-accent)')} maskColor="rgba(0,0,0,.25)" style={{ background: 'var(--c-panel)', width: mapW, height: mapH }} />}
+        {mapOn && !phone && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'note' ? '#e3cf5a' : 'var(--c-accent)')} maskColor="rgba(0,0,0,.25)" style={{ background: 'var(--c-panel)', width: mapW, height: mapH }} />}
       </ReactFlow>
-      {mapOn && (
+      {mapOn && !phone && (
         <div
           className="absolute z-[6] h-3 w-3 cursor-nwse-resize rounded-sm border border-line bg-panel2 hover:border-accent"
           style={{ right: 15 + mapW - 6, bottom: 15 + mapH - 6 }}

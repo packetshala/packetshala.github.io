@@ -1,8 +1,8 @@
 # PacketShala privacy policy
 
-Last updated: 22 December 2026
+Last updated: 24 December 2026
 
-PacketShala is a networking practice app for Windows. This policy covers both editions: the one from the Microsoft Store and the one downloaded from GitHub.
+PacketShala is a networking practice app. This policy covers all editions: the Windows app from the Microsoft Store, the Windows app downloaded from GitHub, and the browser version at [packetshala.github.io/app](https://packetshala.github.io/app/).
 
 **In short:** PacketShala has no account, no advertising and no tracking. What you do in it stays on your computer. The one exception is the AI assistant, which is off until you set it up yourself.
 
@@ -18,9 +18,13 @@ This is kept in PacketShala's data folder on your computer. *Settings > App & up
 
 The API key is saved as plain text in the file `ai.json` in that folder. Do not give the folder to other people.
 
+**Browser version:** all of this is kept inside your browser, in the storage of the page `packetshala.github.io`. There is no log file. The API key is saved there as plain text, so do not enter one on a computer that you share with other people. Another browser, another device or a private window does not see your data. It is deleted when you clear the data of this site, and Safari deletes it when you have not opened the page for seven days.
+
 ## When PacketShala uses the internet
 
-**1. AI assistant (optional).** It works only after you choose a service, Google Gemini or Claude by Anthropic, and enter your own API key. Then PacketShala sends this from your computer straight to the service you chose, over an encrypted connection:
+**Browser version: opening the page.** The page and its files come from GitHub Pages. GitHub sees your internet address and which files your browser asks for, as every website does ([GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement)). Your browser keeps a copy of the files, so the page also opens without internet. Your projects, notes and progress are not sent.
+
+**1. AI assistant (optional).** It works only after you choose a service, Google Gemini or Claude by Anthropic, and enter your own API key. Then PacketShala sends this from your computer straight to the service you chose, over an encrypted connection (the browser version offers only Google Gemini):
 
 - your question and the earlier messages of the same chat;
 - if *Include my network* is ticked: a text description of the network you are working on, with device names, addresses, cables and configurations, including any practice passwords typed into them. You can open this text in the chat to see exactly what was sent;
@@ -28,18 +32,18 @@ The API key is saved as plain text in the file `ai.json` in that folder. Do not 
 
 The developer of PacketShala does not receive this data. The service handles it under its own rules: [Google Privacy Policy](https://policies.google.com/privacy) and [Gemini API terms](https://ai.google.dev/gemini-api/terms), or [Anthropic Privacy Policy](https://www.anthropic.com/legal/privacy). On Gemini's free tier Google may use what you send to improve its products, so do not type personal information. Google allows only people aged 18 or older to use a Gemini API key.
 
-**2. Updates.** The Microsoft Store installs updates of the Store edition. The GitHub edition asks GitHub for the newest version only when you press *Check for updates*; GitHub then sees your internet address, as every website does ([GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement)).
+**2. Updates.** The browser version is updated when you open it. The Microsoft Store installs updates of the Store edition. The GitHub edition asks GitHub for the newest version only when you press *Check for updates*; GitHub then sees your internet address, as every website does ([GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement)).
 
 **3. Links and reports.** Links open in your web browser. *Report* under an AI answer and *Report a problem* open a page on GitHub. Nothing is sent until you send it there yourself, and reports on GitHub are public.
 
-PacketShala collects no usage statistics and shares nothing with advertisers. Its window is drawn by Microsoft Edge WebView2, a part of Windows, to which the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) applies.
+PacketShala collects no usage statistics and shares nothing with advertisers. The window of the Windows app is drawn by Microsoft Edge WebView2, a part of Windows, to which the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) applies.
 
 ## Your choices
 
-- **See or copy your data:** *Settings > Local database & backup > Export backup*. The API key is not part of a backup.
+- **See or copy your data:** *Settings > Local database & backup > Export backup* (in the browser version *Settings > Your data & backup*). The API key is not part of a backup.
 - **Stop using the AI assistant:** *Settings > AI assistant > Remove* deletes the key. Untick *Include my network* to send only your question. *New* clears the chat.
 - **Delete everything:** *Settings > Reset > Delete all data* deletes your progress, projects, notes, settings, chat and API key.
-- **Uninstall:** removing the Microsoft Store edition also deletes its data folder. For the GitHub edition, delete the folder `PacketShala-data` as well.
+- **Uninstall:** for the browser version, use *Delete all data* or clear the data of the site in your browser. Removing the Microsoft Store edition also deletes its data folder. For the GitHub edition, delete the folder `PacketShala-data` as well.
 - For data that you sent to Google or Anthropic, use the controls of your account there.
 
 ## Children

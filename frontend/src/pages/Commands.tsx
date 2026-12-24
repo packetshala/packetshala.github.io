@@ -42,11 +42,11 @@ export function CommandsPage() {
           const isOpen = open === c.cmd || (q.length > 2 && list.length <= 3);
           return (
             <Card key={c.cmd + c.category} bodyClass="p-0">
-              <button className="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left" onClick={() => setOpen(isOpen ? null : c.cmd)}>
-                <code className="min-w-56 font-mono text-sm font-semibold text-accent">{c.cmd}</code>
+              <button className="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left max-md:flex-wrap max-md:gap-1" onClick={() => setOpen(isOpen ? null : c.cmd)}>
+                <code className="min-w-56 max-md:w-full max-md:min-w-0 font-mono text-sm font-semibold text-accent">{c.cmd}</code>
                 <span className="flex-1 text-sm">{c.purpose}</span>
                 {c.approx && <Badge tone="warn">Approximated</Badge>}
-                <Badge>{c.category}</Badge>
+                <Badge className="max-md:hidden">{c.category}</Badge>
               </button>
               {isOpen && (
                 <div className="grid gap-3 border-t border-line px-4 py-3 text-sm md:grid-cols-2">

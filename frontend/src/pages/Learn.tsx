@@ -190,7 +190,7 @@ export function TopicPage() {
           </Card>
         )}
       </div>
-      <div className="mt-6 flex justify-between">
+      <div className="mt-6 flex flex-wrap justify-between gap-2">
         {prev ? (
           <Button variant="ghost" onClick={() => nav(`/learn/${prev.id}`)}>
             <ArrowLeft size={14} /> {prev.title}

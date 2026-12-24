@@ -3,7 +3,7 @@ import { AssistantButton } from '../components/Assistant';
 import { CABLE_CHOICES, autoConnection } from '../engine/cables';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, PictureInPicture2, PanelBottom, PanelLeft, Cpu } from 'lucide-react';
+import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu } from 'lucide-react';
 import { useSim, useApp } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
@@ -21,6 +21,8 @@ import { Button, Empty, Input, Modal, cx } from '../components/ui';
 import { getState } from '../engine/compute';
 import { LinkPanel } from '../components/topology/LinkPanel';
 import { usePref } from '../lib/prefs';
+import { usePhone } from '../lib/usePhone';
+import { useMenu } from '../components/menuStore';
 
 export function validateTopology(t: unknown): t is Topology {
   const x = t as Topology;
@@ -98,6 +100,7 @@ function Simulator() {
   const devCount = Object.keys(topo.devices).length;
   const link = selectedLink ? topo.links.find((l) => l.id === selectedLink) : null;
   const pal = usePalettePos();
+  const phone = usePhone();
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -116,7 +119,7 @@ function Simulator() {
             </div>
           )}
           {pending && (
-            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow">
+            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:top-12 max-md:whitespace-nowrap">
               <Cable size={14} className="mr-1 inline text-accent" />
               <b>{CABLE_CHOICES.find((x) => x.id === cableSel)?.short}</b>: {pending.a ? `now click the second device (from ${topo.devices[pending.a]?.name})` : 'click the first device'}
               {pending.sticky && <span className="text-muted"> · multi-connect on</span>} ·{' '}
@@ -126,10 +129,10 @@ function Simulator() {
             </div>
           )}
           {placing && (
-            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow">
+            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:top-12 max-md:whitespace-nowrap">
               <MousePointerClick size={14} className="mr-1 inline text-accent" />
               Click the canvas to place <b>{placing.type === 'note' ? 'a note' : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
-              {placing.sticky ? <span className="text-muted"> · keeps placing until Esc or right-click</span> : <span className="text-muted"> · Ctrl+click the palette to place many</span>} ·{' '}
+              {placing.sticky ? <span className="text-muted max-md:hidden"> · keeps placing until Esc or right-click</span> : <span className="text-muted max-md:hidden"> · Ctrl+click the palette to place many</span>} ·{' '}
               <button className="cursor-pointer text-accent underline" onClick={() => set({ placing: null })}>
                 {placing.sticky ? 'done (Esc)' : 'cancel'}
               </button>
@@ -146,7 +149,7 @@ function Simulator() {
             <Button size="sm" variant={placing?.type === 'note' ? 'primary' : 'default'} onClick={(e) => set({ placing: placing?.type === 'note' ? null : { type: 'note', sticky: e.ctrlKey || e.metaKey }, pendingConnect: null })} title="Place a note on the canvas (N)">
               <StickyNote size={13} /> Note
             </Button>
-            <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)">
+            <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)" className="max-md:hidden">
               <Keyboard size={13} />
             </Button>
           </div>
@@ -156,14 +159,14 @@ function Simulator() {
               {st.warnings.length > 1 && ` (+${st.warnings.length - 1} more)`}
             </div>
           )}
-          {winMode === 'float' && shownDev && <DeviceWindow deviceId={shownDev} area={canvasArea} onClose={closePanel} onDock={() => changeWinMode('dock')} />}
+          {(winMode === 'float' || phone) && shownDev && <DeviceWindow deviceId={shownDev} area={canvasArea} onClose={closePanel} onDock={() => changeWinMode('dock')} />}
         </div>
         {flowOpen && (
-          <aside className="w-[340px] shrink-0 border-l border-line bg-panel">
+          <aside className="w-[340px] shrink-0 border-l border-line bg-panel max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[55dvh] max-md:w-auto max-md:border-t max-md:border-l-0">
             <PacketFlow onClose={() => setFlowOpen(false)} />
           </aside>
         )}
-        {winMode === 'dock' && shownDev && (
+        {winMode === 'dock' && !phone && shownDev && (
           <aside className="relative shrink-0 border-l border-line bg-panel" style={{ width: panelW }}>
             <Resizer width={panelW} setWidth={setPanelW} />
             <DevicePanel
@@ -202,6 +205,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl + click device', 'place many: every canvas click adds another (Esc / right-click to stop)'],
   ['Drag from palette', 'drop a device where you release'],
   ['Ctrl + click cable', 'connect many pairs without picking the cable again'],
+  ['Ctrl + S', 'save the project'],
   ['Ctrl + Z / Ctrl + Y', 'undo / redo'],
   ['Ctrl + C / Ctrl + V', 'copy / paste selected devices (cables between them too; IP addresses are cleared)'],
   ['Ctrl + D', 'duplicate selected devices'],
@@ -236,7 +240,7 @@ function useCanvasKeys() {
       return ids;
     };
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || document.querySelector('[role="dialog"]')) return;
+      if (isTyping(e.target) || document.querySelector('[aria-modal="true"]')) return;
       const s = useSim.getState();
       const locked = s.mission?.kind === 'exam';
       const ctrl = e.ctrlKey || e.metaKey;
@@ -580,6 +584,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
   const mission = useSim((s) => s.mission);
   const backendOk = useApp((s) => s.backendOk);
   const toast = useApp((s) => s.toast);
+  const phone = usePhone();
   const [openList, setOpenList] = useState(false);
   const [saveAs, setSaveAs] = useState(false);
   const [name, setName] = useState(projectName);
@@ -603,6 +608,19 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
     }
   };
 
+  const saveNow = () => (projectId ? save(false) : (setName(projectName), setSaveAs(true)));
+  const saveRef = useRef(saveNow);
+  saveRef.current = saveNow;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return;
+      e.preventDefault(); // not the browser's "save page"
+      if (!document.querySelector('[aria-modal="true"]')) saveRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   const fresh = () => {
     if (dirty && !confirm('Discard unsaved changes and start a new network?')) return;
     clearTerminalBuffers();
@@ -610,33 +628,36 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panel px-3 py-1.5">
-      <div className="mr-2 min-w-0">
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panel px-3 py-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-1.5">
+      <button className="hidden shrink-0 cursor-pointer rounded-md p-1.5 text-muted max-md:block" aria-label="Menu" onClick={() => useMenu.getState().setOpen(true)}>
+        <Menu size={20} />
+      </button>
+      <div className="mr-2 min-w-0 max-md:max-w-[130px] max-md:min-w-[90px]">
         <div className="truncate text-sm font-semibold">
           {projectName}
           {dirty && <span className="text-muted"> •</span>}
         </div>
-        <div className="text-[11px] text-muted">
+        <div className="truncate text-[11px] text-muted">
           {Object.keys(topo.devices).length} devices · {topo.links.length} links {projectId ? `· project #${projectId}` : '· not saved to library'} {mission ? `· ${mission.kind}` : ''}
         </div>
       </div>
       <Button size="sm" onClick={fresh} title="New empty network">
-        <FilePlus2 size={14} /> New
+        <FilePlus2 size={14} /> <span className="max-md:hidden">New</span>
       </Button>
       <Button size="sm" onClick={() => setOpenList(true)} title="Open a saved project">
-        <FolderOpen size={14} /> Open
+        <FolderOpen size={14} /> <span className="max-md:hidden">Open</span>
       </Button>
-      <Button size="sm" onClick={() => (projectId ? save(false) : (setName(projectName), setSaveAs(true)))} title="Save project (Ctrl+S)">
-        <Save size={14} /> Save
+      <Button size="sm" onClick={saveNow} title="Save project (Ctrl+S)">
+        <Save size={14} /> <span className="max-md:hidden">Save</span>
       </Button>
       <Button size="sm" onClick={() => (setName(projectName + ' copy'), setSaveAs(true))} title="Save as a new project">
-        <SaveAll size={14} /> Save as
+        <SaveAll size={14} /> <span className="max-md:hidden">Save as</span>
       </Button>
       <Button size="sm" onClick={() => download(`${projectName.replace(/[^\w-]+/g, '_')}.packetshala.json`, JSON.stringify({ app: 'PacketShala', type: 'topology', name: projectName, topology: topo }, null, 1))} title="Export to a .json file">
-        <Download size={14} /> Export
+        <Download size={14} /> <span className="max-md:hidden">Export</span>
       </Button>
       <Button size="sm" onClick={() => fileRef.current?.click()} title="Import a PacketShala .json file (Packet Tracer .pkt files cannot be opened)">
-        <Upload size={14} /> Import
+        <Upload size={14} /> <span className="max-md:hidden">Import</span>
       </Button>
       <input
         ref={fileRef}
@@ -669,9 +690,9 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
       />
       <UndoRedo />
       <div className="ml-auto" />
-      <AssistantButton compact />
+      <AssistantButton compact iconOnly={phone} />
       <Button size="sm" variant={flowOpen ? 'primary' : 'default'} onClick={onFlow} title="Packet flow / simulation panel">
-        <Zap size={14} /> Packet flow
+        <Zap size={14} /> <span className="max-md:hidden">Packet flow</span>
       </Button>
       <ProjectList open={openList} onClose={() => setOpenList(false)} />
       <Modal open={saveAs} onClose={() => setSaveAs(false)} title="Save project">

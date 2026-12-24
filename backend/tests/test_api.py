@@ -477,11 +477,57 @@ def test_ai_gemini(monkeypatch):
     # free-tier limit -> friendly 429
     c.put("/api/ai/config", json={"gemini_model": "gemini-3.5-flash-lite"})
     r = c.post("/api/ai/chat", json=body)
-    assert r.status_code == 429 and "free limit" in r.json()["detail"]
+    assert r.status_code == 429 and "free tier" in r.json()["detail"]
     # back to Claude; no Gemini key -> clear message
     c.put("/api/ai/config", json={"gemini_key": ""})
     assert "No Gemini API key" in c.post("/api/ai/test", json={}).json()["detail"]
     c.put("/api/ai/config", json={"provider": "claude", "gemini_model": "auto"})
+
+
+def test_ai_gemini_free_limit(monkeypatch):
+    """When the free limit of Flash is used up, the automatic choice asks Flash-Lite, which has its own limit."""
+    import json
+
+    import httpx2
+
+    from app import gemini
+
+    def limit(quota: str):
+        return httpx2.Response(429, json={"error": {"code": 429, "message": "quota", "details": [
+            {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": quota}]},
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "34.2s"},
+        ]}})
+
+    answers = {"gemini-3.6-flash": limit("GenerateRequestsPerDayPerProjectPerModel-FreeTier")}
+    asked = []
+
+    def handler(req: httpx2.Request):
+        p = req.url.path
+        if p.endswith("/models"):
+            return httpx2.Response(200, json={"models": [{"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]} for n in ("gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.4-flash-lite")]})
+        model = p.split("/models/")[1].split(":")[0]
+        asked.append(model)
+        return answers.get(model) or httpx2.Response(200, content=("data: " + json.dumps({"candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}], "modelVersion": model}) + "\n\n").encode())
+
+    monkeypatch.setattr(gemini, "make_http", lambda: httpx2.Client(transport=httpx2.MockTransport(handler)))
+    gemini._auto.update(key=None, model=None, at=0.0)
+    c = client()
+    c.put("/api/ai/config", json={"provider": "gemini", "gemini_key": "AIzaSyTestTestTestTestTestTestTest1234", "gemini_model": "auto"})
+    ask = lambda: c.post("/api/ai/chat", json={"messages": [{"role": "user", "content": "hi"}]})  # noqa: E731
+    last = json.loads(ask().text.splitlines()[-1])
+    assert asked == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    assert last["done"] and last["fallback"] is True and last["model"] == "Gemini · gemini-3.5-flash-lite"
+    # both used up: say which limit it was
+    answers["gemini-3.5-flash-lite"] = limit("GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+    r = ask()
+    assert r.status_code == 429 and "Today's free Gemini questions are used up" in r.json()["detail"]
+    # a model the user picked is not changed
+    c.put("/api/ai/config", json={"gemini_model": "gemini-3.6-flash"})
+    answers["gemini-3.6-flash"] = limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier")
+    asked.clear()
+    r = ask()
+    assert r.status_code == 429 and "Wait 35 seconds" in r.json()["detail"] and asked == ["gemini-3.6-flash"]
+    c.put("/api/ai/config", json={"gemini_key": "", "provider": "claude", "gemini_model": "auto"})
 
 
 def test_only_this_app_may_call():

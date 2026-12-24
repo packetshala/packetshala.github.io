@@ -19,11 +19,12 @@ SKIP = ("embedding", "image", "tts", "live", "audio", "aqa", "robotics", "comput
 
 
 class GeminiError(Exception):
-    def __init__(self, code: int, msg: str, model_missing: bool = False):
+    def __init__(self, code: int, msg: str, model_missing: bool = False, try_other: bool = False):
         super().__init__(msg)
         self.code = code
         self.msg = msg
         self.model_missing = model_missing
+        self.try_other = try_other  # another model may still answer (limit used up, or overloaded)
 
 
 def make_http() -> httpx2.Client:
@@ -39,6 +40,17 @@ def valid_key(k: str) -> bool:
     return 20 <= len(k) <= 300 and all(33 <= ord(c) < 127 for c in k) and not k.startswith("sk-ant-")
 
 
+def _limit_error(details: list[Any]) -> GeminiError:
+    """Which free limit was hit: the one per day or the one per minute."""
+    ds = [d for d in details if isinstance(d, dict)]
+    ids = " ".join(str(v.get("quotaId", "")) for d in ds for v in d.get("violations", []) if isinstance(v, dict))
+    if "perday" in ids.lower():
+        return GeminiError(429, "Today's free Gemini questions are used up. The limit starts again at midnight Pacific time (about 1 pm in India).", try_other=True)
+    m = next((re.fullmatch(r"(\d+)(\.\d+)?s", str(d["retryDelay"])) for d in ds if d.get("retryDelay")), None)
+    wait = int(m.group(1)) + 1 if m else 0
+    return GeminiError(429, f"Too many questions in a short time for the free tier of Gemini. Wait {f'{wait} seconds' if 0 < wait < 600 else 'a minute'} and ask again.", try_other=True)
+
+
 def _error(r: httpx2.Response) -> GeminiError:
     try:
         r.read()
@@ -52,13 +64,13 @@ def _error(r: httpx2.Response) -> GeminiError:
     if "API_KEY_INVALID" in reasons or "API key not valid" in msg or ("API_KEY" in reasons and r.status_code in (400, 401)):
         return GeminiError(401, "The Gemini API key was rejected. Create a new key at aistudio.google.com (Get API key) and save it in Settings → AI assistant.")
     if r.status_code == 429:
-        return GeminiError(429, "Gemini free limit reached for now. The free tier allows only a few questions per minute and a limited number per day. Wait a minute (or until tomorrow), or pick a Flash-Lite model in Settings → AI assistant.")
+        return _limit_error(j.get("details", []))
     if r.status_code == 403:
         return GeminiError(403, f"Google refused this key: {msg or 'permission denied'}. Make the key again at aistudio.google.com.")
     if r.status_code == 404:
         return GeminiError(404, "This Gemini model is no longer available.", model_missing=True)
     if r.status_code >= 500:
-        return GeminiError(503, "Gemini is busy or having a problem. Try again in a minute.")
+        return GeminiError(503, "Gemini is busy or having a problem. Try again in a minute.", try_other=True)
     return GeminiError(400 if r.status_code < 500 else 502, f"Gemini rejected the request: {msg or r.status_code}")
 
 
@@ -126,6 +138,12 @@ def pick_default(models: list[dict[str, Any]]) -> str | None:
     return ids[0] if ids else None
 
 
+def pick_lite(models: list[dict[str, Any]], exclude: str) -> str | None:
+    """Newest stable Flash-Lite: it has its own free limit."""
+    ids = [m["id"] for m in models if "flash-lite" in m["id"] and m["id"] != exclude and not re.search(r"preview|exp|latest", m["id"])]
+    return max(ids, key=_version) if ids else None
+
+
 _auto: dict[str, Any] = {"key": None, "model": None, "at": 0.0}
 
 
@@ -158,7 +176,7 @@ def open_stream(key: str, model: str, system: str, messages: list[dict[str, Any]
     return _send("POST", f"models/{model}:streamGenerateContent?alt=sse", key, body_for(system, messages), stream=True)
 
 
-def events(http: httpx2.Client, r: httpx2.Response, model: str, line: Any) -> Iterator[bytes]:
+def events(http: httpx2.Client, r: httpx2.Response, model: str, line: Any, fallback: bool = False) -> Iterator[bytes]:
     """Turn Gemini's server-sent events into PacketShala's NDJSON chat lines."""
     stop = None
     usage: dict[str, Any] = {}
@@ -188,7 +206,7 @@ def events(http: httpx2.Client, r: httpx2.Response, model: str, line: Any) -> It
             "done": True,
             "stop": stop or "end_turn",
             "model": f"Gemini · {version}",
-            "fallback": False,
+            "fallback": fallback,
             "usage": {
                 "input": usage.get("promptTokenCount", 0) or 0,
                 "output": (usage.get("candidatesTokenCount", 0) or 0) + (usage.get("thoughtsTokenCount", 0) or 0),

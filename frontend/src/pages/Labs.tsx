@@ -51,9 +51,9 @@ export function LabsPage() {
           <thead className="bg-panel2 text-left text-xs text-muted uppercase">
             <tr>
               <th className="w-10 px-3 py-2"></th>
-              <th className="w-14 px-3 py-2">#</th>
+              <th className="w-14 px-3 py-2 max-md:hidden">#</th>
               <th className="px-3 py-2">Lab</th>
-              <th className="px-3 py-2">Difficulty</th>
+              <th className="px-3 py-2 max-md:hidden">Difficulty</th>
               <th className="px-3 py-2"></th>
             </tr>
           </thead>
@@ -63,18 +63,19 @@ export function LabsPage() {
                 <td className="px-3 py-2">
                   <StatusIcon s={labs[l.id]?.status} />
                 </td>
-                <td className="px-3 py-2 font-mono text-muted">{String(l.num).padStart(2, '0')}</td>
+                <td className="px-3 py-2 font-mono text-muted max-md:hidden">{String(l.num).padStart(2, '0')}</td>
                 <td className="px-3 py-2">
                   <Link to={`/labs/${l.id}`} className="font-medium hover:text-accent">
+                    <span className="md:hidden">{l.num}. </span>
                     {l.title}
                   </Link>
                   <div className="line-clamp-1 text-xs text-muted">{l.objective}</div>
                 </td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2 max-md:hidden">
                   <Badge tone={levelTone(l.level)}>{l.level}</Badge>
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  <Button size="sm" variant="ghost" onClick={() => nav(`/labs/${l.id}`)}>
+                  <Button size="sm" variant="ghost" className="max-md:hidden" onClick={() => nav(`/labs/${l.id}`)}>
                     Details
                   </Button>
                   <Button size="sm" variant="primary" onClick={() => startMission('lab', l.id) && nav('/simulator')}>
@@ -153,7 +154,7 @@ export function LabDetail() {
         </Card>
       </div>
       {lab.ipTable.length > 0 && (
-        <Card title="IP addressing table" className="mt-4">
+        <Card title="IP addressing table" className="mt-4" bodyClass="overflow-x-auto [&_td]:pr-3 [&_th]:pr-3">
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted uppercase">
               <tr>

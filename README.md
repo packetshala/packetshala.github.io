@@ -1,6 +1,6 @@
 # PacketShala – CCNA Networking Practice & Simulation Platform
 
-PacketShala (called NetLab up to version 1.6) is a local practice app for CCNA students. It runs on your own computer, in your web browser, and does not need an Internet connection after the first start.
+PacketShala (called NetLab up to version 1.6) is a practice app for CCNA students. Use it in your browser at **[packetshala.github.io/app](https://packetshala.github.io/app/)** or as a Windows app. It runs on your own computer and does not need an Internet connection after the first start.
 
 You get:
 
@@ -16,7 +16,17 @@ You get:
 
 ---
 
-## 0. Easiest: PacketShala.exe desktop app (no Python needed)
+## Without any download: the browser version
+
+Open **[packetshala.github.io/app](https://packetshala.github.io/app/)** in Chrome, Edge, Firefox or Safari, on Windows, Mac, Linux, a tablet or a phone. It is the same simulator with the same labs, lessons and quizzes.
+
+- Your projects, notes and progress are saved in that browser (IndexedDB). Nothing is sent to a server. Clearing the data of the site deletes them, and Safari does so after seven days without a visit, so make a backup now and then: **Settings > Your data & backup**.
+- The backup file is the same as in the Windows app: export it in one and import it in the other.
+- After the first visit it opens without internet. In Chrome and Edge you can install it like an app (icon in the address bar).
+- The AI assistant works with **Google Gemini**. Claude needs the Windows app.
+- Every lab and lesson has its own address, for example `https://packetshala.github.io/app/#/labs/lab-11`.
+
+## 0. Easiest on Windows: PacketShala.exe desktop app (no Python needed)
 
 1. Download **[PacketShala.exe](https://github.com/packetshala/packetshala.github.io/releases/latest/download/PacketShala.exe)** (Windows 10 or 11, 64-bit) and put it in a folder of its own, for example `Documents\PacketShala`. Your work is saved next to it.
 2. Double-click **PacketShala.exe**. PacketShala opens in **its own app window** (no browser, no black console window).
@@ -27,7 +37,7 @@ You get:
 - **Moving old data:** copy your old `backend\data\packetshala.db` into `PacketShala-data\` next to the EXE (start the EXE once so the folder exists, close it, copy the file, start again).
 - **Updates (online):** open **Settings > App & updates > Check for updates**. PacketShala asks GitHub for the newest release of [packetshala/packetshala.github.io](https://github.com/packetshala/packetshala.github.io/releases). If there is a newer one, it shows what is new and an **Update now** button: PacketShala downloads `PacketShala-Windows.zip`, checks that it is a real PacketShala build, replaces itself and restarts. Your data folder is not touched. PacketShala contacts the internet only when you press the button.
 - **Updates (offline):** download `PacketShala-Windows.zip` from the [Releases page](https://github.com/packetshala/packetshala.github.io/releases) on any computer, then choose **Install update from file…** in the same card.
-- **Publishing a new version (maintainer):** set the same version in `backend/app/main.py`, `frontend/src/App.tsx`, `frontend/package.json` and `backend/packaging/version_info.txt`, write what is new in `RELEASE_NOTES.md`, and push. Then on GitHub open **Actions > Build and publish PacketShala > Run workflow**. GitHub builds PacketShala.exe on Windows, runs the tests, checks that the EXE starts, updates the last released version to it, and publishes release `vX.Y.Z` with `PacketShala.exe` and `PacketShala-Windows.zip`; the app's *Check for updates* then finds it. (BUILD_EXE.bat still builds the EXE on your own PC.)
+- **Publishing a new version (maintainer):** set the same version in `backend/app/main.py`, `frontend/src/lib/version.ts`, `frontend/package.json` and `backend/packaging/version_info.txt`, write what is new in `RELEASE_NOTES.md`, run `npm run build:web` in `frontend` (the browser version in `docs/app`), and push. Then on GitHub open **Actions > Build and publish PacketShala > Run workflow**. GitHub builds PacketShala.exe on Windows, runs the tests, checks that the EXE starts, updates the last released version to it, and publishes release `vX.Y.Z` with `PacketShala.exe` and `PacketShala-Windows.zip`; the app's *Check for updates* then finds it. (BUILD_EXE.bat still builds the EXE on your own PC.)
 - **Windows SmartScreen:** the EXE is not code-signed, so Windows may say "Windows protected your PC". Click *More info* > *Run anyway*. Some antivirus programs also distrust unsigned PyInstaller programs; if yours blocks it, allow the file or use START.bat below.
 - Starting the EXE again while PacketShala runs opens a second window on the same PacketShala. A copy in another folder, or one opened by another Windows user, has its own data and runs separately. If port 8000 is taken, PacketShala picks the next free port. Set `PACKETSHALA_NO_WINDOW=1` to use the browser instead of the app window.
 - The EXE contains Python, the backend, the built interface and the window component (PyInstaller + pywebview). To rebuild it after changing the code, run **BUILD_EXE.bat** (needs Python).
@@ -127,7 +137,8 @@ packetshala/
 ├── RUN_TESTS.bat          ← run all automated tests
 ├── README.md
 ├── PRIVACY.md
-├── docs/                  ← download website (GitHub Pages: branch main, folder /docs)
+├── docs/                  ← website (GitHub Pages: branch main, folder /docs)
+│   └── app/               ← browser version, made by `npm run build:web`
 ├── store/                 ← Microsoft Store package (manifest, icons, test)
 ├── backend/
 │   ├── app/main.py        ← REST API + serves frontend/dist
@@ -242,6 +253,12 @@ npm run build
 
 `npm run build` writes `frontend/dist`, which is what START.bat serves.
 
+```bash
+npm run build:web
+```
+
+`npm run build:web` writes the browser version to `docs/app`. It has no backend: `src/lib/webdb.ts` answers the same API calls from IndexedDB and `src/lib/webai.ts` talks to Gemini.
+
 ### Tests
 
 ```bat
@@ -325,10 +342,10 @@ PacketShala tries hard to be correct for the CCNA syllabus, but it is a model, n
   - EIGRP: IPv4 internal routes only. No EIGRP for IPv6, no redistribution, no summarisation (`auto-summary` is stored but not applied), no authentication or stub routing. The result is the converged table; the DUAL query/reply process is not animated.
 - **AI assistant.** Answers come from an AI model (Claude) and can be wrong or not match PacketShala exactly; check them with show commands and ping. It needs internet and a Gemini or Anthropic API key. Your question, the chat so far and (if ticked) the network snapshot are sent to the chosen service (Google or Anthropic). Gemini's free tier has daily limits, and Google may use free-tier data to improve its products. It only reads the snapshot; it does not type commands or change devices for you.
 - **Not included.** BGP, redistribution between routing protocols, QoS, VPN or IPsec, a wireless LAN controller (WLC), IoT devices, Python programming inside the simulator, multi-user labs, and automation APIs (covered as theory only, except the small Ansible).
-- **One user, local only.** There is no login, and it is designed for one person on `127.0.0.1`. The server refuses requests that do not come from its own window (another computer, or a web page of another site). Do not expose it to a network.
+- **One user, local only.** (Windows app and START.bat; the browser version has no server at all.) There is no login, and it is designed for one person on `127.0.0.1`. The server refuses requests that do not come from its own window (another computer, or a web page of another site). Do not expose it to a network.
 
 For real-device behaviour, verify important configurations on Cisco Packet Tracer, real hardware or an official lab.
 
 ---
 
-Version 2.0.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).
+Version 2.1.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).

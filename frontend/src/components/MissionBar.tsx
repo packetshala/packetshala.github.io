@@ -84,16 +84,16 @@ export function MissionBar() {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/10 px-3 py-1.5 text-sm">
-      <ClipboardCheck size={16} className="text-accent" />
-      <span className="font-semibold">{info.title}</span>
+    <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/10 px-3 py-1.5 text-sm max-md:gap-1.5 max-md:px-2">
+      <ClipboardCheck size={16} className="shrink-0 text-accent max-md:hidden" />
+      <span className="font-semibold max-md:min-w-0 max-md:flex-1 max-md:truncate max-md:text-xs">{info.title}</span>
       {solved && <Badge tone="ok">Completed</Badge>}
       <span className="ml-2 flex items-center gap-1 font-mono text-xs text-muted" title={remaining !== null ? 'Time remaining' : 'Time spent'}>
         <Timer size={13} /> {remaining !== null ? fmt(Math.max(0, remaining)) : fmt(elapsed)}
       </span>
-      <div className="ml-auto flex flex-wrap gap-1.5">
-        <Button size="sm" onClick={() => setModal('brief')}>
-          <BookOpen size={14} /> Instructions
+      <div className="ml-auto flex flex-wrap gap-1.5 max-md:w-full">
+        <Button size="sm" onClick={() => setModal('brief')} title="Instructions">
+          <BookOpen size={14} /> <span className="max-md:hidden">Instructions</span>
         </Button>
         {!isExam && info.hints.length > 0 && (
           <Button size="sm" onClick={hint}>
@@ -101,12 +101,12 @@ export function MissionBar() {
           </Button>
         )}
         {!isExam && info.solution && (
-          <Button size="sm" variant="ghost" onClick={() => setModal('solution')}>
-            <KeyRound size={14} /> Solution
+          <Button size="sm" variant="ghost" onClick={() => setModal('solution')} title="Solution">
+            <KeyRound size={14} /> <span className="max-md:hidden">Solution</span>
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={() => confirm('Restart from the starting network? Your changes will be lost.') && restartMission()}>
-          <RotateCcw size={14} /> Restart
+        <Button size="sm" variant="ghost" onClick={() => confirm('Restart from the starting network? Your changes will be lost.') && restartMission()} title="Restart from the starting network">
+          <RotateCcw size={14} /> <span className="max-md:hidden">Restart</span>
         </Button>
         <Button size="sm" variant="primary" onClick={() => check(false)}>
           <CheckCircle2 size={14} /> {isExam ? 'Submit exam' : 'Check my work'}

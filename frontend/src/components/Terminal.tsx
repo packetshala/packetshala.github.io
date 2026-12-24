@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { getSession, useSim } from '../lib/store';
+import { usePhone } from '../lib/usePhone';
 import { usePref } from '../lib/prefs';
 import { isIosDevice } from '../engine/devices';
 import { PortGuide } from './PortGuide';
@@ -15,6 +16,15 @@ export function clearTerminalBuffers() {
   buffers.clear();
 }
 
+const KEYS = [
+  { id: 'tab', label: 'Tab', name: 'Tab: complete', ios: false },
+  { id: 'help', label: '?', name: 'Help', ios: true },
+  { id: 'up', label: '↑', name: 'Previous command', ios: false },
+  { id: 'down', label: '↓', name: 'Next command', ios: false },
+  { id: 'end', label: '^Z', name: 'Ctrl+Z: end', ios: true },
+  { id: 'stop', label: '^C', name: 'Ctrl+C: stop', ios: false },
+] as const;
+
 export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: string; className?: string; autoFocus?: boolean }) {
   const topo = useSim((s) => s.topo);
   const version = useSim((s) => s.version);
@@ -23,6 +33,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const [, force] = useState(0);
   const [value, setValue] = useState('');
   const [guideOn, setGuideOn] = usePref('cli.portguide', true);
+  const phone = usePhone();
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const session = getSession(topo, deviceId);
@@ -86,35 +97,51 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     force((n) => n + 1);
   };
 
+  const helpOk = () => !session.secretInput && !session.isPc && session.pending.length === 0 && !session.remote?.pending.length;
+  /** The special keys; phones have buttons for them. */
+  const act = (k: 'help' | 'tab' | 'up' | 'down' | 'end' | 'stop') => {
+    if (k === 'help') {
+      if (helpOk()) run(value + '?', value + '?');
+    } else if (k === 'tab') {
+      const c = session.complete(value);
+      if (c) setValue(c);
+    } else if (k === 'up' || k === 'down') {
+      const h = (session.remote ?? session).history;
+      if (!h.length) return;
+      let p = histPos.get(deviceId) ?? -1;
+      if (k === 'up') p = p < 0 ? h.length - 1 : Math.max(0, p - 1);
+      else p = p < 0 ? -1 : p + 1 >= h.length ? -1 : p + 1;
+      histPos.set(deviceId, p);
+      setValue(p < 0 ? '' : h[p]);
+    } else if (k === 'end') {
+      if (!session.isPc) run('end', '^Z');
+    } else {
+      push(session.prompt() + value + '^C');
+      setValue('');
+      force((n) => n + 1);
+    }
+  };
+
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const secret = session.secretInput;
     if (e.key === 'Enter') {
       e.preventDefault();
       run(value, secret ? '' : value);
-    } else if (e.key === '?' && !secret && !session.isPc && session.pending.length === 0 && !session.remote?.pending.length) {
+    } else if (e.key === '?' && helpOk()) {
       e.preventDefault();
-      run(value + '?', value + '?');
+      act('help');
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const c = session.complete(value);
-      if (c) setValue(c);
+      act('tab');
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      const h = (session.remote ?? session).history;
-      if (!h.length) return;
-      let p = histPos.get(deviceId) ?? -1;
-      if (e.key === 'ArrowUp') p = p < 0 ? h.length - 1 : Math.max(0, p - 1);
-      else p = p < 0 ? -1 : p + 1 >= h.length ? -1 : p + 1;
-      histPos.set(deviceId, p);
-      setValue(p < 0 ? '' : h[p]);
+      act(e.key === 'ArrowUp' ? 'up' : 'down');
     } else if (e.ctrlKey && (e.key === 'z' || e.key === 'Z')) {
       e.preventDefault();
-      if (!session.isPc) run('end', '^Z');
+      act('end');
     } else if (e.ctrlKey && (e.key === 'c' || e.key === 'C') && !window.getSelection()?.toString()) {
       e.preventDefault();
-      push(session.prompt() + value + '^C');
-      setValue('');
-      force((n) => n + 1);
+      act('stop');
     } else if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) {
       e.preventDefault();
       lines.length = 0;
@@ -168,7 +195,17 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
         </div>
       </div>
       {guide && guideOn && <PortGuide topo={topo} deviceId={here.deviceId} mode={here.mode} ifaces={here.ifaces} />}
-      <div className="flex flex-wrap gap-x-3 border-t border-white/10 px-3 py-1 text-[11px] text-white/45">
+      {phone && (
+        <div className="flex gap-1.5 border-t border-white/10 px-2 py-1.5">
+          {KEYS.filter((k) => !session.isPc || !k.ios).map((k) => (
+            // keep the focus in the command line, so the keyboard of the phone stays open
+            <button key={k.id} type="button" className="flex-1 rounded border border-white/15 bg-white/5 py-1.5 text-[13px] text-white/80 active:bg-white/20" onPointerDown={(e) => e.preventDefault()} onClick={() => act(k.id)} aria-label={k.name}>
+              {k.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-x-3 border-t border-white/10 px-3 py-1 text-[11px] text-white/45 max-md:hidden">
         {guide && (
           <button
             type="button"

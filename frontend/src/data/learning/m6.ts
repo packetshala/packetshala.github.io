@@ -116,20 +116,20 @@ REST characteristics: **client-server**, **stateless** (each request contains ev
 
 HTTP status codes: **200 OK**, 201 Created, 204 No Content, **400** Bad Request, **401** Unauthorized, **403** Forbidden, **404** Not Found, 500 Internal Server Error.
 
-Fun fact: PacketShala itself has a REST API - the frontend uses GET/POST/PUT/DELETE on /api/projects, /api/notes, etc.`,
+Fun fact: the PacketShala Windows app itself has a REST API - its window uses GET/POST/PUT/DELETE on /api/projects, /api/notes, etc.`,
       hi: `**REST API** HTTP methods use karta hai: **GET** = padhna, **POST** = banana, **PUT/PATCH** = update, **DELETE** = mitaana. REST **stateless** hai.
 
 Status codes: 200 OK, 201 Created, 400 galat request, 401 login nahi, 403 permission nahi, 404 nahi mila, 500 server error.
 
-PacketShala khud REST API use karta hai (/api/notes, /api/projects).`,
-      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.0.0", ...} - open it in your browser while PacketShala runs.',
+PacketShala ka Windows app khud REST API use karta hai (/api/notes, /api/projects).`,
+      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.1.0", ...} - open it in your browser while the PacketShala Windows app runs (the browser version has no server).',
       mistakes: ['Using GET to change data.', 'Confusing 401 (not authenticated) and 403 (not allowed).'],
       quiz: [
         { q: 'Which HTTP method creates a new resource?', o: ['GET', 'POST', 'DELETE', 'HEAD'], a: 1, e: 'POST = Create.' },
         { q: 'What does HTTP status 404 mean?', o: ['Unauthorized', 'Not Found', 'Server error', 'Created'], a: 1, e: '404 Not Found.' },
         { q: 'What does "stateless" mean for REST?', o: ['The server stores sessions', 'Each request carries all information needed', 'No authentication is used', 'Only GET is allowed'], a: 1, e: 'No client context is stored between requests.' },
       ],
-      exercise: 'With PacketShala running, open http://127.0.0.1:8000/docs and try the GET /api/health endpoint.',
+      exercise: 'With the PacketShala Windows app running, open http://127.0.0.1:8000/docs and try the GET /api/health endpoint. In the browser version, open https://api.github.com/repos/packetshala/packetshala.github.io instead: this is a real REST API that answers with JSON.',
     },
     {
       id: 'm6-json',

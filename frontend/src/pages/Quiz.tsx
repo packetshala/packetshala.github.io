@@ -123,7 +123,7 @@ export function QuizPage() {
               </span>
               <Badge>120 min</Badge>
             </Button>
-            <p className="text-xs text-muted">Questions are spread across the six modules by CCNA exam weight. Answers are shown after you finish.</p>
+            <p className="text-xs text-muted">Questions are spread across all {MODULES.length} modules by exam weight. Answers are shown after you finish.</p>
           </div>
         </Card>
         <Card title="Weak areas">

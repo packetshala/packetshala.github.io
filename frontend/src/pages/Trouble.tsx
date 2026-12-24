@@ -22,7 +22,7 @@ export function TroublePage() {
         }
       />
       <div className="grid gap-4 lg:grid-cols-5">
-        <div className="space-y-2 lg:col-span-3">
+        <div className="min-w-0 space-y-2 lg:col-span-3">
           {TROUBLE.map((p) => {
             const st = trouble[p.id];
             return (
@@ -50,7 +50,7 @@ export function TroublePage() {
             );
           })}
         </div>
-        <div className="space-y-4 lg:col-span-2">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
           <Card title="How to troubleshoot">
             <Md text={TROUBLE_HELP} />
           </Card>

@@ -1,6 +1,11 @@
 // Thin wrapper around the FastAPI backend. If the backend is not reachable
 // (e.g. frontend opened with "npm run dev" only), calls fail gracefully and the
 // UI shows a banner; the simulator itself keeps working in the browser.
+// The browser version (WEB) has no backend: webdb.ts and webai.ts answer instead.
+import { WEB } from './version';
+import { webReq } from './webdb';
+import { webAiChat, webAiConfig, webAiStatus, webAiTest, webGeminiModels } from './webai';
+
 export interface ProjectMeta {
   id: number;
   name: string;
@@ -61,6 +66,7 @@ export interface EventRow {
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  if (WEB) return webReq(method, url, body as Record<string, unknown>) as Promise<T>;
   const r = await fetch(url, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -117,10 +123,10 @@ export const api = {
   checkUpdate: () => req<UpdateCheck>('GET', '/api/app/update/check'),
   downloadUpdate: () => req<UpdateStatus>('POST', '/api/app/update/download'),
   updateStatus: () => req<UpdateStatus>('GET', '/api/app/update/status'),
-  aiStatus: () => req<AiStatus>('GET', '/api/ai/status'),
-  aiConfig: (c: { provider?: 'claude' | 'gemini'; api_key?: string; model?: string; effort?: string; gemini_key?: string; gemini_model?: string }) => req<AiStatus>('PUT', '/api/ai/config', c),
-  aiGeminiModels: () => req<{ models: { id: string; label: string }[]; auto: string | null }>('GET', '/api/ai/gemini/models'),
-  aiTest: () => req<{ ok: boolean; model: string }>('POST', '/api/ai/test', {}),
+  aiStatus: async () => (WEB ? webAiStatus() : req<AiStatus>('GET', '/api/ai/status')),
+  aiConfig: async (c: { provider?: 'claude' | 'gemini'; api_key?: string; model?: string; effort?: string; gemini_key?: string; gemini_model?: string }) => (WEB ? webAiConfig(c) : req<AiStatus>('PUT', '/api/ai/config', c)),
+  aiGeminiModels: async () => (WEB ? webGeminiModels() : req<{ models: { id: string; label: string }[]; auto: string | null }>('GET', '/api/ai/gemini/models')),
+  aiTest: async () => (WEB ? webAiTest() : req<{ ok: boolean; model: string }>('POST', '/api/ai/test', {})),
 };
 
 export function download(filename: string, text: string, type = 'application/json') {
@@ -172,6 +178,7 @@ export type AiEvent =
 
 /** Ask the assistant; calls onEvent for every streamed piece. Throws Error(message) when the request fails before streaming. */
 export async function aiChat(messages: AiChatMsg[], onEvent: (e: AiEvent) => void, signal?: AbortSignal): Promise<void> {
+  if (WEB) return webAiChat(messages, onEvent, signal);
   const r = await fetch('/api/ai/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages }), signal });
   if (!r.ok || !r.body) {
     let msg = `${r.status} ${r.statusText}`;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
 import { ChevronDown, ChevronUp, PanelRight } from 'lucide-react';
 import { DevicePanel } from './DevicePanel';
 import { Button } from '../ui';
+import { usePhone } from '../../lib/usePhone';
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Edge = { l?: boolean; r?: boolean; b?: boolean };
@@ -45,6 +46,7 @@ export function DeviceWindow({ deviceId, area, onClose, onDock }: { deviceId: st
   const [size, setSize] = useState<{ W: number; H: number } | null>(null);
   const [rect, setRect] = useState<Rect | null>(null);
   const [min, setMin] = useState(false);
+  const phone = usePhone();
   const drag = useRef<{ px: number; py: number; r: Rect; edge: Edge | null; armed: boolean } | null>(null);
 
   // track the canvas area size; keep the window inside it when the app window is resized
@@ -64,10 +66,16 @@ export function DeviceWindow({ deviceId, area, onClose, onDock }: { deviceId: st
   }, [size]);
 
   useEffect(() => {
-    if (rect) localStorage.setItem(KEY, JSON.stringify(rect));
-  }, [rect]);
+    if (rect && !phone) localStorage.setItem(KEY, JSON.stringify(rect));
+  }, [rect, phone]);
 
   if (!size || !rect) return null;
+  if (phone)
+    return (
+      <div className="fixed inset-0 z-40 flex flex-col bg-panel" role="dialog" aria-label="Device window" data-testid="device-window">
+        <DevicePanel deviceId={deviceId} onClose={onClose} compact />
+      </div>
+    );
 
   const begin = (e: ReactPointerEvent, edge: Edge | null) => {
     if (e.button !== 0) return;

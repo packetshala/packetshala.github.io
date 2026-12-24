@@ -31,7 +31,7 @@ export function Button({ variant = 'default', size = 'md', className, ...p }: Bu
 
 export function Card({ title, actions, children, className, bodyClass, icon }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; icon?: ReactNode }) {
   return (
-    <section className={cx('rounded-xl border border-line bg-panel shadow-[var(--c-shadow)]', className)}>
+    <section className={cx('min-w-0 rounded-xl border border-line bg-panel shadow-[var(--c-shadow)]', className)}>
       {(title || actions) && (
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
           <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
@@ -41,7 +41,7 @@ export function Card({ title, actions, children, className, bodyClass, icon }: {
           <div className="flex items-center gap-2">{actions}</div>
         </header>
       )}
-      <div className={cx('p-4', bodyClass)}>{children}</div>
+      <div className={cx(!/\bp-\d/.test(bodyClass ?? '') && 'p-4', bodyClass)}>{children}</div>
     </section>
   );
 }
@@ -99,7 +99,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; className?: string }) {
   return (
-    <div className={cx('flex gap-1 border-b border-line', className)} role="tablist">
+    <div className={cx('flex gap-1 border-b border-line max-md:overflow-x-auto', className)} role="tablist">
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -107,7 +107,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
           className={cx(
-            '-mb-px cursor-pointer border-b-2 px-3 py-2 text-sm font-medium',
+            '-mb-px cursor-pointer border-b-2 px-3 py-2 text-sm font-medium max-md:mb-0 max-md:shrink-0',
             value === t.id ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-fg',
           )}
         >

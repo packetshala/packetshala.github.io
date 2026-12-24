@@ -6,6 +6,7 @@ import { aiChat, api, type AiChatMsg, type AiStatus } from '../lib/api';
 import { buildNetworkContext } from '../lib/aiContext';
 import { PRIVACY_URL, reportUrl } from '../lib/links';
 import { useApp, useSim } from '../lib/store';
+import { WEB } from '../lib/version';
 import { Button, Code, Field, Input, Md, Modal, Select } from './ui';
 
 // ---------------------------------------------------------------------------
@@ -191,7 +192,7 @@ function Setup({ status, onSaved }: { status: AiStatus | null; onSaved: () => vo
     try {
       await api.aiConfig(provider === 'gemini' ? { provider, gemini_key: key.trim() } : { provider, api_key: key.trim() });
       setKey('');
-      toast('API key saved on this computer', 'ok');
+      toast(`API key saved ${WEB ? 'in this browser' : 'on this computer'}`, 'ok');
       onSaved();
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -214,11 +215,17 @@ function Setup({ status, onSaved }: { status: AiStatus | null; onSaved: () => vo
         <KeyRound size={16} className="text-accent" /> One-time setup
       </div>
       {!status && <p className="text-bad">The PacketShala backend is not reachable, so the assistant cannot work right now.</p>}
-      <p className="text-muted">The assistant works over the internet with an AI service. Choose one and paste its key:</p>
-      <div className="flex gap-2">
-        {tab('gemini', 'Google Gemini', 'free tier, daily limit')}
-        {tab('claude', 'Claude (Anthropic)', 'paid per question')}
-      </div>
+      {WEB ? (
+        <p className="text-muted">The assistant uses Google Gemini over the internet. You need your own key; the free tier is enough:</p>
+      ) : (
+        <>
+          <p className="text-muted">The assistant works over the internet with an AI service. Choose one and paste its key:</p>
+          <div className="flex gap-2">
+            {tab('gemini', 'Google Gemini', 'free tier, daily limit')}
+            {tab('claude', 'Claude (Anthropic)', 'paid per question')}
+          </div>
+        </>
+      )}
       {provider === 'gemini' ? (
         <>
           <ol className="list-decimal space-y-1 pl-5 text-muted">
@@ -228,7 +235,9 @@ function Setup({ status, onSaved }: { status: AiStatus | null; onSaved: () => vo
             <li>
               Click <b className="text-fg">Get API key</b> → <b className="text-fg">Create API key</b>, copy it (starts with <code>AQ.</code>, older keys with <code>AIza</code>). No card needed.
             </li>
-            <li>Paste it below. It is stored only on this computer (file ai.json next to your data), never in backups.</li>
+            <li>
+              {WEB ? 'Paste it below. It is stored only in this browser and sent only to Google; it is never in backups. Do not save it on a shared computer.' : 'Paste it below. It is stored only on this computer (file ai.json next to your data), never in backups.'}
+            </li>
           </ol>
           <p className="text-xs text-muted">
             Google's rule: only for people aged 18 or older. Free tier: only a limited number of questions per minute and per day (Google sets the numbers). On the free tier Google may use what you send to improve its products, so do not type personal information.
@@ -305,7 +314,7 @@ export function AssistantPanel() {
   };
 
   return (
-    <aside className="flex w-[370px] shrink-0 flex-col border-l border-line bg-panel" aria-label="AI assistant">
+    <aside className="flex w-[370px] shrink-0 flex-col border-l border-line bg-panel max-md:fixed max-md:inset-0 max-md:z-50 max-md:w-auto max-md:border-l-0" aria-label="AI assistant">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
         <Sparkles size={16} className="text-accent" />
         <div className="min-w-0 flex-1">

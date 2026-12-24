@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PacketShala: free network simulator for CCNA practice</title>
-<meta name="description" content="Free Windows app for CCNA practice. Build networks, configure routers and switches in an IOS-style command line, and see why a ping fails. 46 labs, works offline, no account.">
+<meta name="description" content="Free CCNA practice in your browser or as a Windows app. Build networks, configure routers and switches in an IOS-style command line, and see why a ping fails. 46 labs, works offline, no account.">
 <link rel="canonical" href="https://packetshala.github.io/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#1f57e7">
 <meta property="og:type" content="website">
 <meta property="og:title" content="PacketShala: free network simulator for CCNA practice">
-<meta property="og:description" content="Build networks, configure them in an IOS-style command line and see why a ping fails. Free for Windows, works offline.">
+<meta property="og:description" content="Build networks, configure them in an IOS-style command line and see why a ping fails. Free, in the browser or as a Windows app.">
 <meta property="og:url" content="https://packetshala.github.io/">
 <meta property="og:image" content="https://packetshala.github.io/img/share.jpg">
 <meta property="og:image:width" content="1200">
@@ -60,18 +60,20 @@ nav a:hover{text-decoration:underline}
 @keyframes blink{from{background:var(--led)}to{background:#0b6b33}}
 @keyframes hop{from{right:0;opacity:1}90%{opacity:1}to{right:100%;opacity:0}}
 .meta{margin-top:20px;color:#dbe6ff;font-size:16px}
-.next,.send{display:none}
+.next{display:none}
 .got .next{display:block;margin-top:10px;font-weight:600;color:#fff}
 .hero p a{color:#fff}
-.other .send{display:block;margin:0 0 26px;padding:20px 22px;border-radius:10px;background:var(--deep)}
-.other .lead{margin-bottom:28px}
-.send button,.end button{margin-top:14px;min-height:48px;padding:10px 22px;border:0;border-radius:8px;background:#fff;color:#0c1320;font:700 17px var(--head);cursor:pointer}
-.other .port .get{min-height:52px;background:none;color:#fff;box-shadow:inset 0 0 0 2px #fff;background:var(--blue);font-size:17px}
+.two{margin-top:22px}
+.two .get{min-height:52px;background:var(--blue);color:#fff;box-shadow:inset 0 0 0 2px #fff;font-size:17px}
+.two .get:hover{background:var(--deep)}
+.two p{margin-top:12px;color:#dbe6ff;font-size:16px}
+.end button{margin-top:14px;min-height:48px;padding:10px 22px;border:0;border-radius:8px;background:#fff;color:#0c1320;font:700 17px var(--head);cursor:pointer}
 .app{position:relative;display:block;margin-right:min(0px,calc(620px - 50vw))}
 .app img{border-radius:14px;box-shadow:0 0 0 1px rgba(255,255,255,.28),0 18px 0 -6px var(--deep)}
 
 .install{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px 80px;align-items:start}
-.install h2{grid-column:1/-1}
+.install .how{grid-column:1/-1}
+.how p{margin-top:14px;color:var(--soft)}
 ol{list-style:none;margin:0;padding:0;counter-reset:s}
 li{position:relative;padding:0 0 44px 76px;counter-increment:s}
 li:last-child{padding-bottom:0}
@@ -124,6 +126,8 @@ details p:last-child{padding-bottom:22px}
 .end .go{display:flex;flex-wrap:wrap;gap:18px;margin:32px 0 72px}
 .end button{margin:0;min-height:62px;background:#1c2636;color:#fff}
 .end button:hover{background:#28354a}
+.end .alt{background:#1c2636;color:#fff}
+.end .alt:hover{background:#28354a}
 .links{display:flex;flex-wrap:wrap;gap:4px 30px;margin-bottom:22px;padding-top:26px;border-top:1px solid #28344a}
 .links a{padding:10px 0;color:#eef2f8}
 .end small{display:block;max-width:62em;margin-top:10px;font-size:14px;line-height:1.55;color:#9eabbd}
@@ -138,6 +142,7 @@ details p:last-child{padding-bottom:22px}
   .port .get::after{right:auto;left:31px;top:auto;bottom:-7px}
   .cable b{right:auto;left:-11px;top:auto;bottom:0}
   .meta,.got .next{padding-left:64px}
+  .two{padding-left:64px}
   .meta{padding-top:4px;min-height:44px}
   @keyframes hop{from{bottom:0;opacity:1}90%{opacity:1}to{bottom:100%;opacity:0}}
   .app{margin-right:0}
@@ -168,6 +173,7 @@ details p:last-child{padding-bottom:22px}
 <header class="hero">
   <nav aria-label="Main">
     <a class="brand" href="#top" id="top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#fff"/><path d="M9 10h14l-7 13z" stroke="#1f57e7" stroke-width="1.800" fill="none"/><g fill="#1f57e7"><circle cx="9" cy="10" r="3"/><circle cx="23" cy="10" r="3"/><circle cx="16" cy="23" r="3"/></g></svg>PacketShala</a>
+    <a href="app/">Open in the browser</a>
     <a href="#install">How to install</a>
     <a href="#why">What it does</a>
     <a href="#questions">Questions</a>
@@ -176,16 +182,16 @@ details p:last-child{padding-bottom:22px}
   <div class="top">
     <div class="pitch">
       <h1>A free network simulator for CCNA practice</h1>
-      <p class="lead">Build a network, configure its routers and switches in an IOS-style command line, and see exactly where a packet stops. PacketShala runs on your own Windows PC, works offline and needs no account.</p>
-      <div class="send">
-        <p>PacketShala runs on Windows computers, and this device is not one. Send yourself the link and open it there.</p>
-        <button type="button" data-share>Send the link</button>
-      </div>
+      <p class="lead">Build a network, configure its routers and switches in an IOS-style command line, and see exactly where a packet stops. Use it in your browser or as a Windows app. It works offline and needs no account.</p>
       <div class="port">
         <span class="cable" aria-hidden="true"><i>Gi0/1</i><b></b></span>
         <a class="get" data-download href="https://github.com/packetshala/packetshala.github.io/releases/latest/download/PacketShala.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6.500 10l5.500 5.500 5.500-5.500M4 20.500h16"/></svg><span>Download PacketShala.exe</span></a>
         <p class="meta"><span id="version">Newest version, about 25 MB</span><br>Windows 10 or 11, 64-bit</p>
         <p class="next" role="status"></p>
+      </div>
+      <div class="two">
+        <a class="get" data-open href="app/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.500"/><path d="M3 9h18M6.500 6.500h.01M9.500 6.500h.01"/></svg><span>Open in the browser</span></a>
+        <p>No download. Windows, Mac, Linux, tablet or phone</p>
       </div>
     </div>
     <picture class="app">
@@ -197,7 +203,8 @@ details p:last-child{padding-bottom:22px}
 
 <main>
 <section class="band install" id="install">
-  <h2>Download it, move it, open it</h2>
+  <div class="how"><h2>Windows app: download it, move it, open it</h2>
+  <p>The version for the browser needs none of this: <a href="app/">open it</a> and start.</p></div>
   <ol>
     <li><h3>Download</h3>
       <p>PacketShala is one file and has no installer. If your browser says the file isn't commonly downloaded, choose <b>Keep</b>.</p></li>
@@ -286,22 +293,27 @@ details p:last-child{padding-bottom:22px}
     <h2>Questions</h2>
     <details><summary>Is it really free?</summary>
       <p>Yes. There is no paid version, no account and no advertising.</p></details>
+    <details><summary>Browser or Windows app: which one?</summary>
+      <p>Both have the same simulator, labs and lessons. The browser version starts at once on any computer. The Windows app keeps your work in a normal folder, updates from its Settings, and its AI assistant can also use Claude.</p>
+      <p>You can change later: Settings &gt; Export backup in one, Import backup in the other.</p></details>
     <details><summary>Does it work on a Mac, on Linux or on a phone?</summary>
-      <p>No. PacketShala is an app for Windows 10 and 11 (64-bit). There is no download for Mac, Linux or phones.</p></details>
+      <p>Yes, <a href="app/">in the browser</a>. On a phone everything opens, but a network with many devices is easier to build on a bigger screen.</p></details>
     <details><summary>Do I need the internet?</summary>
-      <p>Only for the download. After that everything works offline, except two things you start yourself: checking for a new version, and the AI assistant, which is optional and needs your own API key from Google Gemini or Claude.</p></details>
+      <p>Only for the download, or to open the browser version the first time. After that everything works offline, except two things you start yourself: checking for a new version, and the AI assistant, which is optional and needs your own API key from Google Gemini or Claude.</p></details>
     <details><summary>Where is my work saved?</summary>
-      <p>On your computer, in the folder PacketShala-data next to PacketShala.exe. In the app, Settings &gt; Export backup saves your networks, notes and progress in one file that you can import on another computer.</p></details>
+      <p>On your computer. The Windows app uses the folder PacketShala-data next to PacketShala.exe. The browser version keeps it inside that browser: another browser or a private window does not see it, and clearing the data of this site deletes it. Safari also deletes it when you do not open the page for seven days.</p>
+      <p>Settings &gt; Export backup saves your networks, notes and progress in one file. Make one now and then.</p></details>
     <details><summary>How do I get a new version?</summary>
-      <p>In the app, open Settings &gt; App &amp; updates and press Check for updates. Your work stays.</p></details>
+      <p>In the Windows app, open Settings &gt; App &amp; updates and press Check for updates. The browser version is always the newest when you open it with internet. Your work stays.</p></details>
     <details><summary>Windows or my antivirus blocks the file</summary>
-      <p>PacketShala is not signed with a paid certificate, so Windows and some antivirus programs do not know it. The box "Windows protected your PC" lets you go on with More info and Run anyway.</p>
+      <p>The simplest way out is the <a href="app/">browser version</a>, which needs no file at all.</p>
+      <p>PacketShala.exe is not signed with a paid certificate, so Windows and some antivirus programs do not know it. The box "Windows protected your PC" lets you go on with More info and Run anyway.</p>
       <p>Smart App Control, which is on in some Windows 11 computers, does not: it blocks unsigned apps it does not know. PacketShala opens there only with Smart App Control turned off in Windows Security. That lowers the protection for every app, and without the Windows updates of 2026 it can only be turned on again by resetting Windows, so think about it first.</p></details>
     <details><summary>How can I check that the file is genuine?</summary>
       <p>GitHub's computers build it from the public source code, and the <a href="https://github.com/packetshala/packetshala.github.io/releases/latest">release page</a> shows the SHA-256 of every file. In PowerShell, <code>Get-FileHash .\PacketShala.exe</code> must give the same value (capital or small letters do not matter).</p>
       <p id="hash" hidden></p></details>
     <details><summary>How do I remove it?</summary>
-      <p>Close PacketShala, then delete PacketShala.exe and the PacketShala-data folder with your work. There is nothing to uninstall.</p></details>
+      <p>Close PacketShala, then delete PacketShala.exe and the PacketShala-data folder with your work. There is nothing to uninstall. In the browser version, use Settings &gt; Delete all data.</p></details>
   </div>
 </section>
 </main>
@@ -310,6 +322,7 @@ details p:last-child{padding-bottom:22px}
   <h2>Start with lab 1 and build your first LAN</h2>
   <div class="go">
     <a class="get" data-download href="https://github.com/packetshala/packetshala.github.io/releases/latest/download/PacketShala.exe">Download PacketShala.exe</a>
+    <a class="get alt" href="app/">Open in the browser</a>
     <button type="button" data-share>Send this page to a friend</button>
   </div>
   <div class="links">
@@ -319,7 +332,7 @@ details p:last-child{padding-bottom:22px}
     <a href="https://github.com/packetshala/packetshala.github.io/blob/main/PRIVACY.md">Privacy</a>
   </div>
   <small>Cisco, CCNA, IOS and Packet Tracer are trademarks of Cisco Systems, Inc. PacketShala is an independent project and is not affiliated with, sponsored by or endorsed by Cisco.</small>
-  <small>This page sets no cookies and does not track you. It asks GitHub for the number of the newest version.</small>
+  <small>This page sets no cookies and does not track you. It asks GitHub for the number of the newest version. The browser version saves your work in your browser and sends it nowhere.</small>
 </footer>
 
 <script>
@@ -328,12 +341,23 @@ details p:last-child{padding-bottom:22px}
   const all = (q) => document.querySelectorAll(q);
   const page = document.querySelector('link[rel=canonical]').href;
 
-  // PacketShala.exe is of no use on a phone or a Mac: offer to send the link to a Windows computer
-  if (!/Windows/.test(navigator.userAgent)) root.classList.add('other');
+  // PacketShala.exe is of no use on a phone or a Mac: there the browser version takes the first place
+  if (!/Windows/.test(navigator.userAgent)) {
+    const exe = document.querySelector('.port .get'), web = document.querySelector('.two .get');
+    const [meta, note] = [document.querySelector('.meta'), document.querySelector('.two p')];
+    exe.before(web);
+    note.before(exe);
+    meta.after(note);
+    note.className = 'meta';
+    note.textContent = 'No download, no account. Your work stays in this browser.';
+    document.querySelector('.two').append(meta);
+    meta.className = '';
+    exe.querySelector('span').textContent = 'Download for Windows';
+  }
 
   for (const b of all('[data-share]')) b.addEventListener('click', async () => {
     try {
-      if (navigator.share) await navigator.share({ title: 'PacketShala', text: 'Free network simulator for CCNA practice, for Windows', url: page });
+      if (navigator.share) await navigator.share({ title: 'PacketShala', text: 'Free network simulator for CCNA practice, in the browser or as a Windows app', url: page });
       else { await navigator.clipboard.writeText(page); b.textContent = 'Link copied'; }
     } catch (e) {
       if (e.name !== 'AbortError') b.textContent = page.replace('https://', ''); // sharing is blocked: show the address

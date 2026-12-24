@@ -5,7 +5,7 @@ import { api, download, type AiStatus, type UpdateCheck } from '../lib/api';
 import { PRIVACY_URL, ISSUES_URL } from '../lib/links';
 import { useAssistant } from '../components/Assistant';
 import { Button, Card, Field, Input, PageHeader, Select, Callout, Badge, Progress, Md } from '../components/ui';
-import { VERSION } from '../App';
+import { VERSION, WEB } from '../lib/version';
 
 const LINK_BUTTON = 'inline-flex items-center gap-1.5 rounded-md border border-line bg-panel2 px-3 py-1.5 text-sm hover:border-accent';
 
@@ -95,8 +95,30 @@ export function SettingsPage() {
           </Field>
         </div>
         {profile.examDate && <p className="mt-2 text-sm text-muted">{Math.max(0, Math.ceil((new Date(profile.examDate).getTime() - Date.now()) / 86400000))} days until your exam.</p>}
-        <p className="mt-2 text-xs text-muted">No account or login - everything stays on this computer.</p>
+        <p className="mt-2 text-xs text-muted">No account or login - everything stays {WEB ? 'in this browser' : 'on this computer'}.</p>
       </Card>
+      {WEB ? (
+        <Card title="Your data & backup">
+          <div className="space-y-3 text-sm">
+            <p>
+              Your progress, projects, notes and quiz history are kept <b>only in this browser on this device</b>. PacketShala has no server and no account, so nobody else can see them, and another browser or phone starts empty.
+            </p>
+            <Callout tone="warn">
+              Clearing the browser data (cookies and site data) deletes everything. Safari also removes it when you do not open the page for a week. Export a backup from time to time.
+            </Callout>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={!backendOk} onClick={exportBackup}>
+                <Download size={14} /> Export backup (JSON)
+              </Button>
+              <Button disabled={!backendOk} onClick={() => file.current?.click()}>
+                <Upload size={14} /> Import backup
+              </Button>
+              <input ref={file} type="file" accept=".json,application/json" className="hidden" onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
+            </div>
+            <p className="text-xs text-muted">The same file works in the Windows app and here, so you can move from one to the other. The AI key is not part of a backup.</p>
+          </div>
+        </Card>
+      ) : (
       <Card title="Local database & backup">
         {backendOk === false && <Callout tone="warn">The backend is not running, so backup/restore is unavailable. Close PacketShala and start it again.</Callout>}
         <div className="space-y-3 text-sm">
@@ -115,6 +137,7 @@ export function SettingsPage() {
           <p className="text-xs text-muted">The backup contains progress, quiz history, practice time, saved projects, notes, settings and the current workspace. You can also simply copy the packetshala.db file shown above while PacketShala is closed.</p>
         </div>
       </Card>
+      )}
       <Card title="Reset">
         <div className="flex flex-wrap gap-2">
           <Button variant="danger" disabled={!backendOk} onClick={() => reset('progress')}>
@@ -137,11 +160,11 @@ export function SettingsPage() {
         </div>
       </Card>
       <AiCard />
-      <UpdateCard />
+      {WEB ? <WebCard /> : <UpdateCard />}
       <Card title="About">
         <div className="space-y-1 text-sm">
           <p>
-            <b>PacketShala</b> - CCNA Networking Practice & Simulation Platform <Badge>v{VERSION}</Badge> {health && <Badge tone="ok">backend {health.version}</Badge>}
+            <b>PacketShala</b> - CCNA Networking Practice & Simulation Platform <Badge>v{VERSION}</Badge> {!WEB && health && <Badge tone="ok">backend {health.version}</Badge>}
           </p>
           <p className="text-muted">
             PacketShala contains its own <b>logical network simulator</b>. It models interfaces, ARP, switching, VLANs, trunks, STP, routing, OSPF, DHCP, DNS, NAT/PAT, ACLs and more, and its CLI imitates Cisco IOS syntax. It is <b>not</b> Cisco IOS and does not run real router images, so timing, protocol packets and rare commands differ from real equipment. Practice questions are original and are not real exam questions. Cisco, IOS and CCNA are trademarks of Cisco Systems, Inc.; PacketShala is not affiliated with Cisco.
@@ -189,7 +212,7 @@ function AiCard() {
       useAssistant.getState().refresh();
       if (c.api_key !== undefined || c.gemini_key !== undefined) {
         setKey('');
-        toast(c.api_key || c.gemini_key ? 'API key saved on this computer' : 'API key removed', 'ok');
+        toast(c.api_key || c.gemini_key ? `API key saved ${WEB ? 'in this browser' : 'on this computer'}` : 'API key removed', 'ok');
       }
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -219,12 +242,16 @@ function AiCard() {
           <p className="text-muted">
             The AI assistant (button at the bottom of the sidebar, and <b>Ask AI</b> in the simulator) answers CCNA and how-to questions and can look at your current network. It works over the internet with an AI service and your own key. Nothing is sent until you ask a question.
           </p>
-          <Field label="AI service">
-            <Select value={st.provider} onChange={(e) => save({ provider: e.target.value as 'claude' | 'gemini' })} disabled={busy}>
-              <option value="gemini">Google Gemini (free tier with daily limits)</option>
-              <option value="claude">Claude by Anthropic (paid per question)</option>
-            </Select>
-          </Field>
+          {WEB ? (
+            <p className="text-muted">In the browser the assistant uses Google Gemini (free tier with daily limits). Claude can be used in the Windows app only.</p>
+          ) : (
+            <Field label="AI service">
+              <Select value={st.provider} onChange={(e) => save({ provider: e.target.value as 'claude' | 'gemini' })} disabled={busy}>
+                <option value="gemini">Google Gemini (free tier with daily limits)</option>
+                <option value="claude">Claude by Anthropic (paid per question)</option>
+              </Select>
+            </Field>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             Status:{' '}
             {st.configured ? (
@@ -233,7 +260,7 @@ function AiCard() {
               <Badge tone="warn">no {gemini ? 'Gemini' : 'Anthropic'} API key yet</Badge>
             )}
           </div>
-          <Field label={savedKey ? 'Replace API key' : gemini ? 'Gemini API key' : 'Anthropic API key'} hint="Stored only on this computer, in the file ai.json next to your data file. It is never shown again in full and is not included in backups.">
+          <Field label={savedKey ? 'Replace API key' : gemini ? 'Gemini API key' : 'Anthropic API key'} hint={WEB ? 'Stored only in this browser and sent only to Google. It is not included in backups. Do not save it on a shared computer.' : 'Stored only on this computer, in the file ai.json next to your data file. It is never shown again in full and is not included in backups.'}>
             <div className="flex gap-2">
               <Input type="password" placeholder={gemini ? 'AQ... or AIza...' : 'sk-ant-...'} value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} />
               <Button variant="primary" disabled={!key.trim() || busy} onClick={() => save(gemini ? { gemini_key: key.trim() } : { api_key: key.trim() })}>
@@ -296,7 +323,7 @@ function AiCard() {
                 </li>
               </ol>
               <p className="mt-1.5">
-                Google allows only people aged 18 or older to use a key. The free tier allows only a limited number of questions per minute and per day; Google sets and changes the numbers (see your limits in AI Studio). When the limit is reached, PacketShala tells you; wait a minute or try the next day. On the free tier Google may use what you send to improve its products, so do not type personal information.
+                Google allows only people aged 18 or older to use a key. The free tier allows only a limited number of questions per minute and per day; Google sets and changes the numbers (see your limits in AI Studio). When the limit of the Flash model is used up, PacketShala asks a Flash-Lite model by itself (it has a limit of its own); when that is used up too, it tells you how long to wait. On the free tier Google may use what you send to improve its products, so do not type personal information.
               </p>
             </Callout>
           ) : (
@@ -321,6 +348,30 @@ function AiCard() {
           </p>
         </div>
       )}
+    </Card>
+  );
+}
+
+const DOWNLOAD_URL = 'https://packetshala.github.io/';
+
+/** Browser version: nothing to update, but it can be installed like an app. */
+function WebCard() {
+  return (
+    <Card title="Browser version">
+      <div className="space-y-2 text-sm">
+        <p>
+          Version <Badge>v{VERSION}</Badge> <Badge tone="ok">always the newest</Badge> There is nothing to update: open the page again and you have the latest version.
+        </p>
+        <p>
+          <b>Keep it like an app:</b> in Chrome or Edge use the install button at the right end of the address bar (on Android: menu ⋮ → Add to Home screen, on iPhone and iPad: Share → Add to Home Screen). After the first visit PacketShala also opens without internet.
+        </p>
+        <p>
+          <b>Windows app:</b> it keeps the data in a file on the computer, and its AI assistant can also use Claude. To move there, use Export backup here and Import backup in the app.
+        </p>
+        <a href={DOWNLOAD_URL} target="_blank" rel="noreferrer" className={LINK_BUTTON}>
+          <Download size={14} /> Get the Windows app
+        </a>
+      </div>
     </Card>
   );
 }

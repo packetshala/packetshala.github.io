@@ -7,6 +7,7 @@ import { ALL_LABS } from '../data/labs';
 import { TROUBLE } from '../data/trouble';
 import { Card, Empty, PageHeader, Progress, Badge } from '../components/ui';
 import { ChartTip, fmtHours } from './Dashboard';
+import { WEB } from '../lib/version';
 import { api } from '../lib/api';
 
 const axis = { fontSize: 11, fill: 'var(--color-muted)' };
@@ -24,7 +25,7 @@ export function ProgressPage() {
   const activeDays = s.activity.series.filter((d) => d.minutes > 0).length;
   return (
     <div className="mx-auto max-w-6xl p-6">
-      <PageHeader title="Progress Reports" subtitle={`Everything is stored locally in the SQLite database (${dbFile ?? 'packetshala.db'}).`} />
+      <PageHeader title="Progress Reports" subtitle={WEB ? 'Everything is stored in this browser, on this device.' : `Everything is stored locally in the SQLite database (${dbFile ?? 'packetshala.db'}).`} />
       <div className="grid gap-4 md:grid-cols-4">
         <Card title="CCNA progress">
           <div className="text-3xl font-bold tabular-nums">{s.progress}%</div>

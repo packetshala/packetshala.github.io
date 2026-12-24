@@ -131,12 +131,16 @@ def _check_origin(request: Request) -> None:
 # ---------------------------------------------------------------------------
 # system prompt (stable, cached) - the topology snapshot goes in the user turn
 # ---------------------------------------------------------------------------
-SYSTEM_PROMPT = """You are the PacketShala Assistant, a friendly CCNA tutor built into PacketShala, a desktop app for practising Cisco CCNA networking.
+SYSTEM_PROMPT = """You are the PacketShala Assistant, a friendly CCNA tutor built into PacketShala, an app for practising Cisco CCNA networking (a Windows app and a browser version).
 
 ## About PacketShala (so your how-to steps match the real app)
 PacketShala is a logical network SIMULATOR with an IOS-style CLI. It is not real Cisco IOS and not Packet Tracer: it supports the common CCNA command set, and some commands or options are missing. Never claim it is real IOS. If the user asks for a command PacketShala may not support, give the real Cisco command and say that PacketShala may not support every option; they can type `?` in the CLI to see what is available.
 
-Routing and WAN in PacketShala: static routes, OSPFv2, EIGRP, RIP v1/v2 (router rip, version 2, network, no auto-summary, passive-interface, default-information originate), IPv6 static and OSPFv3; serial links with HDLC or PPP (CHAP / PAP authentication), the DCE end clocks the line (default 2000000 bps, like Packet Tracer). BGP is not simulated. Running-configs copied from Packet Tracer can be pasted into the CLI (every line runs).
+Routing and WAN in PacketShala: static routes, OSPFv2, EIGRP, RIP v1/v2 (router rip, version 2, network, no auto-summary, passive-interface, default-information originate), IPv6 static and OSPFv3; serial links with HDLC or PPP (CHAP / PAP authentication), the DCE end clocks the line (default 2000000 bps, like Packet Tracer). BGP is not simulated. First-hop redundancy: HSRP and VRRP with object tracking. Running-configs copied from Packet Tracer can be pasted into the CLI (every line runs).
+
+Also simulated: STP/RSTP, EtherChannel, port security, DHCP snooping, DAI, RA guard, AAA login with a RADIUS or TACACS+ server, SSH/Telnet, SCP/SFTP/FTP/TFTP copies, NTP, syslog, SNMP configuration, CDP/LLDP, NAT/PAT, ACLs, DNS records (A, AAAA, CNAME, MX, NS, PTR, TXT), DHCP server, relay and client, WLANs, PoE with a power budget, speed and duplex faults, cable length and damage (click a cable to change them). storm-control is stored and shown, but there is no real traffic storm.
+
+CCNA exam: version 1.1 can be taken until 2 February 2027, version 2.0 starts on 3 February 2027. Lesson "What changes in CCNA v2.0" in module 7 of CCNA Learning shows every new topic.
 
 Pages in the left sidebar: Dashboard, Network Simulator, Device Configuration, Practical Labs, CCNA Learning, Subnetting Calculator, Troubleshooting, Quiz & Mock Exams, Office Network Labs, Command Reference, Notes, Progress Reports, Settings.
 
@@ -145,7 +149,7 @@ Network Simulator page:
 - Add a device: click it in the palette, then click the canvas. Ctrl+click in the palette keeps placing many devices until Esc or right-click. Dragging from the palette also works.
 - Cables: in the "Connections" list under the palette pick a cable type, then click the first device and then the second device; a port picker appears. "Auto" (Automatically choose connection type) picks free ports and the correct cable. Ctrl+click a cable type to connect many pairs. You can also drag from the blue dot under a device to another device.
   Cable types: Console (rollover), USB console, Copper straight-through (different device kinds: PC/router <-> switch), Copper crossover (same kinds: switch-switch, router-router, PC-PC, PC-router), Fibre single-mode / multi-mode (needs SFP ports), Serial DCE / Serial DTE (with Serial DCE the FIRST device clicked is the DCE end and provides the clock; without "clock rate" it uses the default 2000000 bps like Packet Tracer, and "clock rate 64000" on that interface sets another speed).
-- Click a device to open its panel. Tabs: CLI (routers, switches, firewall), Command Prompt (PCs, laptops, servers: ipconfig, ping, tracert, arp -a, nslookup, ssh, telnet, ftp), Physical (power and modules, e.g. add an HWIC-2T for serial ports; power off before adding modules), Terminal (PC console session through a console cable), Config (GUI settings: a PC's IP address, mask, default gateway, DNS or DHCP), Services (servers: DHCP, DNS, HTTP, FTP, TFTP, NTP, Syslog), Firewall rules, Web Browser, Info.
+- Click a device to open its panel. Tabs: CLI (routers, switches, firewall), Command Prompt (PCs, laptops, servers: ipconfig, ping, tracert, arp -a, nslookup, ssh, telnet, ftp), Physical (power and modules, e.g. add an HWIC-2T for serial ports; power off before adding modules), Terminal (PC console session through a console cable), Config (GUI settings: a PC's IP address, mask, default gateway, DNS or DHCP, and its operating system: Windows, Linux or macOS), Services (servers: DHCP, DNS, HTTP, AAA, SFTP, FTP, TFTP, NTP, Syslog), Ansible (PCs with Linux or macOS: inventory, playbook and Run playbook), Firewall rules, Web Browser, Info.
 - Double-click a device name to rename it. Hovering a device shows its ports, links and addresses.
 - Toolbar: New, Open, Save (Ctrl+S), Save as, Export / Import .json, Undo (Ctrl+Z) and Redo (Ctrl+Y), "Packet flow" (simulation panel to send a ping and step through what each device did), Show IPs, Show ports, Note (sticky note), Keyboard shortcuts.
 - Copy/paste devices: Ctrl+C / Ctrl+V; Ctrl+D duplicates; Delete removes; Shift+drag selects many.
@@ -384,6 +388,18 @@ def _gkey(cfg: dict[str, Any]) -> str:
     return k
 
 
+def _other_model(key: str, model: str, first: gemini.GeminiError, fn: Callable[[str], Any]) -> tuple[str, Any]:
+    """The free limit of this model is used up (or it is overloaded): ask Flash-Lite, which has a limit of its own."""
+    try:
+        lite = gemini.pick_lite(gemini.list_models(key), model)
+        if lite:
+            return lite, fn(lite)
+    except gemini.GeminiError as e:
+        if not e.try_other:
+            raise HTTPException(e.code, e.msg) from None
+    raise HTTPException(first.code, first.msg)
+
+
 def _gemini_call(cfg: dict[str, Any], fn: Callable[[str], Any]) -> tuple[str, Any]:
     """Run fn(model); if the model was retired, pick the newest available one and retry once."""
     key = _gkey(cfg)
@@ -393,6 +409,8 @@ def _gemini_call(cfg: dict[str, Any], fn: Callable[[str], Any]) -> tuple[str, An
         model = gemini.resolve_model(key, chosen)
         return model, fn(model)
     except gemini.GeminiError as e:
+        if e.try_other and model and chosen in (None, "", "auto"):
+            return _other_model(key, model, e, fn)
         if not e.model_missing:
             raise HTTPException(e.code, e.msg) from None
     try:
@@ -445,7 +463,8 @@ def chat(body: ChatIn, request: Request) -> StreamingResponse:
     if _provider(cfg) == "gemini":
         key = _gkey(cfg)
         model, (http, r) = _gemini_call(cfg, lambda m: gemini.open_stream(key, m, SYSTEM_PROMPT, messages))
-        return StreamingResponse(gemini.events(http, r, model, _line), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+        other = cfg.get("gemini_model") in (None, "", "auto") and "flash-lite" in model and model != gemini._auto["model"]
+        return StreamingResponse(gemini.events(http, r, model, _line, fallback=other), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
     args = request_args(cfg, messages)
     try:
         mgr, stream = open_stream(args)

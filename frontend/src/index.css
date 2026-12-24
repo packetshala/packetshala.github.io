@@ -117,3 +117,7 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: "Segoe UI Varia
 .react-flow__minimap { border: 1px solid var(--c-line); border-radius: 6px; }
 .react-flow__controls { border: 1px solid var(--c-line); border-radius: 6px; overflow: hidden; }
 .nl-placing .react-flow__pane, .nl-placing .react-flow__node { cursor: crosshair !important; }
+/* phones: less empty space around the pages, and wide tables scroll inside their card */
+@media (max-width: 767px) {
+  .nl-page > .p-6 { padding: 1rem; }
+}

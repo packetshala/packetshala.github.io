@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import type { CableType, Device, DeviceType, Link, Topology, SimStep } from '../engine/types';
 import { createDevice, emptyTopology, findIface, newId } from '../engine/devices';
 import { Session } from '../engine/cli/session';
+import { isPhone } from './usePhone';
 import { api, type LabProg, type TopicProg, type TroubleProg } from './api';
 
 // ---------------------------------------------------------------------------
@@ -320,7 +321,8 @@ export const useSim = create<SimState>((set, get) => ({
     t.devices[d.id] = d;
     t.rev++;
     get().touch();
-    set({ selected: d.id });
+    // on a phone the device window fills the screen, so it opens only on a tap
+    if (!isPhone()) set({ selected: d.id });
     return d.id;
   },
   removeDevice: (id) => {
