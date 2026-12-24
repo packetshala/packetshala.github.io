@@ -262,6 +262,8 @@ export const IFACE_TYPES = [
   'Loopback',
   'Vlan',
   'Port-channel',
+  'Tunnel',
+  'Null',
   'Port', // Sophos-style "Port1"; only the full word matches, so "po1" stays Port-channel1
 ];
 
@@ -273,6 +275,7 @@ export function shortIfName(name: string): string {
     .replace(/^Serial/, 'Se')
     .replace(/^Loopback/, 'Lo')
     .replace(/^Port-channel/, 'Po')
+    .replace(/^Tunnel/, 'Tu')
     .replace(/^Wireless/, 'Wl');
 }
 
@@ -328,7 +331,7 @@ export function isPhysical(i: Iface): boolean {
 }
 
 export function isL3Iface(d: Device, i: Iface): boolean {
-  if (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif') return true;
+  if (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif' || i.kind === 'tunnel') return true;
   if (i.kind === 'portchannel') return !i.switchport;
   if (isHostType(d.type)) return true;
   if (d.type === 'router' || d.type === 'firewall') return true;

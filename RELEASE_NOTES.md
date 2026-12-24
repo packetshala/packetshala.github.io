@@ -1,4 +1,22 @@
-**What is new in 2.1.0: PacketShala in the browser**
+**What is new in 2.2.0: advanced routing and VPN**
+
+Everything in this version really works in the simulator, and the commands tell you why something does not come up.
+
+- **OSPF with areas:** ABR and ASBR, stub, totally stubby and NSSA areas, virtual links, `area range`, `summary-address`, MD5 authentication, point-to-point networks and the database with LSA types 1 to 5 and 7.
+- **Redistribution** between OSPF, EIGRP, RIP, BGP, static and connected routes, with route-maps and prefix lists. EIGRP can send summaries.
+- **BGP:** eBGP and iBGP, AS path, `next-hop-self`, route reflectors, `show ip bgp` and `show ip bgp summary` with the reason when a neighbour does not come up.
+- **VPN:** GRE tunnels (also with OSPF inside) and IPsec site-to-site, with crypto maps or `tunnel protection`. Wrong key, wrong transform set, lists that are not mirrors, NAT without an exemption: the router says what is different. The packet flow shows the outer and the inner packet.
+- **Port forwarding:** `ip nat inside source static tcp ... 80 interface g0/0 8080`.
+- **IPv6:** access lists (`ipv6 traffic-filter`), DHCPv6 stateful, stateless and relay, DNS, web and SSH over IPv6, `http://[2001:db8::1]/` in the browser of a PC.
+- **Switches:** root guard, loop guard, BPDU filter, `show spanning-tree inconsistentports`, and VTP with server, client and transparent mode.
+- **12 new labs** (now 58) and **module 8 "Advanced routing and VPN"** with 12 lessons in English and Hinglish. They go further than CCNA, so they do not count for your CCNA readiness and are not in the mock exams.
+- **53 new commands** in the Command Reference, and a new ticket about OSPF keys.
+- **Fix: long ways.** A ping over more than 40 routers failed with "hop limit exceeded".
+- **Fix: the command line starts empty in a new lab.** Before, it still showed the text of the last lab when a device had the same name.
+- **Fix:** `show ip protocols` printed a wrong mask for EIGRP networks with a wildcard mask.
+- **Honest limits:** nothing is really encrypted, and IKEv2, certificates, DMVPN and remote-access VPN are not included. `monitor session` (SPAN) is accepted, but has no effect.
+
+**Also in 2.1.0: PacketShala in the browser**
 
 - **No download needed:** open [packetshala.github.io/app](https://packetshala.github.io/app/) and start. It is the same simulator with all labs, lessons and quizzes, on Windows, Mac, Linux, tablets and phones. After the first visit it also works without internet.
 - **Your work stays with you:** the browser version saves projects, notes and progress in your browser. Settings > Export backup and Import backup move them between the browser and this Windows app.

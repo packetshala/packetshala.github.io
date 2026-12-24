@@ -265,7 +265,11 @@ function describeCheck(c: { kind: string } & Record<string, unknown>): string {
     case 'trunk':
       return `${c.device} ${c.iface} is trunking${c.native ? ', native VLAN ' + c.native : ''}`;
     case 'route':
-      return `${c.device} has a route to ${c.prefix}${c.code ? ' (' + c.code + ')' : ''}`;
+      return `${c.device} ${c.expect === false ? 'must not have' : 'has'} a route to ${c.prefix}${c.code ? ' (' + c.code + ')' : ''}`;
+    case 'bgpNbr':
+      return `${c.device} has ${c.count} BGP neighbor(s)`;
+    case 'vpn':
+      return `${c.from} → ${c.to} goes through the ${c.proto === 'ESP' ? 'IPsec VPN' : 'GRE tunnel'}`;
     case 'ospfNbr':
       return `${c.device} has ${c.count} OSPF neighbor(s)`;
     case 'dhcp':

@@ -32,5 +32,5 @@ describe('troubleshooting', () => {
         if (FAULTS[i].target === FAULTS[j].target) continue;
         solveAndCheck(troubleById(`rnd-${FAULTS[i].id}+${FAULTS[j].id}`)!);
       }
-  });
+  }, 30_000);
 });

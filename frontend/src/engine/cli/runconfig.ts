@@ -4,6 +4,9 @@ import { entryText } from '../acl';
 import { isSwitchType } from '../devices';
 import { type5 } from '../md5crypt';
 import { aaaLines, fhrpLines, l2ExtraLines } from './ccna2';
+import { bgpLines, mapLines, ospfAreaLines, ospfIfaceLines, redistLine } from './routing';
+import { cryptoLines, tunnelLines } from './vpn';
+import { services6Lines, ifaceServices6 } from './services2';
 
 const XLAT = 'dsfd;kfoA,.iyewrkldJKDHSUBsgvca69834ncxv9873254k;fg87';
 
@@ -64,9 +67,10 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.ospfPriority !== undefined) L.push(` ip ospf priority ${i.ospfPriority}`);
   if (i.ospfHello) L.push(` ip ospf hello-interval ${i.ospfHello}`);
   if (i.ospfDead) L.push(` ip ospf dead-interval ${i.ospfDead}`);
+  L.push(...ospfIfaceLines(i));
   if (i.dhcpSnoopTrust) L.push(' ip dhcp snooping trust');
   if (i.arpInspTrust) L.push(' ip arp inspection trust');
-  L.push(...ifaceLines6(i));
+  L.push(...ifaceLines6(i), ...ifaceServices6(i));
   L.push(...fhrpLines(i), ...l2ExtraLines(i));
   if (i.channelGroup) L.push(` channel-group ${i.channelGroup.id} mode ${i.channelGroup.mode}`);
   if (i.speedSetting && i.speedSetting !== 'auto') L.push(` speed ${i.speedSetting}`);
@@ -79,8 +83,11 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.cdp === false) L.push(' no cdp enable');
   if (i.portfast) L.push(' spanning-tree portfast');
   if (i.bpduguard) L.push(' spanning-tree bpduguard enable');
+  if (i.bpdufilter) L.push(' spanning-tree bpdufilter enable');
+  if (i.stpGuard) L.push(` spanning-tree guard ${i.stpGuard}`);
   if (i.stpCost) L.push(` spanning-tree cost ${i.stpCost}`);
   if (i.stpPortPriority !== undefined) L.push(` spanning-tree port-priority ${i.stpPortPriority}`);
+  L.push(...tunnelLines(i));
   for (const x of i.extra || []) L.push(` ${x}`);
   if (i.shutdown) L.push(' shutdown');
   return L;
@@ -140,6 +147,8 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     for (const [v, p] of Object.entries(ios.stpPriority)) L.push(`spanning-tree vlan ${v} priority ${p}`);
     L.push('!');
   }
+  const vpn = cryptoLines(ios);
+  if (vpn.length) L.push(...vpn, '!');
   for (const i of ifaces) {
     L.push(`interface ${i.name}`);
     L.push(...ifaceLines(d, i));
@@ -150,12 +159,13 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (o.routerId) L.push(` router-id ${o.routerId}`);
     L.push(' log-adjacency-changes');
     if (o.refBw) L.push(` auto-cost reference-bandwidth ${o.refBw}`);
+    L.push(...ospfAreaLines(o));
     if (o.passiveDefault) {
       L.push(' passive-interface default');
       for (const p of o.passive) L.push(` no passive-interface ${p}`);
     } else for (const p of o.passive) L.push(` passive-interface ${p}`);
     for (const n of o.networks) L.push(` network ${n.ip} ${n.wildcard} area ${n.area}`);
-    if (o.defaultOriginate) L.push(` default-information originate${ios.extraLines.includes('__ospf_default_always') ? ' always' : ''}`);
+    if (o.defaultOriginate) L.push(` default-information originate${ios.extraLines.includes('__ospf_default_always') ? ' always' : ''}${o.defaultOriginateMetric !== undefined ? ` metric ${o.defaultOriginateMetric}` : ''}${o.defaultOriginateType ? ` metric-type ${o.defaultOriginateType}` : ''}`);
     L.push('!');
   }
   for (const [n, p] of Object.entries(ios.nat.pools)) L.push(`ip nat pool ${n} ${p.start} ${p.end} netmask ${p.mask}`);
@@ -163,7 +173,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (x.iface) L.push(`ip nat inside source list ${x.acl} interface ${x.iface} overload`);
     else L.push(`ip nat inside source list ${x.acl} pool ${x.pool}${x.overload ? ' overload' : ''}`);
   }
-  for (const s of ios.nat.statics) L.push(`ip nat inside source static ${s.local} ${s.global}`);
+  for (const s of ios.nat.statics) L.push(s.proto ? `ip nat inside source static ${s.proto} ${s.local} ${s.lport} ${s.iface ? 'interface ' + s.iface : s.global} ${s.gport}` : `ip nat inside source static ${s.local} ${s.global}`);
   if (d.type !== 'switch') L.push(ios.noIpClassless ? 'no ip classless' : 'ip classless');
   for (const r of ios.staticRoutes) L.push(`ip route ${r.prefix} ${r.mask}${r.iface ? ' ' + r.iface : ''}${r.nextHop ? ' ' + r.nextHop : ''}${r.ad !== 1 ? ' ' + r.ad : ''}`);
   if (ios.defaultGateway) L.push(`ip default-gateway ${ios.defaultGateway}`);
@@ -171,6 +181,9 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   L.push(...globalLines6(d));
   L.push(...eigrpLines(d));
   L.push(...ripLines(d));
+  L.push(...bgpLines({ ...d, ios }));
+  L.push(...mapLines(ios));
+  L.push(...services6Lines(ios));
   for (const acl of Object.values(ios.acls)) {
     if (acl.numbered) {
       for (const e of acl.entries) L.push(`access-list ${acl.name} ${entryText(acl, e)}`);
@@ -193,6 +206,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (l.execTimeout) L.push(` exec-timeout ${l.execTimeout}`);
     if (l.password) L.push(` password ${pwLine(ios, l.password)}`);
     if (l.accessClass) L.push(` access-class ${l.accessClass} in`);
+    if (l.accessClass6) L.push(` ipv6 access-class ${l.accessClass6} in`);
     if (ios.aaaNewModel) {
       if (l.aaaList) L.push(` login authentication ${l.aaaList}`);
     } else if (l.login === 'login') L.push(' login');
@@ -250,6 +264,9 @@ function ripLines(d: Device): string[] {
     for (const x of p.passive) L.push(` no passive-interface ${x}`);
   } else for (const x of p.passive) L.push(` passive-interface ${x}`);
   for (const n of p.networks) L.push(` network ${n}`);
+  for (const r of p.redist || []) L.push(redistLine('rip', r));
+  if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric}`);
+  if (p.distance) L.push(` distance ${p.distance}`);
   if (p.defaultOriginate) L.push(' default-information originate');
   if (p.autoSummary === false) L.push(' no auto-summary');
   L.push('!');
@@ -266,6 +283,9 @@ function eigrpLines(d: Device): string[] {
       for (const x of p.passive) L.push(` no passive-interface ${x}`);
     } else for (const x of p.passive) L.push(` passive-interface ${x}`);
     for (const n of p.networks) L.push(` network ${n.ip}${n.wildcard ? ' ' + n.wildcard : ''}`);
+    for (const r of p.redist || []) L.push(redistLine('eigrp', r));
+    if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric.join(' ')}`);
+    if (p.distance) L.push(` distance eigrp ${p.distance.join(' ')}`);
     if (p.variance && p.variance > 1) L.push(` variance ${p.variance}`);
     L.push(p.autoSummary ? ' auto-summary' : ' no auto-summary');
     L.push('!');

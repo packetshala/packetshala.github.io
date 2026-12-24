@@ -8,6 +8,7 @@ import { key } from '../l2';
 import { fmt6, isIp6, isLinkLocal, parse6, parseCidr6, prefix6 } from '../ip6';
 import { addrsOf, forwards6, getState6, globalsOf, linkLocalOf, ospf6Proc, v6Enabled, type Route6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
+import { raText } from './services2';
 
 type Reg = (modes: string, pattern: string, handler: Handler, opts?: { devs?: string; approx?: boolean }) => void;
 
@@ -283,7 +284,9 @@ export function showIpv6Interface(topo: Topology, d: Device, i: Iface): string {
   if (forwards6(d)) L.push('    FF02::2');
   if (i.ospf6) L.push('    FF02::5', '    FF02::6');
   L.push('  MTU is 1500 bytes', '  ICMP error messages limited to one every 100 milliseconds', '  ND DAD is enabled, number of DAD attempts: 1', '  ND reachable time is 30000 milliseconds');
-  if (forwards6(d) && i.kind !== 'loopback') L.push('  ND advertised reachable time is 0 (unspecified)', '  ND router advertisements are sent every 200 seconds', '  Hosts use stateless autoconfig for addresses.');
+  if (forwards6(d) && i.kind !== 'loopback') L.push('  ND advertised reachable time is 0 (unspecified)', '  ND router advertisements are sent every 200 seconds', ...raText(i));
+  if (i.acl6In) L.push(`  Inbound access list ${i.acl6In}`);
+  if (i.acl6Out) L.push(`  Outgoing access list ${i.acl6Out}`);
   return L.join('\n');
 }
 

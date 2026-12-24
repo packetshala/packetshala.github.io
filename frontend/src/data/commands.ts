@@ -20,6 +20,13 @@ export const MODES = {
   tacacs: 'TACACS+ server config (config-server-tacacs)#',
   aaagroup: 'AAA server group config (config-sg-radius)#',
   raguard: 'RA guard policy config (config-nd-raguard)#',
+  bgp: 'BGP config (config-router)#',
+  routemap: 'Route-map config (config-route-map)#',
+  tunnel: 'Tunnel interface config (config-if)#',
+  isakmp: 'ISAKMP policy config (config-isakmp)#',
+  cryptomap: 'Crypto map config (config-crypto-map)#',
+  acl6: 'IPv6 ACL config (config-ipv6-acl)#',
+  dhcp6: 'DHCPv6 pool config (config-dhcpv6)#',
 } as const;
 
 type M = keyof typeof MODES;
@@ -36,7 +43,7 @@ const c = (category: string, cmd: string, mode: M, purpose: string, syntax: stri
   approx,
 });
 
-export const CATEGORIES = ['Basics', 'Interfaces', 'Switching', 'STP & EtherChannel', 'Routing', 'OSPF', 'EIGRP', 'RIP', 'IPv6', 'IP Services', 'NAT', 'Security', 'ACL', 'Verification', 'Management'];
+export const CATEGORIES = ['Basics', 'Interfaces', 'Switching', 'STP & EtherChannel', 'Routing', 'OSPF', 'EIGRP', 'RIP', 'BGP', 'VPN', 'IPv6', 'IP Services', 'NAT', 'Security', 'ACL', 'Verification', 'Management'];
 
 export const COMMAND_REF = [
   // ---------------- Basics
@@ -89,6 +96,10 @@ export const COMMAND_REF = [
   c('Switching', 'show lldp neighbors', 'priv', 'List neighbours found with LLDP (also other makers).', 'show lldp neighbors [detail]', 'show lldp neighbors', ['lldp run', 'show cdp neighbors']),
   c('Switching', 'power inline', 'if', 'Power over Ethernet on this port: auto (default), never, or static (always reserve the power).', 'power inline {auto|never|static} [max <milliwatts>]', 'power inline auto', ['show power inline']),
   c('Switching', 'show power inline', 'priv', 'PoE budget, used power and the powered device on every port.', 'show power inline [<interface>]', 'show power inline', ['power inline'], 'Module   Available     Used     Remaining\n1            390.0       45.4       344.6\nGi1/0/5   auto   on         30.0    AIR-AP2802I         4     30.0'),
+  c('Switching', 'vtp mode', 'config', 'Server and client share one VLAN list, transparent keeps its own.', 'vtp mode {server|client|transparent}', 'vtp mode client', ['vtp domain', 'show vtp status']),
+  c('Switching', 'vtp domain', 'config', 'Name of the VTP domain. It must be the same on all switches (capital letters count).', 'vtp domain <name>', 'vtp domain SHALA', ['vtp mode', 'vtp password']),
+  c('Switching', 'vtp password', 'config', 'Password of the VTP domain.', 'vtp password <text>', 'vtp password Vtp123', ['show vtp status']),
+  c('Switching', 'show vtp status', 'priv', 'Mode, domain and configuration revision. The switch with the highest revision wins.', 'show vtp status', 'show vtp status', ['vtp mode']),
   // ---------------- STP & EtherChannel
   c('STP & EtherChannel', 'spanning-tree vlan root', 'config', 'Make this switch the root (primary) or backup root (secondary) for VLANs.', 'spanning-tree vlan <list> root {primary|secondary}', 'spanning-tree vlan 1 root primary', ['show spanning-tree']),
   c('STP & EtherChannel', 'spanning-tree vlan priority', 'config', 'Set the bridge priority (multiple of 4096) - lower wins.', 'spanning-tree vlan <list> priority <0-61440>', 'spanning-tree vlan 1 priority 4096', ['show spanning-tree']),
@@ -98,6 +109,8 @@ export const COMMAND_REF = [
   c('STP & EtherChannel', 'show spanning-tree', 'priv', 'Show root bridge, port roles and states.', 'show spanning-tree [vlan <id>]', 'show spanning-tree vlan 1', ['spanning-tree vlan root']),
   c('STP & EtherChannel', 'channel-group', 'if', 'Add a port to an EtherChannel (LACP active/passive, PAgP desirable/auto, or on).', 'channel-group <n> mode {active|passive|on|desirable|auto}', 'channel-group 1 mode active', ['show etherchannel summary']),
   c('STP & EtherChannel', 'show etherchannel summary', 'priv', 'Show port-channels and member port status.', 'show etherchannel summary', 'show etherchannel summary', ['channel-group']),
+  c('STP & EtherChannel', 'spanning-tree guard', 'if', 'root: the port never becomes the way to the root bridge. loop: the port stays blocked when no more BPDUs come.', 'spanning-tree guard {root|loop|none}', 'spanning-tree guard root', ['show spanning-tree inconsistentports', 'spanning-tree bpduguard']),
+  c('STP & EtherChannel', 'show spanning-tree inconsistentports', 'priv', 'Ports that root guard, loop guard or a native VLAN mismatch has blocked.', 'show spanning-tree inconsistentports', 'show spanning-tree inconsistentports', ['spanning-tree guard']),
   // ---------------- Routing
   c('Routing', 'ip route', 'config', 'Add a static route (optionally with administrative distance for a floating route).', 'ip route <network> <mask> {<next-hop>|<interface>} [distance]', 'ip route 192.168.2.0 255.255.255.0 10.0.0.2', ['show ip route']),
   c('Routing', 'ip route 0.0.0.0 0.0.0.0', 'config', 'Default route - used when nothing more specific matches.', 'ip route 0.0.0.0 0.0.0.0 <next-hop>', 'ip route 0.0.0.0 0.0.0.0 203.0.113.1', ['show ip route']),
@@ -110,6 +123,10 @@ export const COMMAND_REF = [
   c('Routing', 'track interface', 'config', 'Tracked object: watches the line protocol or the IP state of an interface.', 'track <1-1000> interface <if> {line-protocol|ip routing}', 'track 1 interface g0/1 line-protocol', ['show track', 'vrrp', 'standby track']),
   c('Routing', 'show vrrp brief', 'priv', 'VRRP groups with priority, state (Master or Backup), master address and group address.', 'show vrrp [brief]', 'show vrrp brief', ['vrrp'], 'Interface          Grp Pri Time  Own Pre State   Master addr     Group addr\nGi0/0              1   120 3531       Y  Master  192.168.1.2     192.168.1.1'),
   c('Routing', 'show track', 'priv', 'State of the tracked objects and who uses them.', 'show track [<number>]', 'show track', ['track interface']),
+  c('Routing', 'ip prefix-list', 'config', 'A list of networks for route-maps. le and ge allow more mask lengths.', 'ip prefix-list <name> [seq <n>] {permit|deny} <network/len> [ge <n>] [le <n>]', 'ip prefix-list LAN seq 5 permit 10.0.0.0/8 le 24', ['route-map', 'show ip prefix-list']),
+  c('Routing', 'route-map', 'config', 'Rules for redistributed or BGP routes: match a list, set a metric. The end is an invisible deny.', 'route-map <name> {permit|deny} <number>', 'route-map FILTER permit 10\n match ip address prefix-list LAN\n set metric 50', ['ip prefix-list', 'redistribute (OSPF)']),
+  c('Routing', 'show route-map', 'priv', 'All route-maps with their match and set lines.', 'show route-map [<name>]', 'show route-map', ['route-map']),
+  c('Routing', 'show ip prefix-list', 'priv', 'All prefix lists.', 'show ip prefix-list', 'show ip prefix-list', ['ip prefix-list']),
   // ---------------- OSPF
   c('OSPF', 'router ospf', 'config', 'Start an OSPF process (the number is local only).', 'router ospf <process-id>', 'router ospf 1', ['network', 'show ip ospf neighbor'], 'R1(config-router)#'),
   c('OSPF', 'network (OSPF)', 'router', 'Enable OSPF on interfaces inside a range (wildcard mask) and choose the area.', 'network <ip> <wildcard> area <id>', 'network 192.168.1.0 0.0.0.255 area 0', ['router ospf']),
@@ -125,6 +142,15 @@ export const COMMAND_REF = [
   c('OSPF', 'show ip protocols', 'priv', 'Routing protocol settings: router ID, networks, passive interfaces.', 'show ip protocols', 'show ip protocols', ['show ip ospf neighbor']),
   c('OSPF', 'show ip ospf interface', 'priv', 'All OSPF details of an interface: area, network type, cost, DR, Hello and Dead timers.', 'show ip ospf interface [<interface>]', 'show ip ospf interface', ['ip ospf hello-interval', 'show ip ospf neighbor']),
   c('OSPF', 'ip ospf hello-interval', 'if', 'Seconds between Hello packets. Must be the same on both neighbours.', 'ip ospf hello-interval <seconds>', 'ip ospf hello-interval 5', ['show ip ospf interface']),
+  c('OSPF', 'area stub', 'router', 'Make an area a stub area (all routers of the area need it). With no-summary on the ABR it is totally stubby: only a default route is left.', 'area <id> stub [no-summary]', 'area 2 stub no-summary', ['area nssa', 'show ip ospf']),
+  c('OSPF', 'area nssa', 'router', 'A stub area that may have its own ASBR (routes with code N1 or N2).', 'area <id> nssa [no-summary] [default-information-originate]', 'area 2 nssa', ['area stub']),
+  c('OSPF', 'area range', 'router', 'On the ABR: advertise one summary route for the networks of an area.', 'area <id> range <network> <mask>', 'area 1 range 172.16.0.0 255.255.252.0', ['summary-address']),
+  c('OSPF', 'summary-address', 'router', 'On the ASBR: one summary for external routes.', 'summary-address <network> <mask>', 'summary-address 10.50.0.0 255.255.0.0', ['area range', 'redistribute (OSPF)']),
+  c('OSPF', 'area virtual-link', 'router', 'Connect an area to area 0 through another area. Use the router ID of the other ABR.', 'area <transit-area> virtual-link <router-id>', 'area 1 virtual-link 3.3.3.3', ['show ip ospf virtual-links']),
+  c('OSPF', 'area authentication', 'router', 'Switch on OSPF authentication for all ports of an area.', 'area <id> authentication [message-digest]', 'area 0 authentication message-digest', ['ip ospf message-digest-key']),
+  c('OSPF', 'ip ospf message-digest-key', 'if', 'The MD5 key of this port. Number and text must match the neighbour.', 'ip ospf message-digest-key <number> md5 <key>', 'ip ospf message-digest-key 1 md5 OspfKey9', ['area authentication']),
+  c('OSPF', 'redistribute (OSPF)', 'router', 'Take routes of another protocol into OSPF (type E2, metric 20).', 'redistribute {static|connected|rip|eigrp <as>|bgp <as>} [subnets] [metric <n>] [metric-type 1|2] [route-map <name>]', 'redistribute eigrp 100 subnets', ['route-map', 'summary-address']),
+  c('OSPF', 'show ip ospf virtual-links', 'priv', 'State of the virtual links, with the reason when one is down.', 'show ip ospf virtual-links', 'show ip ospf virtual-links', ['area virtual-link']),
   // ---------------- EIGRP
   c('EIGRP', 'router eigrp', 'config', 'Start EIGRP. The AS number must match on neighbours.', 'router eigrp <as-number>', 'router eigrp 100', ['network (EIGRP)', 'show ip eigrp neighbors'], 'R1(config-router)#'),
   c('EIGRP', 'network (EIGRP)', 'eigrp', 'Enable EIGRP on interfaces in a classful network, or in a range given by a wildcard mask.', 'network <ip> [<wildcard>]', 'network 10.0.12.0 0.0.0.3', ['router eigrp']),
@@ -137,6 +163,8 @@ export const COMMAND_REF = [
   c('EIGRP', 'show ip eigrp topology', 'priv', 'Successors, feasible successors, feasible distance (FD) and reported distance.', 'show ip eigrp topology', 'show ip eigrp topology', ['show ip route eigrp'], 'P 192.168.2.0/24, 1 successors, FD is 3072\n        via 10.0.12.2 (3072/2816), GigabitEthernet0/1'),
   c('EIGRP', 'show ip eigrp interfaces', 'priv', 'Interfaces running EIGRP and their peer count.', 'show ip eigrp interfaces', 'show ip eigrp interfaces', ['show ip eigrp neighbors']),
   c('EIGRP', 'show ip route eigrp', 'priv', 'Only the EIGRP (D) routes, AD 90.', 'show ip route eigrp', 'show ip route eigrp', ['show ip route']),
+  c('EIGRP', 'redistribute (EIGRP)', 'eigrp', 'Take routes of another protocol into EIGRP (D EX, AD 170). A metric is needed: bandwidth, delay, reliability, load, MTU.', 'redistribute {static|connected|rip|ospf <id>|bgp <as>} metric <bw> <delay> <rel> <load> <mtu>', 'redistribute ospf 1 metric 10000 100 255 1 1500', ['route-map', 'show ip protocols']),
+  c('EIGRP', 'ip summary-address eigrp', 'if', 'Send one summary route out of this port.', 'ip summary-address eigrp <as> <network> <mask>', 'ip summary-address eigrp 100 192.168.0.0 255.255.252.0', ['show ip route eigrp']),
   // ---------------- RIP
   c('RIP', 'router rip', 'config', 'Start RIP (distance vector, hop count metric, AD 120). Common in Packet Tracer labs.', 'router rip', 'router rip', ['version', 'network (RIP)', 'show ip rip database']),
   c('RIP', 'version', 'rip', 'RIP version. Without it IOS sends v1 and accepts v1 and v2; "version 2" sends and accepts only v2 (with subnet masks, VLSM).', 'version {1|2}', 'version 2', ['router rip', 'show ip protocols']),
@@ -146,6 +174,26 @@ export const COMMAND_REF = [
   c('RIP', 'default-information originate (RIP)', 'rip', 'Advertise a default route (0.0.0.0/0) to the other RIP routers; they install it as R*.', 'default-information originate', 'default-information originate', ['ip route']),
   c('RIP', 'show ip rip database', 'priv', 'Routes RIP knows: directly connected subnets and learned routes with hop count and next hop.', 'show ip rip database', 'show ip rip database', ['show ip route rip']),
   c('RIP', 'show ip route rip', 'priv', 'Only the RIP (R) routes: [120/hops].', 'show ip route rip', 'show ip route rip', ['show ip route']),
+  c('RIP', 'redistribute (RIP)', 'rip', 'Take routes of another protocol into RIP. The metric is the hop count.', 'redistribute {static|connected|ospf <id>|eigrp <as>} metric <hops>', 'redistribute ospf 1 metric 3', ['route-map']),
+  c('VPN', 'interface tunnel', 'config', 'Create a tunnel port (GRE by default).', 'interface tunnel <number>', 'interface tunnel 0', ['tunnel source', 'tunnel destination']),
+  c('VPN', 'tunnel source', 'tunnel', 'Own public port or address of the tunnel.', 'tunnel source {<if>|<ip>}', 'tunnel source g0/0', ['tunnel destination']),
+  c('VPN', 'tunnel destination', 'tunnel', 'Public address of the other router.', 'tunnel destination <ip>', 'tunnel destination 203.0.113.6', ['tunnel source', 'keepalive']),
+  c('VPN', 'keepalive', 'tunnel', 'Ask the other side regularly. Without an answer the tunnel goes down.', 'keepalive <seconds> <tries>', 'keepalive 5 4', ['tunnel destination']),
+  c('VPN', 'crypto isakmp policy', 'config', 'Phase 1 settings: encryption, hash, authentication, group. They must match the other router.', 'crypto isakmp policy <number>', 'crypto isakmp policy 10\n encryption aes 256\n hash sha256\n authentication pre-share\n group 14', ['crypto isakmp key', 'show crypto isakmp sa']),
+  c('VPN', 'crypto isakmp key', 'config', 'Shared key for the router with this address.', 'crypto isakmp key <key> address <peer>', 'crypto isakmp key Vpn#2027 address 203.0.113.6', ['crypto isakmp policy']),
+  c('VPN', 'crypto ipsec transform-set', 'config', 'Phase 2: how the data is encrypted and checked.', 'crypto ipsec transform-set <name> <encryption> <hash>', 'crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac', ['crypto map']),
+  c('VPN', 'crypto map', 'config', 'Puts peer, transform set and access list together.', 'crypto map <name> <number> ipsec-isakmp', 'crypto map CMAP 10 ipsec-isakmp\n set peer 203.0.113.6\n match address 110', ['crypto map (interface)', 'show crypto map']),
+  c('VPN', 'crypto map (interface)', 'if', 'Switch the crypto map on. It belongs on the outside port.', 'crypto map <name>', 'crypto map CMAP', ['crypto map']),
+  c('VPN', 'show crypto isakmp sa', 'priv', 'Phase 1. QM_IDLE is good. PacketShala adds the reason when the VPN does not come up.', 'show crypto isakmp sa', 'show crypto isakmp sa', ['show crypto ipsec sa']),
+  c('VPN', 'show crypto ipsec sa', 'priv', 'Phase 2 with counters for encrypted and decrypted packets.', 'show crypto ipsec sa', 'show crypto ipsec sa', ['show crypto isakmp sa', 'clear crypto sa']),
+  c('VPN', 'clear crypto sa', 'priv', 'Delete the IPsec connections, so that the next packet builds them again.', 'clear crypto sa', 'clear crypto sa', ['show crypto ipsec sa']),
+  c('BGP', 'router bgp', 'config', 'Start BGP with the own AS number.', 'router bgp <as-number>', 'router bgp 65001', ['neighbor remote-as']),
+  c('BGP', 'neighbor remote-as', 'bgp', 'A BGP neighbour and its AS. The same AS = iBGP, another AS = eBGP.', 'neighbor <ip> remote-as <as>', 'neighbor 203.0.113.1 remote-as 100', ['show ip bgp summary']),
+  c('BGP', 'network (BGP)', 'bgp', 'Advertise a network. Exactly this network and mask must be in the routing table.', 'network <network> mask <mask>', 'network 198.51.100.0 mask 255.255.255.0', ['show ip bgp']),
+  c('BGP', 'neighbor update-source', 'bgp', 'Use a loopback as the own address of the session (iBGP).', 'neighbor <ip> update-source <if>', 'neighbor 203.0.113.1 remote-as 65001\nneighbor 203.0.113.1 update-source lo0', ['neighbor next-hop-self']),
+  c('BGP', 'neighbor next-hop-self', 'bgp', 'Tell iBGP neighbours to send traffic to this router.', 'neighbor <ip> next-hop-self', 'neighbor 203.0.113.1 remote-as 65001\nneighbor 203.0.113.1 next-hop-self', ['neighbor update-source']),
+  c('BGP', 'show ip bgp summary', 'priv', 'All BGP neighbours. A number in the last column means Established.', 'show ip bgp summary', 'show ip bgp summary', ['neighbor remote-as']),
+  c('BGP', 'show ip bgp', 'priv', 'The BGP table: networks, next hops and AS paths.', 'show ip bgp [<ip>]', 'show ip bgp', ['show ip bgp summary']),
   // ---------------- IPv6
   c('IPv6', 'ipv6 unicast-routing', 'config', 'Let the router forward IPv6 packets and send Router Advertisements (needed for SLAAC and OSPFv3).', 'ipv6 unicast-routing', 'ipv6 unicast-routing', ['ipv6 address']),
   c('IPv6', 'ipv6 address', 'if', 'Give an interface an IPv6 address (a link-local FE80:: address is created automatically).', 'ipv6 address <addr>/<len> [eui-64] | <addr> link-local', 'ipv6 address 2001:db8:1::1/64', ['show ipv6 interface brief']),
@@ -165,6 +213,15 @@ export const COMMAND_REF = [
   c('IPv6', 'show ipv6 ospf neighbor', 'priv', 'OSPFv3 neighbours.', 'show ipv6 ospf neighbor', 'show ipv6 ospf neighbor', ['ipv6 ospf area']),
   c('IPv6', 'ping (IPv6)', 'priv', 'Ping an IPv6 address.', 'ping [ipv6] <ipv6-address>', 'ping 2001:db8:1::1', ['traceroute']),
   c('IPv6', 'show ipv6 protocols', 'priv', 'Running IPv6 routing protocols, router ID and interfaces.', 'show ipv6 protocols', 'show ipv6 protocols', ['ipv6 router ospf']),
+  c('IPv6', 'ipv6 access-list', 'config', 'Named IPv6 access list. Networks are written with a prefix length, there are no wildcard masks.', 'ipv6 access-list <name>', 'ipv6 access-list GUESTS\n permit tcp any host 2001:db8:30::80 eq 80\n deny ipv6 any 2001:db8:30::/64\n permit ipv6 any any', ['ipv6 traffic-filter', 'show ipv6 access-list']),
+  c('IPv6', 'ipv6 traffic-filter', 'if', 'Put an IPv6 access list on a port.', 'ipv6 traffic-filter <name> {in|out}', 'ipv6 traffic-filter GUESTS in', ['ipv6 access-list']),
+  c('IPv6', 'show ipv6 access-list', 'priv', 'IPv6 access lists with line numbers and hits.', 'show ipv6 access-list [<name>]', 'show ipv6 access-list', ['ipv6 access-list']),
+  c('IPv6', 'ipv6 dhcp pool', 'config', 'DHCPv6 pool. With "address prefix" it gives addresses (stateful), without it only DNS and domain name (stateless).', 'ipv6 dhcp pool <name>', 'ipv6 dhcp pool OFFICE\n address prefix 2001:db8:1::/64\n dns-server 2001:db8:30::53', ['ipv6 dhcp server', 'show ipv6 dhcp binding']),
+  c('IPv6', 'ipv6 dhcp server', 'if', 'Answer DHCPv6 requests on this port with a pool.', 'ipv6 dhcp server <pool>', 'ipv6 dhcp server OFFICE', ['ipv6 dhcp pool', 'ipv6 nd managed-config-flag']),
+  c('IPv6', 'ipv6 dhcp relay destination', 'if', 'Send DHCPv6 requests to a server in another network (like ip helper-address).', 'ipv6 dhcp relay destination <ipv6>', 'ipv6 dhcp relay destination 2001:db8:12::2', ['ipv6 dhcp server']),
+  c('IPv6', 'ipv6 nd managed-config-flag', 'if', 'M flag: clients get their address from DHCPv6.', 'ipv6 nd managed-config-flag', 'ipv6 nd managed-config-flag', ['ipv6 nd other-config-flag']),
+  c('IPv6', 'ipv6 nd other-config-flag', 'if', 'O flag: address with SLAAC, DNS and domain name from DHCPv6.', 'ipv6 nd other-config-flag', 'ipv6 nd other-config-flag', ['ipv6 nd managed-config-flag']),
+  c('IPv6', 'show ipv6 dhcp binding', 'priv', 'Which client has which address (stateful only).', 'show ipv6 dhcp binding', 'show ipv6 dhcp binding', ['ipv6 dhcp pool']),
   // ---------------- IP services
   c('IP Services', 'ip dhcp pool', 'config', 'Create a DHCP pool on the router.', 'ip dhcp pool <name>', 'ip dhcp pool LAN', ['network (DHCP)', 'default-router', 'show ip dhcp binding'], 'R1(dhcp-config)#'),
   c('IP Services', 'network (DHCP)', 'dhcp', 'Subnet the pool hands out.', 'network <network> <mask>', 'network 192.168.1.0 255.255.255.0', ['ip dhcp pool']),
@@ -187,6 +244,7 @@ export const COMMAND_REF = [
   c('NAT', 'ip nat pool', 'config', 'Pool of public addresses for dynamic NAT.', 'ip nat pool <name> <start> <end> netmask <mask>', 'ip nat pool PUB 203.0.113.10 203.0.113.20 netmask 255.255.255.0', ['ip nat inside source list']),
   c('NAT', 'show ip nat translations', 'priv', 'Current NAT/PAT translation table.', 'show ip nat translations', 'show ip nat translations', ['clear ip nat translation *'], 'Pro Inside global        Inside local          Outside local      Outside global\nicmp 203.0.113.2:1024  192.168.1.10:1        8.8.8.8:1          8.8.8.8:1'),
   c('NAT', 'clear ip nat translation *', 'priv', 'Remove dynamic NAT translations.', 'clear ip nat translation *', 'clear ip nat translation *', ['show ip nat translations']),
+  c('NAT', 'ip nat inside source static tcp', 'config', 'Port forwarding: publish one port of an inside server. First inside address and port, then outside address and port.', 'ip nat inside source static {tcp|udp} <inside-ip> <port> {<outside-ip>|interface <if>} <port>', 'ip nat inside source static tcp 192.168.1.30 80 interface g0/0 8080', ['show ip nat translations']),
   // ---------------- Security
   c('Security', 'security passwords min-length', 'config', 'Refuse new passwords shorter than this (enable, line and username passwords).', 'security passwords min-length <0-16>', 'security passwords min-length 8', ['enable secret']),
   c('Security', 'login block-for', 'config', 'After too many failed Telnet / SSH logins in a time window, refuse logins for a while (quiet mode).', 'login block-for <seconds> attempts <n> within <seconds>', 'login block-for 120 attempts 3 within 60', ['show login']),
@@ -228,6 +286,7 @@ export const COMMAND_REF = [
   c('Security', 'ipv6 nd raguard policy', 'config', 'RA guard policy for a switchport: is a host or a router connected?', 'ipv6 nd raguard policy <name>', 'ipv6 nd raguard policy HOSTS', ['device-role', 'ipv6 nd raguard'], 'SW1(config-nd-raguard)#'),
   c('Security', 'device-role', 'raguard', 'What is connected to a switchport with this policy. Only the role router may send router advertisements.', 'device-role {host|router|switch|monitor}', 'device-role host', ['ipv6 nd raguard policy']),
   c('Security', 'show ipv6 nd raguard policy', 'priv', 'RA guard policies and every switchport that uses them.', 'show ipv6 nd raguard policy [<name>]', 'show ipv6 nd raguard policy', ['ipv6 nd raguard policy']),
+  c('Security', 'ipv6 access-class', 'line', 'Allow SSH and Telnet over IPv6 only from the addresses of an IPv6 access list.', 'ipv6 access-class <name> in', 'ipv6 access-class ADMIN in', ['access-class', 'ipv6 access-list']),
   // ---------------- ACL
   c('ACL', 'access-list (standard)', 'config', 'Numbered standard ACL (1-99): matches source only.', 'access-list <1-99> {permit|deny} {<ip> <wildcard>|host <ip>|any}', 'access-list 10 deny host 192.168.1.20', ['ip access-group']),
   c('ACL', 'access-list (extended)', 'config', 'Numbered extended ACL (100-199): protocol, source, destination, port.', 'access-list <100-199> {permit|deny} <proto> <src> <dst> [eq <port>]', 'access-list 110 permit tcp any host 192.168.2.100 eq 80', ['ip access-group']),
@@ -266,6 +325,7 @@ export const COMMAND_REF = [
   c('Management', 'configure replace', 'priv', 'Go back to exactly the configuration in a file, without a restart ("copy" would only merge it).', 'configure replace flash:<file>', 'copy running-config flash:good.cfg\nconfigure replace flash:good.cfg', ['copy running-config flash:']),
   c('Management', 'clock set', 'priv', 'Set the device clock manually.', 'clock set <hh:mm:ss> <day> <month> <year>', 'clock set 10:00:00 1 Jan 2025', ['ntp server'], undefined, true),
   c('Management', 'show clock', 'priv', 'Show the current time.', 'show clock', 'show clock', ['ntp server']),
+  c('Management', 'monitor session', 'config', 'SPAN: copy the traffic of a port to another port, where a sniffer is connected.', 'monitor session <n> {source|destination} interface <if>', 'monitor session 1 source interface fa0/1\nmonitor session 1 destination interface fa0/24', ['show monitor'], undefined, true),
 ];
 
 export type CommandEntry = (typeof COMMAND_REF)[number];

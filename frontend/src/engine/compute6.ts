@@ -1,18 +1,19 @@
 // IPv6 operational state: interface addresses (manual, EUI-64, link-local,
 // SLAAC from router advertisements), IPv6 routing tables (connected, local,
 // static, OSPFv3) and OSPFv3 adjacencies. Cached per topology revision.
-import type { Device, Iface, Ospf6Process, Topology } from './types';
+import type { Device, Iface, Ospf6Process, Packet, Topology } from './types';
+import { checkAcl6 } from './acl6';
 import { getState, type DerivedState } from './compute';
 import { findIface, isHostType, isL3Iface, shortIfName } from './devices';
 import { ipToInt } from './ip';
-import { key, l2Flood, type L2Hop } from './l2';
+import { key, l2Flood, l3Peers, type L2Hop } from './l2';
 import { eui64, fmt6, inPrefix6, isLinkLocal, linkLocalFor, parse6, parseCidr6, prefix6 } from './ip6';
 
 export interface Addr6 {
   addr: bigint;
   len: number;
   type: 'global' | 'link-local';
-  origin: 'manual' | 'eui-64' | 'slaac' | 'auto';
+  origin: 'manual' | 'eui-64' | 'slaac' | 'auto' | 'dhcp';
 }
 export interface NH6 {
   ip?: bigint;
@@ -57,6 +58,19 @@ export interface Ospf6Dev {
   nbrs: Ospf6Nbr[];
   problems: string[];
 }
+/** what a host learned with DHCPv6 */
+export interface Lease6 {
+  host: string;
+  iface: string;
+  ll: bigint;
+  addr?: bigint; // only stateful DHCPv6 ("ipv6 nd managed-config-flag")
+  server: string; // device id
+  serverIface: string;
+  pool: string;
+  relay?: string; // device id of the relay agent
+  dns: string[];
+  domain?: string;
+}
 export interface State6 {
   rev: number;
   addrs: Map<string, Addr6[]>; // dev|iface
@@ -64,6 +78,8 @@ export interface State6 {
   ospf: Map<string, Ospf6Dev>;
   gw: Map<string, { ip: bigint; iface: string; from: 'static' | 'ra'; router?: string }>;
   slaacFail: Map<string, string>; // host -> why SLAAC found nothing
+  dhcp: Map<string, Lease6>; // host -> DHCPv6 lease
+  dhcpFail: Map<string, string>;
 }
 
 const cache = new WeakMap<Topology, State6>();
@@ -137,7 +153,7 @@ export function parseIfAddr(line: string, mac: string): Addr6 | null {
 
 function computeState6(topo: Topology): State6 {
   const st = getState(topo);
-  const s6: State6 = { rev: topo.rev, addrs: new Map(), routes: new Map(), ospf: new Map(), gw: new Map(), slaacFail: new Map() };
+  const s6: State6 = { rev: topo.rev, addrs: new Map(), routes: new Map(), ospf: new Map(), gw: new Map(), slaacFail: new Map(), dhcp: new Map(), dhcpFail: new Map() };
   const devs = Object.values(topo.devices);
 
   // 1. manual / EUI-64 / link-local addresses
@@ -161,6 +177,7 @@ function computeState6(topo: Topology): State6 {
   }
 
   // 2. SLAAC from router advertisements (hosts in auto mode, router "ipv6 address autoconfig")
+  const wait: Wait6[] = [];
   for (const d of devs) {
     for (const i of d.interfaces) {
       const auto = isHostType(d.type) ? d.host?.ipv6Mode === 'auto' && hostNic6(d)?.name === i.name : !!i.ipv6Autoconfig && v6Enabled(d, i);
@@ -175,7 +192,8 @@ function computeState6(topo: Topology): State6 {
         continue;
       }
       const list = s6.addrs.get(key(d.id, i.name))!;
-      for (const p of ra.prefixes) list.push({ addr: p | eui64(macFor(d, i)), len: 64, type: 'global', origin: 'slaac' });
+      if (isHostType(d.type) && (ra.iface.ndManaged || ra.iface.ndOther)) wait.push({ d, i, ra });
+      if (!ra.iface.ndNoAuto) for (const p of ra.prefixes) list.push({ addr: p | eui64(macFor(d, i)), len: 64, type: 'global', origin: 'slaac' });
       if (isHostType(d.type)) s6.gw.set(d.id, { ip: ra.ll, iface: i.name, from: 'ra', router: ra.router });
     }
   }
@@ -195,8 +213,128 @@ function computeState6(topo: Topology): State6 {
     s6.routes.set(d.id, baseRoutes(d, st, s6, o ? ospfRoutes.get(d.id) || [] : []));
   }
   ospfRoutes.clear();
+  // 4. DHCPv6 after the routes are known: a relay agent needs them to reach the server
+  for (const w of wait) dhcp6(topo, st, s6, w);
   return s6;
 }
+
+interface RouterAdvert {
+  prefixes: bigint[];
+  ll: bigint;
+  router: string;
+  dev: Device;
+  iface: Iface;
+}
+interface Wait6 {
+  d: Device;
+  i: Iface;
+  ra: RouterAdvert;
+}
+
+const owns6 = (st: DerivedState, s6: State6, d: Device, ip: bigint) => d.interfaces.some((i) => upAt(st, d, i) && addrsOf(s6, d, i.name).some((a) => a.addr === ip));
+
+/** follow the IPv6 routes of the routers from one device to an address */
+export function path6(topo: Topology, st: DerivedState, s6: State6, from: Device, dst: bigint): { dev: Device; inIf?: Iface; outIf?: Iface } | { error: string } {
+  let d = from;
+  let inIf: Iface | undefined;
+  let outIf: Iface | undefined;
+  for (let n = 0; n < 20; n++) {
+    if (owns6(st, s6, d, dst)) return { dev: d, inIf, outIf };
+    if (!forwards6(d)) return { error: `${d.name} does not route IPv6` };
+    const routes = s6.routes.get(d.id) || [];
+    let r = lpm6(routes, dst);
+    let nh = r?.nh[0];
+    let hop = r && r.code !== 'C' && nh?.ip !== undefined ? nh.ip : dst;
+    for (let k = 0; k < 5 && r && nh && !nh.iface && nh.ip !== undefined; k++) {
+      r = lpm6(routes, nh.ip, r);
+      nh = r?.nh[0];
+      if (r && r.code !== 'C' && nh?.ip !== undefined) hop = nh.ip;
+    }
+    const e = nh?.iface ? findIface(d, nh.iface) : undefined;
+    if (!e || !upAt(st, d, e)) return { error: `${d.name} has no IPv6 route to ${fmt6(dst)}` };
+    outIf ??= e;
+    const p = l3Peers(topo, st, d.id, e).find((x) => {
+      const xd = topo.devices[x.device];
+      return addrsOf(s6, xd, x.iface).some((a) => a.addr === hop);
+    });
+    if (!p) return { error: `${d.name}: no device answers for ${fmt6(hop)} on ${shortIfName(e.name)}` };
+    d = topo.devices[p.device];
+    inIf = findIface(d, p.iface);
+  }
+  return { error: 'IPv6 routing loop' };
+}
+
+/** the interface part of an address given by the server: it looks random but is always the same for one host */
+function leaseId(mac: string, pool: string): bigint {
+  let h = 0xcbf29ce484222325n;
+  for (const ch of `${mac}|${pool}`) h = ((h ^ BigInt(ch.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return h;
+}
+
+/** DHCPv6: stateful (M flag) gives an address and DNS, stateless (O flag) only DNS */
+function dhcp6(topo: Topology, st: DerivedState, s6: State6, w: Wait6) {
+  const { d, i, ra } = w;
+  const ll = linkLocalOf(s6, d, i.name)!;
+  const stateful = !!ra.iface.ndManaged;
+  const fail = (t: string) => void s6.dhcpFail.set(d.id, t);
+  const ask: Packet = { src: fmt6(ll), dst: 'FF02::1:2', proto: 'udp', sport: 546, dport: 547, ttl: 1, v6: true };
+  let server: Device | undefined;
+  let sif: Iface | undefined;
+  let relay: Device | undefined;
+  for (const e of l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' }).endpoints) {
+    const rd = topo.devices[e.device];
+    const ri = rd && findIface(rd, e.iface);
+    if (!ri || !upAt(st, rd, ri) || !(ri.dhcp6Server || ri.dhcp6Relay) || !forwards6(rd)) continue;
+    const acl = checkAcl6(rd, ri.acl6In, ask, false);
+    if (acl && !acl.permit) {
+      fail(`${rd.name}: the IPv6 ACL ${ri.acl6In} on ${shortIfName(ri.name)} drops the DHCPv6 request (UDP 547): ${acl.text}`);
+      continue;
+    }
+    if (ri.dhcp6Server) {
+      [server, sif] = [rd, ri];
+      break;
+    }
+    const dst = parse6(ri.dhcp6Relay)!;
+    const go = path6(topo, st, s6, rd, dst);
+    if ('error' in go) {
+      fail(`DHCPv6 relay ${rd.name} cannot reach the server ${ri.dhcp6Relay}: ${go.error}`);
+      continue;
+    }
+    const inIf = go.inIf ?? go.dev.interfaces.find((x) => addrsOf(s6, go.dev, x.name).some((a) => a.addr === dst));
+    if (!inIf?.dhcp6Server) {
+      fail(`${go.dev.name} received the relayed request on ${inIf ? shortIfName(inIf.name) : 'an interface'} but "ipv6 dhcp server" is not configured there`);
+      continue;
+    }
+    const me = (go.outIf && globalsOf(s6, rd, go.outIf.name)[0]) || globalsOf(s6, rd, ri.name)[0];
+    const back = me ? path6(topo, st, s6, go.dev, me.addr) : { error: `${rd.name} has no global IPv6 address towards the server` };
+    if ('error' in back) {
+      fail(`the DHCPv6 reply does not come back to the relay ${rd.name}: ${back.error}`);
+      continue;
+    }
+    [server, sif, relay] = [go.dev, inIf, rd];
+    break;
+  }
+  if (!server || !sif) {
+    if (!s6.dhcpFail.has(d.id)) fail(`${ra.router} sets the ${stateful ? 'managed (M)' : 'other (O)'} flag, but no DHCPv6 server answers on this LAN ("ipv6 dhcp server POOL" or "ipv6 dhcp relay destination" on the interface)`);
+    return;
+  }
+  s6.dhcpFail.delete(d.id);
+  const pool = server.ios?.dhcp6Pools?.find((p) => p.name === sif.dhcp6Server);
+  if (!pool) return fail(`${server.name}: the DHCPv6 pool "${sif.dhcp6Server}" does not exist`);
+  const lease: Lease6 = { host: d.id, iface: i.name, ll, server: server.id, serverIface: sif.name, pool: pool.name, relay: relay?.id, dns: pool.dns || [], domain: pool.domain };
+  if (stateful) {
+    const c = pool.prefix ? parseCidr6(pool.prefix) : null;
+    if (!c) return fail(`${server.name}: the DHCPv6 pool ${pool.name} has no "address prefix", so it can only give DNS information (stateless)`);
+    if (!ra.prefixes.some((p) => inPrefix6(p, c.addr, c.len))) return fail(`${server.name}: the prefix ${pool.prefix} of pool ${pool.name} does not belong to this LAN (${ra.prefixes.map((p) => `${fmt6(p)}/64`).join(', ')})`);
+    const net = ra.prefixes.find((p) => inPrefix6(p, c.addr, c.len))!;
+    lease.addr = net | leaseId(i.mac, pool.name);
+    s6.addrs.get(key(d.id, i.name))!.push({ addr: lease.addr, len: 64, type: 'global', origin: 'dhcp' });
+  }
+  s6.dhcp.set(d.id, lease);
+}
+
+/** DNS servers a host learned over IPv6 */
+export const dns6Of = (topo: Topology, d: Device): string[] => getState6(topo).dhcp.get(d.id)?.dns || [];
 
 /** IPv6 RA guard: a router advertisement that enters a switch on a "device-role host" port is dropped */
 function raGuardBlocks(topo: Topology, path: L2Hop[]): string | null {
@@ -211,7 +349,7 @@ function raGuardBlocks(topo: Topology, path: L2Hop[]): string | null {
   return null;
 }
 
-function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Device, i: Iface, why: { text?: string } = {}): { prefixes: bigint[]; ll: bigint; router: string } | null {
+function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Device, i: Iface, why: { text?: string } = {}): RouterAdvert | null {
   if (i.kind === 'serial' || i.kind === 'loopback') return null;
   const fl = l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' });
   for (const e of fl.endpoints) {
@@ -227,7 +365,7 @@ function findRouterAdvert(topo: Topology, st: DerivedState, s6: State6, d: Devic
       why.text = guard;
       continue;
     }
-    return { prefixes: [...new Set(g.map((a) => prefix6(a.addr, 64)))], ll, router: rd.name };
+    return { prefixes: [...new Set(g.map((a) => prefix6(a.addr, 64)))], ll, router: rd.name, dev: rd, iface: ri };
   }
   return null;
 }

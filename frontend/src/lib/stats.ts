@@ -56,8 +56,11 @@ export function useStats() {
   const scores = topicScores(quizzes);
   const weak = scores.filter((s) => s.total >= 2 && s.pct < 60).sort((a, b) => a.pct - b.pct);
   const strong = scores.filter((s) => s.total >= 3 && s.pct >= 80).sort((a, b) => b.pct - a.pct);
-  // Overall CCNA readiness: 40% topics studied, 40% labs completed, 20% average quiz score
-  const progress = Math.round(40 * (topicsDone / ALL_TOPICS.length) + 40 * (labsDone / ALL_LABS.length) + 0.2 * quizAvg);
+  // Overall CCNA readiness: 40% topics studied, 40% labs completed, 20% average quiz score.
+  // Module 8 (advanced routing and VPN) goes further than CCNA, so it does not count here.
+  const examTopics = ALL_TOPICS.filter((t) => t.module.id !== 'm8');
+  const examLabs = ALL_LABS.filter((l) => !l.topic.startsWith('m8-'));
+  const progress = Math.round(40 * (examTopics.filter((t) => topics[t.id]?.completed).length / examTopics.length) + 40 * (examLabs.filter((l) => labs[l.id]?.status === 'completed').length / examLabs.length) + 0.2 * quizAvg);
   const currentModule = MODULES.find((m) => m.topics.some((t) => !topics[t.id]?.completed)) ?? MODULES[MODULES.length - 1];
   const nextTopic = currentModule.topics.find((t) => !topics[t.id]?.completed);
   const nextLab = ALL_LABS.find((l) => labs[l.id]?.status === 'in_progress') ?? ALL_LABS.find((l) => labs[l.id]?.status !== 'completed');

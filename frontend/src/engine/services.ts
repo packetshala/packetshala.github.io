@@ -6,6 +6,9 @@ import { findIface, isHostType, shortIfName } from './devices';
 import { inPrefix, intToIp, ipToInt, isIp, networkOf, broadcastOf, sameSubnet } from './ip';
 import { key, l2Flood, type L2Hop } from './l2';
 import { appRequest, deviceOwning } from './sim';
+import { appRequest6 } from './sim6';
+import { dns6Of, getState6, globalsOf } from './compute6';
+import { fmt6, isIp6, parse6 } from './ip6';
 
 export interface DhcpResult {
   ok: boolean;
@@ -270,12 +273,20 @@ export interface DnsQuery {
   reason?: string;
   steps: SimStep[];
 }
+/** the DNS server a device uses: its IPv4 setting, else the one it learned with DHCPv6 */
+export function dnsServerOf(topo: Topology, d: Device): string | undefined {
+  if (d.ios) return d.ios.nameServers[0];
+  if (d.host) return d.host.dns || dns6Of(topo, d)[0];
+  return d.wrouter?.dns;
+}
+const askDns = (topo: Topology, devId: string, srv: string) => (isIp6(srv) ? appRequest6(topo, devId, srv, 'udp', 53, 'DNS') : appRequest(topo, devId, srv, 'udp', 53, 'DNS'));
+
 /** nslookup / dig: ask one server for one record type */
 export function dnsQuery(topo: Topology, devId: string, name: string, type: DnsType, server?: string, depth = 0): DnsQuery {
   const d = topo.devices[devId];
-  const srv = server ?? (d.ios ? d.ios.nameServers[0] : d.host ? d.host.dns : d.wrouter?.dns);
+  const srv = server ?? dnsServerOf(topo, d);
   if (!srv) return { ok: false, records: [], reason: 'no DNS server configured', steps: [] };
-  const r = appRequest(topo, devId, srv, 'udp', 53, 'DNS');
+  const r = askDns(topo, devId, srv);
   if (!r.ok || !r.device) return { ok: false, server: srv, records: [], reason: `DNS request to ${srv} timed out (${r.reason})`, steps: r.steps };
   let records = dnsAnswer(r.device, name, type);
   const fwd = r.device.services?.dns.enabled ? r.device.host?.dns : undefined;
@@ -287,16 +298,14 @@ export function dnsQuery(topo: Topology, devId: string, name: string, type: DnsT
 export function dnsResolve(topo: Topology, devId: string, name: string, depth = 0): DnsResult {
   if (isIp(name)) return { ok: true, ip: name, steps: [] };
   const d = topo.devices[devId];
-  let dnsServer: string | undefined;
   if (d.ios) {
     const st = d.ios.hosts[name.toLowerCase()];
     if (st) return { ok: true, ip: st, steps: [] };
     if (!d.ios.domainLookup) return { ok: false, reason: `% Unrecognized host or address (ip domain-lookup is disabled)`, steps: [] };
-    dnsServer = d.ios.nameServers[0];
-  } else if (d.host) dnsServer = d.host.dns;
-  else if (d.wrouter) dnsServer = d.wrouter.dns;
+  }
+  const dnsServer = dnsServerOf(topo, d);
   if (!dnsServer) return { ok: false, reason: 'no DNS server configured', steps: [] };
-  const r = appRequest(topo, devId, dnsServer, 'udp', 53, 'DNS');
+  const r = askDns(topo, devId, dnsServer);
   if (!r.ok || !r.device) return { ok: false, server: dnsServer, reason: `DNS request to ${dnsServer} timed out (${r.reason})`, steps: r.steps };
   let ip = dnsLookupOnServer(topo, r.device, name, dnsServer);
   // DNS servers forward unknown names to their own DNS server (forwarder), like a real resolver
@@ -308,6 +317,12 @@ export function dnsResolve(topo: Topology, devId: string, name: string, depth = 
   return { ok: true, ip, server: dnsServer, steps: r.steps };
 }
 
+/** the IPv6 address of a name (AAAA record) */
+export function dnsResolve6(topo: Topology, devId: string, name: string): string | undefined {
+  return dnsQuery(topo, devId, name, 'AAAA').records.find((r) => r.type === 'AAAA')?.value;
+}
+const hasIp6 = (topo: Topology, devId: string) => topo.devices[devId].interfaces.some((i) => globalsOf(getState6(topo), topo.devices[devId], i.name).length > 0);
+
 // ---------------------------------------------------------------------------
 export interface HttpResult {
   ok: boolean;
@@ -318,12 +333,21 @@ export interface HttpResult {
 }
 
 export function httpGet(topo: Topology, devId: string, url: string): HttpResult {
-  const m = /^(https?):\/\/([^/:]+)(?::(\d+))?/i.exec(url.trim()) || /^()([^/:]+)(?::(\d+))?/.exec(url.trim());
+  const u = isIp6(url.trim()) ? `[${url.trim()}]` : url.trim();
+  const m = /^(https?):\/\/(\[[^\]]+\]|[^/:]+)(?::(\d+))?/i.exec(u) || /^()(\[[^\]]+\]|[^/:]+)(?::(\d+))?/.exec(u);
   if (!m) return { ok: false, reason: 'Invalid URL', steps: [] };
   const https = (m[1] || '').toLowerCase() === 'https';
-  const host = m[2];
+  const host = m[2].replace(/^\[|\]$/g, '');
   const port = m[3] ? Number(m[3]) : https ? 443 : 80;
-  const dns = dnsResolve(topo, devId, host);
+  const lit = isIp6(host);
+  const dns: DnsResult = lit ? { ok: true, ip: host, steps: [] } : dnsResolve(topo, devId, host);
+  const six = lit ? host : dns.ok ? undefined : dnsResolve6(topo, devId, host);
+  if (six) {
+    const r = isIp6(host) || hasIp6(topo, devId) ? appRequest6(topo, devId, six, 'tcp', port, https ? 'HTTPS' : 'HTTP') : { ok: false, reason: 'the name has only an IPv6 address and this device has no IPv6', steps: [], device: undefined };
+    const ip = fmt6(parse6(six)!);
+    if (!r.ok || !r.device) return { ok: false, reason: `Request timeout / connection failed: ${r.reason}`, steps: r.steps, ip };
+    return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps: r.steps, ip };
+  }
   if (!dns.ok) return { ok: false, reason: `Cannot resolve ${host}: ${dns.reason}`, steps: dns.steps };
   const r = appRequest(topo, devId, dns.ip!, 'tcp', port, https ? 'HTTPS' : 'HTTP');
   const steps = [...dns.steps, ...r.steps];

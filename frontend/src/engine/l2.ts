@@ -313,6 +313,28 @@ function portSecurityOk(topo: Topology, d: Device, ifc: Iface, opts: FloodOpts):
   return false;
 }
 
+/**
+ * The layer-3 interfaces on the other side of an interface (routing protocol neighbours):
+ * the far end of a serial line or tunnel, or everybody in the same broadcast domain.
+ */
+export function l3Peers(topo: Topology, st: DerivedState, dev: string, i: Iface): { device: string; iface: string }[] {
+  const k = key(dev, i.name);
+  if (i.kind === 'tunnel') {
+    const p = st.tunnels.get(k)?.peer;
+    return p ? [p] : [];
+  }
+  const old = st.segs.get(k);
+  if (old) return old;
+  let r: { device: string; iface: string }[];
+  if (i.kind === 'serial') {
+    const l = linksAt(st, dev, i.name)[0];
+    const e = l && otherEnd(l, dev, i.name);
+    r = e && topo.devices[e.device] ? [{ device: e.device, iface: e.iface }] : [];
+  } else r = l2Flood(topo, st, dev, i.name, { srcMac: i.mac, kind: 'ospf' }).endpoints.map((e) => ({ device: e.device, iface: e.iface }));
+  st.segs.set(k, r);
+  return r;
+}
+
 /** learn a MAC along a unicast path (reply direction) */
 export function learnAlongPath(topo: Topology, st: DerivedState, path: L2Hop[], mac: string) {
   for (const h of path) {

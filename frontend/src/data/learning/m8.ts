@@ -1,0 +1,695 @@
+import type { Module } from '../types';
+
+// Advanced routing and VPN. These topics go further than CCNA and are not part of the mock exams.
+export const m8: Module = {
+  id: 'm8',
+  num: 8,
+  title: 'Advanced routing and VPN (beyond CCNA)',
+  weight: 'extra',
+  intro: 'For everybody who wants more than the exam: OSPF with several areas, redistribution, BGP, GRE and IPsec tunnels, IPv6 access lists, DHCPv6, root guard, VTP and port forwarding. You can build all of it in PacketShala. The questions of this module are not part of the CCNA mock exams.',
+  topics: [
+    {
+      id: 'm8-areas',
+      title: 'OSPF with several areas',
+      en: `In one area every router knows every link. In a big network that costs memory and CPU, and one bad cable makes all routers calculate again. **Areas** cut the network into parts.
+
+**Rules**
+- Area **0** is the backbone. Every other area must touch area 0.
+- A router with ports in two areas is an **ABR** (area border router). It tells one area about the networks of the other, but not about the single links.
+- A router that brings in routes from outside OSPF is an **ASBR**.
+- Both ends of a cable must be in the **same** area.
+
+**Codes in the routing table**
+
+| Code | Meaning |
+|---|---|
+| O | inside the own area |
+| O IA | from another area (inter area) |
+| O E1 / O E2 | from outside OSPF. E2 keeps its metric, E1 adds the way to the ASBR |
+
+OSPF always prefers O, then O IA, then E1, then E2, even if the cost is higher.
+
+**LSA types** (what is in the database)
+
+| Type | Made by | Says |
+|---|---|---|
+| 1 Router | every router | my links in this area |
+| 2 Network | the DR | who is on this Ethernet |
+| 3 Summary | ABR | networks of other areas |
+| 4 ASBR summary | ABR | where the ASBR is |
+| 5 External | ASBR | networks from outside OSPF |
+| 7 NSSA external | ASBR in an NSSA | the same inside an NSSA |
+
+**Summary routes**: only the ABR (or the ASBR for external routes) can make one route out of many.
+\`\`\`
+router ospf 1
+ area 1 range 172.16.0.0 255.255.252.0
+ summary-address 10.50.0.0 255.255.0.0
+\`\`\`
+The first line is for networks of area 1, the second for external routes on the ASBR. The router also puts a route to **Null0** into its own table, so packets for missing subnets do not go in circles.`,
+      hi: `Bada network ho to use **areas** mein baant dete hain, taaki har router ko sab kuch calculate na karna pade.
+
+- **Area 0** backbone hai. Har doosra area usse juda hona chahiye.
+- Jo router do areas mein hai woh **ABR** hai. Jo bahar ke routes laata hai woh **ASBR** hai.
+- Cable ke dono side **same area** hona chahiye.
+
+Routing table mein: **O** = apna area, **O IA** = doosra area, **O E2** = OSPF ke bahar se aaya.
+
+**Summary**: \`area 1 range 172.16.0.0 255.255.252.0\` sirf ABR par lagta hai. Char routes ki jagah ek route jaata hai, aur ABR khud \`Null0\` route banata hai.`,
+      example: 'A company has 40 routers in three cities. Each city becomes one area, the lines between the cities are area 0. Each ABR sends only one summary route. When a link flaps in Pune, the routers in Delhi do not calculate anything.',
+      diagram: `  area 1            area 0            area 2
+[R1]----------[R2 ABR]------[R3 ABR]----------[R4]
+4 networks     range -> 1 route  ------>  O IA /22`,
+      commands: [
+        ['network 10.1.12.0 0.0.0.3 area 1', 'Put this link into area 1'],
+        ['area 1 range 172.16.0.0 255.255.252.0', 'ABR: one summary for area 1'],
+        ['summary-address 10.50.0.0 255.255.0.0', 'ASBR: one summary for external routes'],
+        ['show ip ospf', 'Is it an ABR or ASBR? Which areas?'],
+        ['show ip ospf border-routers', 'The way to ABRs and ASBRs'],
+        ['show ip ospf database', 'All LSAs, sorted by area and type'],
+      ],
+      mistakes: ['Area 1 and area 2 connected directly, without area 0.', 'The range command on a normal router: nothing happens.', 'Different areas on the two ends of a cable: no neighbour.', 'Counting on the lowest cost: an O route always wins against O IA.'],
+      quiz: [
+        { q: 'What does the code O IA in the routing table mean?', o: ['A route from another OSPF area', 'An external route', 'An inactive route', 'A route inside the own area'], a: 0, e: 'IA = inter area. The route came through an ABR.' },
+        { q: 'Which router can summarise the networks of area 5 for the other areas?', o: ['Every router in area 5', 'The DR of area 5', 'The ABR of area 5', 'The ASBR of area 0'], a: 2, e: 'area 5 range works only on the ABR of that area.' },
+        { q: 'Why does an ABR add a route to Null0 for its summary?', o: ['To save memory', 'To throw away packets for subnets that do not exist, instead of sending them in circles', 'Because OSPF needs a loopback', 'To block the area'], a: 1, e: 'Without it the packet could follow a default route back and loop.' },
+      ],
+      exercise: 'Do Lab 47. Then remove the range command and count the routes on R4 again.',
+      labs: ['lab-47'],
+    },
+    {
+      id: 'm8-stub',
+      title: 'Stub areas, NSSA and virtual links',
+      en: `**Stub areas** make the routing table of small offices short. An office with only one way out does not need 500 routes, one default route is enough.
+
+| Area type | Command on all routers of the area | On the ABR also | What is missing inside |
+|---|---|---|---|
+| Stub | \`area 2 stub\` | - | external routes (E1, E2). A default route comes from the ABR |
+| Totally stubby | \`area 2 stub\` | \`no-summary\` | external **and** O IA routes. Only the default route is left |
+| NSSA | \`area 2 nssa\` | \`default-information-originate\` if you want a default route | external routes from the rest, but an ASBR inside is allowed (N1, N2) |
+| Totally NSSA | \`area 2 nssa\` | \`no-summary\` | both |
+
+The stub setting is part of the Hello packet. **All routers of the area must have it**, or they do not become neighbours. Area 0 can never be a stub area.
+
+**Virtual link**: every area must touch area 0. If one does not (a new building, two merged companies), a virtual link makes a logical cable of area 0 through another area.
+\`\`\`
+R2(config-router)# area 1 virtual-link 3.3.3.3
+R3(config-router)# area 1 virtual-link 2.2.2.2
+\`\`\`
+- 1 is the area **in the middle** (transit area). It must not be a stub area.
+- 3.3.3.3 is the **router ID** of the other ABR, not its IP address.
+
+A virtual link is a repair, not a design. Plan a real link to area 0 for later.`,
+      hi: `**Stub area**: chhoti branch jiske paas bahar jaane ka ek hi raasta hai, use saare routes nahi chahiye, sirf default route kaafi hai.
+
+- \`area 2 stub\` area ke **sab** routers par lagana zaroori hai, warna neighbour nahi banega.
+- ABR par \`area 2 stub no-summary\` = **totally stubby**: andar sirf \`O*IA 0.0.0.0/0\` dikhega.
+- **NSSA** = stub jaisa, lekin andar ek ASBR allowed hai (route code N2).
+
+**Virtual link**: agar koi area seedha area 0 se nahi juda hai to beech wale area ke through ek logical link banate hain. Command mein doosre ABR ka **router ID** likhte hain, IP address nahi.`,
+      example: 'R5 in a small office showed 180 OSPF routes. After "area 2 stub" on R5 and "area 2 stub no-summary" on the ABR it shows one: O*IA 0.0.0.0/0.',
+      diagram: `[R5]--area 2 (stub)--[R2 ABR]--area 1--[R3 ABR]--area 3
+                        |   <== virtual link ==>
+                      area 0`,
+      commands: [
+        ['area 2 stub', 'On every router of area 2'],
+        ['area 2 stub no-summary', 'On the ABR: totally stubby'],
+        ['area 2 nssa', 'Stub area with its own ASBR'],
+        ['area 1 virtual-link 3.3.3.3', 'Logical link of area 0 through area 1'],
+        ['show ip ospf virtual-links', 'Up or down?'],
+      ],
+      mistakes: ['Stub on one side only.', 'The IP address in the virtual-link command instead of the router ID.', 'A virtual link through a stub area.', 'Redistribution inside a stub area: it needs NSSA.'],
+      quiz: [
+        { q: 'Which routes are left on a router in a totally stubby area?', o: ['All O IA and E2 routes', 'Its own area routes and one default route', 'Only external routes', 'None'], a: 1, e: 'External and inter-area routes are replaced by O*IA 0.0.0.0/0.' },
+        { q: 'What do you write in "area 1 virtual-link ..."?', o: ['The IP address of the neighbour port', 'The router ID of the other ABR', 'The number of area 0', 'The process number'], a: 1, e: 'Virtual links are made between router IDs.' },
+        { q: 'A small office is a stub area, but it needs its own link to a partner with static routes that OSPF should learn. What fits?', o: ['Totally stubby', 'NSSA', 'Virtual link', 'Area 0'], a: 1, e: 'An NSSA is a stub area that allows an ASBR inside (type 7 LSAs).' },
+      ],
+      exercise: 'Do Lab 48. Then remove "area 2 stub" only on R5 and read the message of show ip ospf neighbor.',
+      labs: ['lab-48'],
+    },
+    {
+      id: 'm8-ospfauth',
+      title: 'OSPF authentication',
+      en: `OSPF trusts everybody who says Hello with the right area and timers. Somebody with a small router on a free switch port can become a neighbour and send wrong routes. All traffic for a server then goes to the attacker.
+
+**Two things to do on every router of the link**
+
+1. The key on the port:
+\`\`\`
+interface g0/1
+ ip ospf message-digest-key 1 md5 OspfKey9
+\`\`\`
+2. Switch it on, for the whole area **or** for one port:
+\`\`\`
+router ospf 1
+ area 0 authentication message-digest
+!
+interface g0/1
+ ip ospf authentication message-digest
+\`\`\`
+
+| Type | Command | Safe? |
+|---|---|---|
+| 0 none | (default) | no |
+| 1 clear text | \`ip ospf authentication-key\` | no, the password is readable in every Hello |
+| 2 message digest | \`ip ospf message-digest-key N md5\` | much better: only a checksum is sent |
+
+Key **number** and **text** must be the same on both sides. Newer IOS versions also offer key chains with SHA.
+
+**Change a key without an outage**: add key 2 on all routers first, then remove key 1.
+
+**Second protection**: \`passive-interface\` on every port where no router belongs. Then no Hello goes out and nobody can become a neighbour there.`,
+      hi: `OSPF har us router par bharosa kar leta hai jo sahi Hello bhejta hai. Koi apna router switch mein laga de to galat routes de sakta hai.
+
+Bachne ke liye **MD5 key**:
+1. Interface par: \`ip ospf message-digest-key 1 md5 OspfKey9\`
+2. Chalu karo: \`area 0 authentication message-digest\` (router ospf mein) ya interface par \`ip ospf authentication message-digest\`.
+
+Dono side **key number** aur **password** same hona chahiye. LAN ports par \`passive-interface\` lagao, wahan koi neighbour hona hi nahi chahiye.`,
+      example: 'PC1 cannot open the web server, but the ping works. tracert shows that the packets go to 10.0.0.66, an unknown router that announces the address of the server as a /32 route. With an MD5 key it loses its neighbours at once.',
+      commands: [
+        ['ip ospf message-digest-key 1 md5 OspfKey9', 'Key number 1 on this port'],
+        ['area 0 authentication message-digest', 'MD5 for all ports of area 0'],
+        ['ip ospf authentication message-digest', 'MD5 only for this port'],
+        ['show ip ospf interface g0/1', 'Shows the authentication and the key number'],
+        ['passive-interface default', 'No Hellos, except where you allow it'],
+      ],
+      mistakes: ['A key without switching authentication on, or the other way round.', 'Different key numbers.', 'A space at the end of the key: it is part of the key.', 'Clear text authentication and the feeling of being safe.'],
+      quiz: [
+        { q: 'R1 uses key 1 with "abc", R2 uses key 2 with "abc". Do they become OSPF neighbours?', o: ['Yes, the text is the same', 'No, the key number must also be the same', 'Yes, but only in 2-Way', 'Only on serial links'], a: 1, e: 'The key number travels in the packet and must match.' },
+        { q: 'Which OSPF authentication sends the password readable over the cable?', o: ['Message digest', 'Clear text (type 1)', 'SHA key chain', 'None of them'], a: 1, e: 'Type 1 puts the password into every OSPF packet.' },
+        { q: 'What else stops an unknown router on a LAN port with PCs?', o: ['A higher router ID', 'passive-interface', 'A bigger MTU', 'A lower cost'], a: 1, e: 'On a passive interface the router sends no Hellos and accepts none.' },
+      ],
+      exercise: 'Do Lab 49. Then change the key on R2 only and look at both routers.',
+      labs: ['lab-49'],
+    },
+    {
+      id: 'm8-redist',
+      title: 'Redistribution, route-maps and prefix lists',
+      en: `**Redistribution** hands the routes of one protocol over to another one. The router that runs both does it. In module 3 you met the idea, here you build it.
+
+**What each protocol needs**
+
+| Into | Command | Watch out |
+|---|---|---|
+| OSPF | \`redistribute eigrp 100 subnets\` | without \`subnets\` only classful networks. Default metric 20, type E2 |
+| EIGRP | \`redistribute ospf 1 metric 10000 100 255 1 1500\` | without a metric nothing is advertised (AD 170, code D EX) |
+| RIP | \`redistribute ospf 1 metric 3\` | without a metric nothing is advertised |
+| BGP | \`redistribute ospf 1\` | takes intra-area and inter-area routes |
+
+\`redistribute static\` and \`redistribute connected\` work the same way. A **default route** is special: use \`default-information originate\`.
+
+**Choose what goes through** with a prefix list and a route-map:
+\`\`\`
+ip prefix-list NOTEST seq 5 deny 192.168.99.0/24
+ip prefix-list NOTEST seq 10 permit 0.0.0.0/0 le 32
+route-map FILTER permit 10
+ match ip address prefix-list NOTEST
+ set metric 50
+router ospf 1
+ redistribute eigrp 100 subnets route-map FILTER
+\`\`\`
+\`0.0.0.0/0 le 32\` means every network with every mask. Without \`le\` or \`ge\` the mask must be exactly the same. At the end of a route-map is an invisible **deny**.
+
+**The danger with two border routers**: a route goes from OSPF to EIGRP on router A and comes back into OSPF on router B. Then two routers may send packets in circles. Filters or tags (\`set tag\`, \`match tag\`) stop it.`,
+      hi: `**Redistribution** = ek protocol ke routes doosre protocol ko dena. Yeh woh router karta hai jo dono chalata hai.
+
+- OSPF mein: \`redistribute eigrp 100 **subnets**\` (subnets bhool gaye to chhote networks nahi jaate). Route **O E2** dikhega.
+- EIGRP mein: \`redistribute ospf 1 metric 10000 100 255 1 1500\`. **Metric zaroori** hai. Route **D EX** dikhega, AD 170.
+- RIP mein bhi metric do, jaise \`metric 3\`.
+
+Kaunse routes jaayenge yeh **route-map** aur **prefix-list** se chunte hain. Route-map ke end mein chhupa hua **deny** hota hai.
+
+Dhyan do: do border routers par dono taraf redistribution karne se **loop** ban sakta hai.`,
+      example: 'After a merger company A (OSPF) must reach company B (EIGRP). R2 redistributes both ways and filters the test network of company B with a prefix list.',
+      commands: [
+        ['redistribute eigrp 100 subnets', 'router ospf: take the EIGRP routes'],
+        ['redistribute ospf 1 metric 10000 100 255 1 1500', 'router eigrp: take the OSPF routes'],
+        ['default-metric 10000 100 255 1 1500', 'One metric for all redistributed routes'],
+        ['ip prefix-list NAME seq 5 deny 192.168.99.0/24', 'Matches exactly this network'],
+        ['route-map NAME permit 10', 'Rules with match and set'],
+        ['show ip protocols', 'Shows "Redistributing: ..."'],
+        ['show route-map', 'The rules of all route-maps'],
+      ],
+      mistakes: ['No "subnets" in OSPF.', 'No metric in EIGRP or RIP.', 'Only one direction: the way back is missing.', 'A route-map with only deny lines blocks everything.'],
+      quiz: [
+        { q: 'OSPF runs "redistribute eigrp 100", but 10.0.23.0/30 is missing on the other routers. Why?', o: ['The word subnets is missing', 'The metric is too high', 'EIGRP is not started', 'OSPF needs area 1'], a: 0, e: 'Without subnets only classful networks (such as 192.168.3.0/24) are taken.' },
+        { q: 'Which administrative distance has an external EIGRP route (D EX)?', o: ['90', '110', '120', '170'], a: 3, e: '90 is for internal, 170 for external EIGRP routes.' },
+        { q: 'What does "ip prefix-list X permit 10.0.0.0/8 le 24" match?', o: ['Only 10.0.0.0/8', 'All networks inside 10.0.0.0/8 with a mask from /8 to /24', 'All networks shorter than /8', 'Only /24 networks'], a: 1, e: 'le 24 = mask length less than or equal to 24.' },
+      ],
+      exercise: 'Do Lab 50. Then add "redistribute connected subnets" on R1 for a new loopback and look at R3.',
+      labs: ['lab-50'],
+    },
+    {
+      id: 'm8-bgp',
+      title: 'BGP: the routing protocol of the Internet',
+      en: `OSPF and EIGRP work **inside** a company. Between companies and providers runs **BGP** (Border Gateway Protocol). Every company or provider is an **AS** (autonomous system) with a number.
+
+**What is special**
+- Neighbours are typed **by hand**, with address and AS number. There is no Hello that finds them.
+- Neighbours talk over **TCP port 179**.
+- The best way is not the fastest line. The first thing most networks compare is the **AS path**: the list of AS numbers on the way. The shorter list wins. A router that sees its own number in the list refuses the route, so there are no loops.
+- **eBGP** = neighbour in another AS (AD 20). **iBGP** = neighbour in the same AS (AD 200).
+
+\`\`\`
+router bgp 65001
+ neighbor 203.0.113.1 remote-as 100
+ network 198.51.100.0 mask 255.255.255.0
+\`\`\`
+**The network command is different from OSPF**: it advertises a network only when exactly this network, with exactly this mask, is in the routing table.
+
+**States**: Idle, Active (it tries), Established (works). In \`show ip bgp summary\` a **number** in the last column means Established. The word "Active" means: no connection yet.
+
+**How the best path is chosen** (first difference wins): highest weight, highest local preference, own routes, shortest AS path, origin, lowest MED, eBGP before iBGP, nearest next hop, lowest router ID.
+
+**iBGP traps**: a route from one iBGP neighbour is not passed on to another iBGP neighbour (so all must be connected, or use a **route reflector**), and the next hop stays the address of the outside neighbour (use \`next-hop-self\`).
+
+Private AS numbers for practice: 64512 to 65534.`,
+      hi: `**BGP** Internet ka routing protocol hai. Company ke andar OSPF chalta hai, companies aur ISP ke beech BGP. Har company ek **AS number** hoti hai.
+
+- Neighbour **haath se** likhte hain: \`neighbor 203.0.113.1 remote-as 100\`.
+- Best route = sabse chhota **AS path** (raaste mein kam AS).
+- \`network 198.51.100.0 mask 255.255.255.0\` tabhi advertise karta hai jab **yahi network, yahi mask** routing table mein ho.
+- \`show ip bgp summary\`: last column mein **number** = chal raha hai, "Active" ya "Idle" = connection nahi bana.
+- eBGP (doosra AS) AD **20**, iBGP (same AS) AD **200**.
+
+iBGP mein \`next-hop-self\` ki zaroorat padti hai, warna next hop bahar wala address rehta hai.`,
+      example: 'R1 in AS 65001 sees 192.0.2.0/24 with the path "100 200 65002": first provider 100, then provider 200, and it belongs to AS 65002.',
+      diagram: `AS 65001 --eBGP-- AS 100 --eBGP-- AS 200 --eBGP-- AS 65002
+   R1              ISP-A           ISP-B             R2`,
+      commands: [
+        ['router bgp 65001', 'Start BGP with the own AS number'],
+        ['neighbor 203.0.113.1 remote-as 100', 'Neighbour and its AS'],
+        ['network 198.51.100.0 mask 255.255.255.0', 'Advertise this network (it must be in the routing table)'],
+        ['neighbor 2.2.2.2 update-source lo0', 'iBGP between loopbacks'],
+        ['neighbor 2.2.2.2 next-hop-self', 'iBGP: use my address as next hop'],
+        ['show ip bgp summary', 'All neighbours and their state'],
+        ['show ip bgp', 'The BGP table with the paths'],
+      ],
+      mistakes: ['A wrong AS number in remote-as: the state stays Active or Idle.', 'The network command with a wrong mask.', '"Active" sounds good, but it means that the neighbour does not answer.', 'eBGP to a loopback without ebgp-multihop.'],
+      quiz: [
+        { q: 'In "show ip bgp summary" the last column of a neighbour says "Active". What does it mean?', o: ['Everything works', 'The router tries to connect, but the session is not up', 'The neighbour is the best path', 'Routes are being sent'], a: 1, e: 'When the session works you see the number of received prefixes.' },
+        { q: 'Two paths have the same weight and local preference. Which one wins in BGP?', o: ['The one with the higher bandwidth', 'The one with the shorter AS path', 'The older one', 'The one with fewer routers'], a: 1, e: 'The AS path length is compared next.' },
+        { q: 'R1 has 172.16.0.0/16 in the routing table and "network 172.16.0.0 mask 255.255.255.0" in BGP. What is advertised?', o: ['172.16.0.0/16', '172.16.0.0/24', 'Nothing', 'Both'], a: 2, e: 'Network and mask must match a route in the routing table exactly.' },
+      ],
+      exercise: 'Do Lab 51. Then add a second loopback network on R2 and advertise it.',
+      labs: ['lab-51'],
+    },
+    {
+      id: 'm8-gre',
+      title: 'GRE tunnels',
+      en: `Two offices have Internet, but the provider does not know their private networks. A **tunnel** solves this: the router puts the whole packet into a second packet with public addresses. The provider sees only the outside.
+
+\`\`\`
+outer: 203.0.113.2 -> 203.0.113.6 | GRE | inner: 192.168.1.10 -> 192.168.2.10
+\`\`\`
+
+**GRE** (Generic Routing Encapsulation, IP protocol 47) can carry IPv4, IPv6 and also multicast, so **OSPF and EIGRP work through it**.
+
+\`\`\`
+interface tunnel0
+ ip address 10.0.0.1 255.255.255.252
+ tunnel source g0/0
+ tunnel destination 203.0.113.6
+\`\`\`
+- Both tunnel ports are in one small network, like a serial cable.
+- Source and destination are the **public** addresses. They must reach each other before the tunnel works.
+- The new headers take **24 bytes**, so only 1476 of 1500 bytes are left for the packet.
+- GRE does **not** encrypt anything. For that you put IPsec around it (\`tunnel protection\`).
+
+**When is the tunnel up?** As soon as there is a route to the destination. That does not mean that the other side is configured! \`keepalive 5 4\` checks the other side and takes the tunnel down when it does not answer.
+
+**Recursive routing**: the router learns the way to the tunnel destination *through the tunnel*. The tunnel goes down, comes back, goes down. The log says \`%TUN-5-RECURDOWN\`. Reason: the public network was put into the routing protocol. Leave it out.`,
+      hi: `**Tunnel** = ek packet ko doosre packet ke andar daalna. Provider ko sirf bahar ka public address dikhta hai, andar ka private packet nahi.
+
+**GRE** banane ke liye:
+- \`interface tunnel0\` + chhota IP network (dono side same /30)
+- \`tunnel source g0/0\` (mera public port)
+- \`tunnel destination 203.0.113.6\` (saamne wale ka **public** IP)
+
+GRE ke andar **OSPF bhi chalta hai**. Lekin GRE **encrypt nahi karta**, uske liye IPsec chahiye.
+
+**Recursive routing** galti: public network ko OSPF mein daal diya to tunnel ka raasta tunnel ke andar se hi jaane lagta hai aur tunnel gir jaata hai (\`%TUN-5-RECURDOWN\`).`,
+      example: 'HQ and Branch run OSPF through Tunnel0. A new LAN in the branch is known in HQ after a few seconds, without any static route and without asking the provider.',
+      diagram: `PC1--[HQ]=====Tunnel0  10.0.0.0/30=====[Branch]--PC2
+        \\_____ Internet, knows only 203.0.113.x ____/`,
+      commands: [
+        ['interface tunnel0', 'Create the tunnel port'],
+        ['tunnel source g0/0', 'Own public port'],
+        ['tunnel destination 203.0.113.6', 'Public address of the other router'],
+        ['keepalive 5 4', 'Ask every 5 seconds, 4 tries'],
+        ['tunnel protection ipsec profile VPN', 'Encrypt the tunnel with IPsec'],
+        ['show interfaces tunnel0', 'State, source, destination, protocol'],
+      ],
+      mistakes: ['A private address as tunnel destination.', 'The public network in OSPF: recursive routing.', 'Thinking that GRE is secret.', 'Tunnel up on one side, nothing configured on the other side: without keepalive you do not see it.'],
+      quiz: [
+        { q: 'What does GRE not do?', o: ['Carry multicast', 'Carry IPv6', 'Encrypt the data', 'Carry OSPF'], a: 2, e: 'GRE only packs. IPsec encrypts.' },
+        { q: 'The log shows "%TUN-5-RECURDOWN: Tunnel0 temporarily disabled due to recursive routing". What is the reason?', o: ['A wrong tunnel key', 'The route to the tunnel destination points into the tunnel', 'The MTU is too big', 'The cable is broken'], a: 1, e: 'Take the public network out of the routing protocol, or add a static route to the destination.' },
+        { q: 'Which IP protocol number has GRE?', o: ['6', '17', '47', '50'], a: 2, e: '47 = GRE, 50 = ESP (IPsec), 6 = TCP, 17 = UDP.' },
+      ],
+      exercise: 'Do Lab 52. Then put 203.0.113.0/30 into OSPF on both routers and read the log.',
+      labs: ['lab-52'],
+    },
+    {
+      id: 'm8-ipsec',
+      title: 'IPsec site-to-site VPN, step by step',
+      en: `**IPsec** protects packets: nobody on the way can read them (encryption), change them (hash) or send fake ones (authentication). In a **site-to-site** VPN the routers do it. The PCs know nothing about it.
+
+**Phase 1 (IKE)**: the routers check each other and agree on a safe channel.
+**Phase 2 (IPsec)**: they agree how the real data is protected.
+
+| Step | Command | Must match on both sides? |
+|---|---|---|
+| 1 Policy | \`crypto isakmp policy 10\`: encryption, hash, authentication, group | yes (lifetime may differ) |
+| 2 Key | \`crypto isakmp key Vpn#2027 address PEER\` | same key, address of the **other** router |
+| 3 Transform set | \`crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac\` | yes (the name may differ) |
+| 4 Interesting traffic | access list: from my LAN to the other LAN | **mirror** of the other side |
+| 5 Crypto map | peer + transform set + access list | - |
+| 6 Port | \`crypto map CMAP\` on the outside port | - |
+
+**The VPN is built when the first matching packet comes.** So \`show crypto isakmp sa\` is empty until somebody pings, and the first ping is usually lost.
+
+**NAT exemption**: a router changes the addresses first (NAT) and looks for the VPN list after that. If PAT is on the same port, the packet has the public source address and does not match the VPN list. So the NAT list must say **deny** for LAN to LAN, and permit for the rest.
+
+**Read the state**
+- \`show crypto isakmp sa\`: **QM_IDLE** = phase 1 is fine. **MM_NO_STATE** or MM_KEY_EXCH = policy or key problem.
+- \`show crypto ipsec sa\`: *encaps* and *decaps* must both grow. Only encaps: the other side does not answer or its list is wrong.
+
+The provider must let **UDP 500** (IKE), **UDP 4500** (behind NAT) and **ESP** (protocol 50) through.
+
+PacketShala shows the settings and the packets, but it does not really encrypt, and it uses IKEv1 with a shared key.`,
+      hi: `**IPsec VPN** = do offices ke beech encrypted connection. Raaste mein koi padh nahi sakta.
+
+6 step (dono router par):
+1. \`crypto isakmp policy 10\` - encryption, hash, group **same** hone chahiye
+2. \`crypto isakmp key ... address <saamne wala>\` - key **same**
+3. \`crypto ipsec transform-set\` - **same**
+4. Access list: meri LAN se saamne wali LAN (doosri side par **ulta**, mirror)
+5. \`crypto map\`: peer + transform set + ACL
+6. Crypto map ko **bahar wale port** par lagao
+
+Sabse common galti: **NAT**. Router pehle NAT karta hai, isliye VPN wala traffic NAT list mein **deny** karna padta hai (NAT exemption).
+
+VPN pehle packet par banta hai, isliye pehla ping fail hona normal hai. \`show crypto isakmp sa\` mein **QM_IDLE** = theek hai.`,
+      example: 'The VPN of a new branch does not work. show crypto isakmp sa is empty even after a ping: no packet matches the list. The reason is PAT on the same port. After "deny ip" for LAN to LAN in the NAT list it comes up.',
+      diagram: `PC1--[HQ]==== ESP, encrypted ====[Branch]--PC2
+       |  phase 1: IKE, UDP 500     |
+       |  phase 2: ESP, protocol 50 |`,
+      commands: [
+        ['crypto isakmp policy 10', 'Phase 1 settings'],
+        ['crypto isakmp key Vpn#2027 address 203.0.113.6', 'Shared key for this peer'],
+        ['crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac', 'Phase 2 settings'],
+        ['crypto map CMAP 10 ipsec-isakmp', 'Peer, transform set and access list'],
+        ['show crypto isakmp sa', 'Phase 1: QM_IDLE is good'],
+        ['show crypto ipsec sa', 'Phase 2 with packet counters'],
+        ['clear crypto sa', 'Build the VPN again'],
+      ],
+      mistakes: ['No NAT exemption.', 'Access lists that are not mirrors.', 'Different key, encryption, hash or group.', 'The crypto map on the LAN port or on no port.', 'Testing with a ping from the router itself: its source address is not in the list. Use a PC, or ping with source.'],
+      quiz: [
+        { q: 'show crypto ipsec sa shows 20 packets encapsulated and 0 decapsulated. What does it mean?', o: ['The VPN works well', 'Packets go out encrypted, but nothing comes back', 'NAT is missing', 'The transform set is too strong'], a: 1, e: 'Check the other side: route, access list, crypto map, or a provider that blocks ESP.' },
+        { q: 'Why does the NAT access list need a deny for LAN to LAN traffic?', o: ['To make NAT faster', 'Because NAT happens before the crypto map, and the changed source no longer matches the VPN list', 'Because IPsec needs private addresses on the Internet', 'It is not needed'], a: 1, e: 'This is called NAT exemption.' },
+        { q: 'Which two values must be the same on both routers? (Choose two.)', o: ['The name of the crypto map', 'The pre-shared key', 'The encryption in the ISAKMP policy', 'The number of the crypto map entry'], a: [1, 2], e: 'Names and numbers are local. Key and settings must match.' },
+      ],
+      exercise: 'Do Lab 53. Then change the key on one side, type "clear crypto sa" and read show crypto isakmp sa.',
+      labs: ['lab-53'],
+    },
+    {
+      id: 'm8-pf',
+      title: 'Port forwarding (static PAT)',
+      en: `With PAT many PCs share one public address. That works from inside to outside. From outside nobody can start a connection, because the router does not know which PC is meant. **Port forwarding** tells it: "what comes in on this port goes to that server".
+
+\`\`\`
+ip nat inside source static tcp 192.168.1.20 80 interface g0/0 80
+ip nat inside source static tcp 192.168.1.30 80 interface g0/0 8080
+\`\`\`
+Read it from left to right: protocol, **inside** address, **inside** port, **outside** address (or port of the router), **outside** port.
+
+| | Static NAT | Port forwarding |
+|---|---|---|
+| Command | \`... static 192.168.1.20 203.0.113.9\` | \`... static tcp 192.168.1.20 80 203.0.113.9 80\` |
+| Uses | one public address for one server | one public address for many servers |
+| Open from outside | **all** ports | only this port |
+
+**Good to know**
+- Two servers cannot use the same outside port. Take another one (8080) for the second.
+- Use \`interface g0/0\` when the provider gives you a changing address.
+- An access list on the outside port sees the **outside** address and port, because it is checked before NAT.
+- From inside, the public address normally does not work (no hairpinning).
+
+**Security**: every open port will be scanned within minutes. Publish only what must be public, keep it updated, and use a **VPN** for cameras, remote desktop and router logins.
+
+**CGNAT**: many mobile and fibre providers share one public address between customers. Then the address on your router is from 100.64.0.0/10 and port forwarding cannot work.`,
+      hi: `PAT mein bahar se koi andar connection shuru nahi kar sakta. **Port forwarding** router ko batata hai: is port par jo aaye woh us server ko do.
+
+\`ip nat inside source static tcp 192.168.1.30 80 interface g0/0 8080\`
+matlab: andar **192.168.1.30 port 80**, bahar **port 8080**.
+
+- Ek bahar ka port ek hi server ko mil sakta hai. Doosre ke liye 8080 jaisa doosra port lo.
+- Test hamesha **bahar** se karo, andar se public IP par aksar nahi khulta.
+- Camera ya remote desktop ke liye port kholne se behtar **VPN** hai.
+- Jio jaise **CGNAT** connection par port forwarding nahi chalta, kyunki public IP tumhare router par hota hi nahi.`,
+      example: 'The shop has one public address. Port 80 goes to the web server, port 8080 to the camera recorder. Everything else stays closed.',
+      commands: [
+        ['ip nat inside source static tcp 192.168.1.20 80 interface g0/0 80', 'Outside port 80 to the web server'],
+        ['ip nat inside source static udp 192.168.1.50 5060 203.0.113.2 5060', 'The same for UDP'],
+        ['show ip nat translations', 'The fixed lines and the running connections'],
+        ['no ip nat inside source static tcp 192.168.1.20 80 interface g0/0 80', 'Close it again'],
+      ],
+      mistakes: ['Inside and outside port swapped.', 'ip nat inside or ip nat outside missing on a port.', 'An access list on the outside port that permits the private address: it must permit the public address.', 'Testing from inside.'],
+      quiz: [
+        { q: 'ip nat inside source static tcp 192.168.1.30 80 interface g0/0 8080 - which address does a visitor type?', o: ['http://192.168.1.30:8080', 'http://<public address>:8080', 'http://<public address>:80', 'http://192.168.1.30'], a: 1, e: 'The last number is the outside port.' },
+        { q: 'You have one public address and two web servers, both on port 80. What do you do?', o: ['It is not possible', 'Give the second one another outside port, for example 8080', 'Use the same line two times', 'Switch off PAT'], a: 1, e: 'The outside ports must be different, the inside ports may be the same.' },
+        { q: 'The WAN port of a router has the address 100.72.5.4. Why does port forwarding not work?', o: ['The provider uses CGNAT, the real public address is not on this router', 'The address is a multicast address', 'The mask is wrong', 'Port 80 is always blocked'], a: 0, e: '100.64.0.0/10 is the range for carrier-grade NAT.' },
+      ],
+      exercise: 'Do Lab 57. Then add an access list on G0/0 that allows only the Home-PC to reach port 8080.',
+      labs: ['lab-57'],
+    },
+    {
+      id: 'm8-acl6',
+      title: 'IPv6 access lists',
+      en: `IPv6 lists work like named extended IPv4 lists, with a few differences.
+
+| | IPv4 | IPv6 |
+|---|---|---|
+| Kinds | standard, extended, numbers or names | only extended, only **names** |
+| Networks | wildcard mask | **prefix length** (2001:db8:30::/64) |
+| On the port | \`ip access-group NAME in\` | \`ipv6 traffic-filter NAME in\` |
+| On the VTY lines | \`access-class 10 in\` | \`ipv6 access-class NAME in\` |
+| At the end | deny ip any any | permit nd-na, permit nd-ns, **then** deny ipv6 any any |
+
+\`\`\`
+ipv6 access-list GUESTS
+ permit tcp any host 2001:db8:30::80 eq 80
+ deny ipv6 any 2001:db8:30::/64
+ permit ipv6 any any
+interface g0/1
+ ipv6 traffic-filter GUESTS in
+\`\`\`
+
+**The trap: Neighbor Discovery.** IPv6 has no ARP. PCs find the MAC address of the router with ICMPv6 (neighbor solicitation and advertisement). IOS permits these two at the invisible end of every list. But if **you** write \`deny ipv6 any any\` (often to get log messages), your line comes first and Neighbor Discovery is blocked. So write:
+\`\`\`
+ permit icmp any any nd-na
+ permit icmp any any nd-ns
+ deny ipv6 any any log
+\`\`\`
+
+**Do not block all ICMPv6.** IPv6 also needs *packet-too-big* to find the right packet size.
+
+There is no NAT that hides IPv6 hosts. The firewall or the access list is the only protection, so do not forget IPv6 when you already have IPv4 lists.`,
+      hi: `IPv6 ACL mostly IPv4 ke named extended ACL jaisi hai. Fark:
+
+- Hamesha **naam** hota hai, number nahi.
+- Wildcard mask nahi, **prefix** likhte hain: \`2001:db8:30::/64\`.
+- Interface par \`ipv6 traffic-filter NAME in\` (ip access-group nahi).
+
+**Bada trap**: IPv6 mein ARP nahi hota, **Neighbor Discovery** (ICMPv6) hota hai. End mein khud \`deny ipv6 any any\` likha to ND bhi band ho jaata hai. Isliye pehle \`permit icmp any any nd-na\` aur \`nd-ns\` likho.
+
+Yaad rakho: sirf IPv4 ACL lagane se IPv6 traffic khula reh jaata hai.`,
+      example: 'After "deny ipv6 any any log" nothing works any more, not even a ping to the gateway. Two lines for nd-na and nd-ns before it repair everything.',
+      commands: [
+        ['ipv6 access-list GUESTS', 'Create or change the list'],
+        ['permit tcp any host 2001:db8:30::80 eq 80', 'One service on one server'],
+        ['ipv6 traffic-filter GUESTS in', 'Interface: switch the list on'],
+        ['show ipv6 access-list', 'Lines, numbers and hits'],
+        ['show ipv6 interface g0/1', 'Shows the inbound and outbound list'],
+      ],
+      mistakes: ['ip access-group for an IPv6 list.', 'deny ipv6 any any without nd-na and nd-ns.', 'Blocking all ICMPv6.', 'Protecting IPv4 and forgetting IPv6.'],
+      quiz: [
+        { q: 'Which command puts an IPv6 access list on a port?', o: ['ip access-group LIST in', 'ipv6 access-group LIST in', 'ipv6 traffic-filter LIST in', 'access-class LIST in'], a: 2, e: 'IPv6 uses traffic-filter.' },
+        { q: 'You add "deny ipv6 any any log" at the end of a list and the hosts lose the gateway. Why?', o: ['Logging is too slow', 'Neighbor Discovery is blocked now', 'The list has no number', 'IPv6 lists allow no log'], a: 1, e: 'Your line comes before the invisible permits for nd-na and nd-ns.' },
+        { q: 'How do you write the network 2001:db8:30:: with 64 bits in an IPv6 list?', o: ['2001:db8:30:: 0.0.0.255', '2001:db8:30::/64', 'host 2001:db8:30::', '2001:db8:30:: ::ffff'], a: 1, e: 'IPv6 lists use the prefix length, no wildcard mask.' },
+      ],
+      exercise: 'Do Lab 54. Then add "deny ipv6 any any log" as the last line and repair it.',
+      labs: ['lab-54'],
+    },
+    {
+      id: 'm8-dhcp6',
+      title: 'DHCPv6: stateful, stateless and relay',
+      en: `An IPv6 PC does not start with DHCP. It first listens to the **router advertisement** (RA). Two flags in it say what to do.
+
+| Way | M flag | O flag | Address | DNS |
+|---|---|---|---|---|
+| SLAAC only | 0 | 0 | made by the PC itself | not from DHCP |
+| **Stateless** DHCPv6 | 0 | **1** | made by the PC itself | DHCPv6 |
+| **Stateful** DHCPv6 | **1** | - | DHCPv6 | DHCPv6 |
+
+The **default gateway always comes from the RA**. DHCPv6 has no option for it.
+
+**Stateless**
+\`\`\`
+ipv6 dhcp pool MEETING
+ dns-server 2001:db8:30::53
+interface g0/1
+ ipv6 nd other-config-flag
+ ipv6 dhcp server MEETING
+\`\`\`
+**Stateful**
+\`\`\`
+ipv6 dhcp pool OFFICE
+ address prefix 2001:db8:1::/64
+ dns-server 2001:db8:30::53
+interface g0/0
+ ipv6 nd managed-config-flag
+ ipv6 nd prefix default no-autoconfig
+ ipv6 dhcp server OFFICE
+\`\`\`
+\`no-autoconfig\` tells the PCs not to make a second address with SLAAC.
+
+**Relay**: is the server in another network? Then the router of the clients passes the requests on: \`ipv6 dhcp relay destination 2001:db8:12::2\`. In IPv4 this was \`ip helper-address\`.
+
+**Messages**: Solicit, Advertise, Request, Reply (IPv4: Discover, Offer, Request, Ack). The client uses UDP 546, the server 547, and the group FF02::1:2.
+
+**Android phones do not support DHCPv6 addresses.** In a Wi-Fi with phones use SLAAC.`,
+      hi: `IPv6 PC pehle **router advertisement (RA)** sunta hai. RA ke flags batate hain kya karna hai:
+
+- **Stateless**: \`ipv6 nd other-config-flag\` (O flag) → address SLAAC se, sirf **DNS** DHCPv6 se.
+- **Stateful**: \`ipv6 nd managed-config-flag\` (M flag) → address **aur** DNS DHCPv6 se. Pool mein \`address prefix\` zaroori.
+
+**Gateway hamesha RA se aata hai**, DHCPv6 mein gateway ka option hi nahi hai.
+
+Port par \`ipv6 dhcp server POOLNAME\` lagana mat bhoolna. Server doosre network mein ho to \`ipv6 dhcp relay destination ...\` (IPv4 wale ip helper-address jaisa).
+
+Android phone DHCPv6 se address nahi leta, unke liye SLAAC rakho.`,
+      example: 'The laptops in the meeting room have an IPv6 address, but names do not work. The router only had SLAAC. With a small pool, the O flag and "ipv6 dhcp server" they also get the DNS server.',
+      commands: [
+        ['ipv6 dhcp pool OFFICE', 'Open the pool'],
+        ['address prefix 2001:db8:1::/64', 'Stateful: give addresses from this network'],
+        ['ipv6 dhcp server OFFICE', 'Interface: answer with this pool'],
+        ['ipv6 nd managed-config-flag', 'M flag: address from DHCPv6'],
+        ['ipv6 nd other-config-flag', 'O flag: only DNS and the like from DHCPv6'],
+        ['ipv6 dhcp relay destination 2001:db8:12::2', 'Pass the requests on to a server'],
+        ['show ipv6 dhcp binding', 'Who has which address (stateful)'],
+      ],
+      mistakes: ['Pool, but no "ipv6 dhcp server" on the port.', 'M flag, but no address prefix in the pool.', 'Looking for the default-router command.', 'Expecting bindings in stateless mode.'],
+      quiz: [
+        { q: 'Where does a PC with stateful DHCPv6 get its default gateway from?', o: ['The DHCPv6 pool', 'The router advertisement', 'DNS', 'It is typed by hand'], a: 1, e: 'DHCPv6 has no gateway option.' },
+        { q: 'The address should come from SLAAC and the DNS server from DHCPv6. Which flag do you set?', o: ['M flag', 'O flag', 'A flag off', 'None'], a: 1, e: 'ipv6 nd other-config-flag = stateless DHCPv6.' },
+        { q: 'Which command is the IPv6 brother of ip helper-address?', o: ['ipv6 dhcp server', 'ipv6 dhcp relay destination', 'ipv6 nd other-config-flag', 'ipv6 unicast-routing'], a: 1, e: 'It passes DHCPv6 requests to a server in another network.' },
+      ],
+      exercise: 'Do Lab 55. Then move the pool to a second router and use the relay command.',
+      labs: ['lab-55'],
+    },
+    {
+      id: 'm8-guard',
+      title: 'Root guard, loop guard and BPDU filter',
+      en: `Spanning tree trusts every switch. Whoever sends the best BPDU becomes the root, also an old switch from the cupboard. These features protect the tree.
+
+| Feature | Where | What it does |
+|---|---|---|
+| **BPDU guard** | ports to PCs | any BPDU: port goes **err-disabled** |
+| **Root guard** | ports to other switches where the root must never be | better BPDU: port is **blocked** (root inconsistent), and comes back by itself |
+| **Loop guard** | root and blocked ports | BPDUs stop: port is **blocked** (loop inconsistent) instead of forwarding |
+| **BPDU filter** | very rare | no BPDUs are sent or read. Dangerous: a loop is not seen |
+
+\`\`\`
+interface fa0/24
+ spanning-tree guard root
+interface g0/1
+ spanning-tree guard loop
+\`\`\`
+
+**Why loop guard?** On a fibre link one direction can break. A blocked port then hears no more BPDUs and thinks: nobody is there, I can forward. That makes a loop. Loop guard keeps the port blocked. (UDLD solves the same problem in another way.)
+
+**Root guard or BPDU guard?** On a PC port nobody should ever send a BPDU: BPDU guard. Another switch may send BPDUs, but it must not become the root: root guard.
+
+\`show spanning-tree inconsistentports\` lists all ports that are blocked by a guard.`,
+      hi: `Spanning tree har switch par bharosa karta hai. Purana switch jiski priority kam hai woh **root** ban sakta hai aur saara traffic usi se jaane lagta hai.
+
+- **BPDU guard**: PC wale ports par. BPDU aaya to port **err-disabled**.
+- **Root guard**: doosre switch wale ports par, jahan root kabhi nahi hona chahiye. Better BPDU aaya to port **block**, baad mein khud theek.
+- **Loop guard**: BPDU aana band ho jaaye to port ko forward nahi hone deta.
+- **BPDU filter**: BPDU bilkul band. Khatarnak, loop ban sakta hai.
+
+Check: \`show spanning-tree inconsistentports\`.`,
+      example: 'A user connects an old switch with priority 0. With root guard on that port the switch may stay, but the root bridge stays SW1, and the log says ROOTGUARD_BLOCK.',
+      commands: [
+        ['spanning-tree guard root', 'Interface: this port never leads to the root'],
+        ['spanning-tree guard loop', 'Interface: block when BPDUs stop'],
+        ['spanning-tree bpduguard enable', 'Interface: any BPDU shuts the port'],
+        ['show spanning-tree inconsistentports', 'Ports that are blocked by a guard'],
+      ],
+      mistakes: ['Root guard on the uplink to the real root.', 'Root guard and loop guard on the same port.', 'BPDU filter "to make the messages go away".', 'BPDU guard on a port to another switch.'],
+      quiz: [
+        { q: 'Which feature blocks a port only while a better BPDU comes in, and opens it again without help?', o: ['BPDU guard', 'Root guard', 'Port security', 'BPDU filter'], a: 1, e: 'BPDU guard needs a shutdown / no shutdown or errdisable recovery.' },
+        { q: 'A blocked port hears no more BPDUs, although the switch on the other side is still there. Which feature prevents a loop?', o: ['Loop guard', 'Root guard', 'PortFast', 'Storm control'], a: 0, e: 'Loop guard puts the port into loop inconsistent instead of forwarding.' },
+        { q: 'Where do you put root guard?', o: ['On the root port', 'On designated ports to switches that must not become root', 'On PC ports only', 'On every port'], a: 1, e: 'On the way to the real root it would block the uplink.' },
+      ],
+      exercise: 'Do Lab 56. Then set root guard on the wrong port (the uplink of SW4) and see what happens.',
+      labs: ['lab-56'],
+    },
+    {
+      id: 'm8-vtp',
+      title: 'VTP: one VLAN list for many switches',
+      en: `**VTP** (VLAN Trunking Protocol, Cisco) copies the VLAN list from one switch to the others over the trunks. You create a VLAN once.
+
+| Mode | Create VLANs? | Takes over changes? | Passes them on? |
+|---|---|---|---|
+| Server (default) | yes | yes | yes |
+| Client | **no** | yes | yes |
+| Transparent | yes, only for itself | **no** | yes |
+
+**Needed**: a trunk between the switches, the same **domain name** (capital letters count) and the same **password**.
+
+\`\`\`
+vtp domain SHALA
+vtp mode server
+vtp password Vtp123
+\`\`\`
+
+**The revision number decides.** Each change adds 1. The highest number wins, no matter which switch has it, even a client. This is the famous accident: an old switch from the lab, same domain, revision 80 and only VLAN 1. It is connected, and all VLANs of the company are gone.
+
+**Before you connect a used switch**: set it to transparent (the revision becomes 0), then to client.
+
+VTP copies only the **list** of VLANs. The ports must still be put into the VLANs on every switch, and VLANs above 1005 are not sent in version 1 and 2.
+
+Many companies set all switches to **transparent** (or \`vtp mode off\`) and create VLANs with Ansible or by hand. For the exam and for old networks you should still know VTP.`,
+      hi: `**VTP** VLAN list ko trunk ke through sab switches par copy karta hai. VLAN ek jagah banao, sab jagah aa jaayega.
+
+- **Server**: VLAN bana sakta hai.
+- **Client**: VLAN **nahi** bana sakta, server se leta hai.
+- **Transparent**: apni alag list, sirf message aage bhejta hai.
+
+Zaroori: **trunk**, same **domain** aur same **password**.
+
+**Khatra**: jiska **revision number** sabse bada, uski list jeetti hai. Purana switch bade revision ke saath lagaya to poori company ke VLAN delete ho sakte hain. Isliye naya switch lagane se pehle use \`transparent\` karo, revision 0 ho jaata hai.
+
+VTP sirf VLAN **list** bhejta hai. Port ko VLAN mein daalna har switch par khud karna padta hai.`,
+      example: 'SW1 is the server. "vlan 30" on SW1, and one second later show vlan brief on SW2 lists VLAN 30 too. On SW2 the command "vlan 40" is refused: client mode.',
+      commands: [
+        ['vtp domain SHALA', 'Name of the VTP domain'],
+        ['vtp mode client', 'Take over, do not create'],
+        ['vtp mode transparent', 'Keep an own list, pass messages on'],
+        ['vtp password Vtp123', 'Same password everywhere'],
+        ['show vtp status', 'Mode, domain and revision number'],
+      ],
+      mistakes: ['Connecting a used switch without resetting the revision number.', 'Access ports between the switches: no VTP.', 'Shala and SHALA are two different domains.', 'Expecting that ports go into the VLAN by themselves.'],
+      quiz: [
+        { q: 'In which VTP mode can a switch create VLANs only for itself?', o: ['Server', 'Client', 'Transparent', 'Pruning'], a: 2, e: 'A transparent switch keeps its own list and only passes VTP messages on.' },
+        { q: 'A used switch is connected and all VLANs disappear. What was the reason?', o: ['It had a higher configuration revision in the same domain', 'It had a higher bridge priority', 'It was in transparent mode', 'The trunk had a wrong native VLAN'], a: 0, e: 'The highest revision number wins, also from a client.' },
+        { q: 'What does VTP not copy?', o: ['VLAN numbers', 'VLAN names', 'Which port belongs to which VLAN', 'Deleted VLANs'], a: 2, e: 'The port settings stay local on every switch.' },
+      ],
+      exercise: 'Do Lab 58. Then give SW2 another password, create VLAN 50 on SW1 and see who gets it.',
+      labs: ['lab-58'],
+    },
+  ],
+};

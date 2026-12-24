@@ -6,7 +6,8 @@ import { COMMANDS, vtyCheck, type CliCtx, type Cmd, type Mode } from './ios';
 import { completeLine, helpFor, matchLine } from './parser';
 import { findIface, isHostType, isIosDevice, normalizeIfName, matchIfaceType } from '../devices';
 import { isIp } from '../ip';
-import { dnsResolve } from '../services';
+import { dnsResolve, dnsResolve6 } from '../services';
+import { isIp6 } from '../ip6';
 import { asksUser, authenticate, lineMethods } from '../aaa';
 import { pwOk } from '../md5crypt';
 import { runPc } from './pc';
@@ -181,6 +182,14 @@ export class Session {
       tacacs: '(config-server-tacacs)#',
       aaagroup: d.ios?.aaa?.groups.find((g) => g.name === this.sub)?.kind === 'tacacs+' ? '(config-sg-tacacs+)#' : '(config-sg-radius)#',
       raguard: '(config-nd-raguard)#',
+      bgp: '(config-router)#',
+      routemap: '(config-route-map)#',
+      isakmp: '(config-isakmp)#',
+      tset: '(cfg-crypto-trans)#',
+      cryptomap: '(config-crypto-map)#',
+      ipsecprof: '(ipsec-profile)#',
+      acl6: '(config-ipv6-acl)#',
+      dhcp6: '(config-dhcpv6)#',
     };
     return n + map[this.mode];
   }
@@ -385,6 +394,10 @@ export class Session {
       const sw = d.type === 'switch' || d.type === 'l3switch';
       if (/^Loopback\d+$/.test(n)) {
         i = { name: n, kind: 'loopback', bandwidth: 8000000, mac: d.interfaces[0].mac, shutdown: false };
+      } else if (/^Tunnel\d+$/.test(n) && d.type !== 'switch') {
+        i = { name: n, kind: 'tunnel', bandwidth: 100, delay: 5000, mac: d.interfaces[0].mac, shutdown: false };
+      } else if (/^Null0$/.test(n)) {
+        return out('% PacketShala: Null0 needs no configuration - use it as the exit interface of a static route ("ip route 10.0.0.0 255.0.0.0 Null0")');
       } else if (/^Vlan\d+$/.test(n) && sw) {
         const v = Number(n.slice(4));
         if (v < 1 || v > 4094) return out('% Invalid VLAN number');
@@ -433,10 +446,11 @@ export class Session {
   /** open an SSH / Telnet session to another device */
   openVty(host: string, proto: 'ssh' | 'telnet', user?: string) {
     let ip = host;
-    if (!isIp(host)) {
+    if (!isIp(host) && !isIp6(host)) {
       const r = dnsResolve(this.topo, this.deviceId, host);
-      if (!r.ok) throw new CliError(`% Unknown host ${host} (${r.reason})`);
-      ip = r.ip!;
+      const six = r.ok ? undefined : dnsResolve6(this.topo, this.deviceId, host);
+      if (!r.ok && !six) throw new CliError(`% Unknown host ${host} (${r.reason})`);
+      ip = r.ip ?? six!;
     }
     const chk = vtyCheck(this.topo, this.deviceId, ip, proto);
     if (!chk.ok) throw new CliError(chk.msg!);

@@ -897,7 +897,7 @@ export function showOspfInterface(topo: Topology, d: Device, only?: string): str
     const ridOf = (ip?: string) => (ip === x.ip ? od!.rid : nbrs.find((n) => n.ip === ip)?.rid);
     L.push(`${x.iface} is ${s?.line ? 'up' : 'down'}, line protocol is ${s?.proto ? 'up' : 'down'}`);
     L.push(`  Internet Address ${x.ip}/${maskToPrefix(x.mask)}, Area ${x.area}`);
-    L.push(`  Process ID ${od!.pid}, Router ID ${od!.rid}, Network Type ${x.loopback ? 'LOOPBACK' : x.serial ? 'POINT_TO_POINT' : 'BROADCAST'}, Cost: ${x.cost}`);
+    L.push(`  Process ID ${od!.pid}, Router ID ${od!.rid}, Network Type ${x.loopback && !x.serial ? 'LOOPBACK' : x.serial ? 'POINT_TO_POINT' : 'BROADCAST'}, Cost: ${x.cost}`);
     if (x.loopback) {
       L.push('  Loopback interface is treated as a stub Host');
       continue;
@@ -911,6 +911,7 @@ export function showOspfInterface(topo: Topology, d: Device, only?: string): str
     L.push(`  Timer intervals configured, Hello ${x.hello}, Dead ${x.dead}, Wait ${x.dead}, Retransmit 5`);
     if (x.passive) L.push('    No Hellos (Passive interface)');
     L.push(`  Neighbor Count is ${nbrs.length}, Adjacent neighbor count is ${full.length}`);
+    if (x.auth) L.push(x.auth === 1 ? '  Simple password authentication enabled' : `  Cryptographic authentication enabled\n    Youngest key id is ${findIface(d, x.iface)?.ospfMd5?.at(-1)?.id ?? 0}`);
     for (const n of full) L.push(`    Adjacent with neighbor ${n.rid}${n.ip === x.dr ? '  (Designated Router)' : n.ip === x.bdr ? '  (Backup Designated Router)' : ''}`);
   }
   return L.join('\n');

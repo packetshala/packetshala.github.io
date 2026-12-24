@@ -504,6 +504,21 @@ export const FAULTS: Fault[] = [
     verify: ['show ip ospf interface g0/1', 'show ip ospf neighbor', 'show ip route ospf'],
     solution: [{ device: 'R1', commands: 'interface g0/1\n no ip ospf hello-interval' }],
   },
+  {
+    id: 'ospf-auth',
+    title: 'OSPF: the keys do not match',
+    category: 'Routing / OSPF',
+    level: 'Advanced',
+    target: 'R1-ospf',
+    symptom: 'Last night OSPF was protected with a password on R1 and R2. Since then the branch has no server and no Internet.',
+    config: { R1: 'interface g0/1\n ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 Branch77', R2: 'interface g0/1\n ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 branch77' },
+    hints: ['`show ip ospf neighbor` on R1 is empty, but R1 can ping 10.0.12.2.', '`show ip ospf interface g0/1` on both routers: both use message digest. Compare the keys in `show running-config interface g0/1`, letter by letter.'],
+    wrong: 'R1 has the key **Branch77**, R2 has **branch77**.',
+    why: 'Keys are case sensitive. Each router calculates a checksum with its own key. The checksum of the other side does not fit, so the Hello packets are thrown away and no neighbour appears.',
+    fix: 'The same key on both routers, for example on R2: `interface g0/1` → `ip ospf message-digest-key 1 md5 Branch77`.',
+    verify: ['show ip ospf interface g0/1', 'show ip ospf neighbor', 'show ip route ospf'],
+    solution: [{ device: 'R2', commands: 'interface g0/1\n no ip ospf message-digest-key 1\n ip ospf message-digest-key 1 md5 Branch77' }],
+  },
 ];
 
 // ---------------------------------------------------------------------------

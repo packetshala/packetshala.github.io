@@ -4,10 +4,11 @@ import { cx } from '../ui';
 
 const ICMP4: Record<string, string> = { echo: '8 (Echo Request)', 'echo-reply': '0 (Echo Reply)', unreachable: '3 (Destination Unreachable)', 'time-exceeded': '11 (Time Exceeded)' };
 const ICMP6: Record<string, string> = { echo: '128 (Echo Request)', 'echo-reply': '129 (Echo Reply)', unreachable: '1 (Destination Unreachable)', 'time-exceeded': '3 (Time Exceeded)' };
-const PROTO_NUM: Record<string, string> = { icmp: '1 (ICMP)', icmpv6: '58 (ICMPv6)', tcp: '6 (TCP)', udp: '17 (UDP)', ospf: '89 (OSPF)', eigrp: '88 (EIGRP)', ndp: '58 (ICMPv6)' };
+const PROTO_NUM: Record<string, string> = { icmp: '1 (ICMP)', icmpv6: '58 (ICMPv6)', tcp: '6 (TCP)', udp: '17 (UDP)', ospf: '89 (OSPF)', eigrp: '88 (EIGRP)', gre: '47 (GRE)', esp: '50 (ESP, IPsec)', ndp: '58 (ICMPv6)' };
 const WELL_KNOWN: Record<number, string> = { 20: 'FTP-data', 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 67: 'DHCP server', 68: 'DHCP client', 69: 'TFTP', 80: 'HTTP', 110: 'POP3', 123: 'NTP', 161: 'SNMP', 443: 'HTTPS', 514: 'Syslog' };
 
 const KIND_HELP: Record<SimStep['kind'], string> = {
+  vpn: 'Tunnel. The whole IP packet becomes the data of a new packet between the two tunnel ends (GRE, IP protocol 47, or IPsec ESP, protocol 50). The routers in between see only the outer addresses. The other end removes the outer header and routes the original packet.',
   l2: 'A switch forwards the frame by looking up the destination MAC address in its MAC address table (it learns source MACs as frames arrive). The IP packet inside is not changed.',
   l3: 'Layer 3 decision. A host checks whether the destination is on its own subnet (send directly) or off-link (send to the default gateway). A router (or L3 switch) removes the old Ethernet header, finds the longest-prefix match in its routing table, decrements TTL / hop limit, and builds a new frame for the next hop.',
   arp: 'ARP maps an IPv4 address to a MAC address. The request is a broadcast (FFFF.FFFF.FFFF); only the owner of the IP replies, by unicast.',

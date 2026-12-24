@@ -3,6 +3,7 @@
 import { getState, hostIface, type DerivedState } from '../engine/compute';
 import { CABLE_CHOICES } from '../engine/cables';
 import { runningConfig } from '../engine/cli/runconfig';
+import { vpnProblems } from '../engine/cli/vpn';
 import { isHostType, isIosDevice, shortIfName } from '../engine/devices';
 import { key } from '../engine/l2';
 import type { Device, Iface, Topology } from '../engine/types';
@@ -40,9 +41,20 @@ function ifaceLine(topo: Topology, st: DerivedState, d: Device, i: Iface): strin
   return '  ' + parts.filter(Boolean).join(' | ');
 }
 
+/** what is wrong with the routing protocols and tunnels of a device, in words */
+function routingProblems(topo: Topology, st: DerivedState, d: Device): string[] {
+  return [
+    ...(st.ospf.get(d.id)?.problems ?? []).map((x) => `OSPF: ${x}`),
+    ...(st.eigrp?.get(d.id)?.problems ?? []).map((x) => `EIGRP: ${x}`),
+    ...(st.bgp?.get(d.id)?.nbrs ?? []).filter((n) => n.state !== 'Established').map((n) => `BGP neighbor ${n.ip} is ${n.state}${n.why ? `: ${n.why}` : ''}`),
+    ...(st.bgp?.get(d.id)?.problems ?? []).map((x) => `BGP: ${x}`),
+    ...vpnProblems(topo, d),
+  ];
+}
+
 function deviceBlock(topo: Topology, st: DerivedState, d: Device, withConfig: boolean): string {
   const L: string[] = [`### ${d.name} (${TYPE_LABEL[d.type] ?? d.type}, ${d.hw?.model ?? d.model})${d.hw?.off ? ' - POWERED OFF' : st.off.has(d.id) ? ' - NO POWER (waits for PoE from the switch port)' : ''}`];
-  const used = d.interfaces.filter((i) => i.ip || linkOf(topo, d.id, i.name) || (isIosDevice(d) && (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif')));
+  const used = d.interfaces.filter((i) => i.ip || linkOf(topo, d.id, i.name) || (isIosDevice(d) && (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif' || i.kind === 'tunnel')));
   if (used.length) {
     L.push('Interfaces (connected or configured):');
     for (const i of used) L.push(ifaceLine(topo, st, d, i));
@@ -71,6 +83,8 @@ function deviceBlock(topo: Topology, st: DerivedState, d: Device, withConfig: bo
       for (const r of routes.slice(0, 40)) L.push(`  ${r.code} ${r.prefix} ${r.mask} [${r.ad}/${r.metric}] ${r.nh.map((h) => [h.ip && `via ${h.ip}`, h.iface && shortIfName(h.iface)].filter(Boolean).join(' ')).join(', ')}`);
       if (routes.length > 40) L.push(`  ... ${routes.length - 40} more`);
     }
+    const bad = routingProblems(topo, st, d);
+    if (bad.length) L.push('Problems with routing protocols and VPN:', ...bad.slice(0, 12).map((x) => `  - ${x}`));
     if (withConfig) {
       const cfg = runningConfig(d)
         .split('\n')

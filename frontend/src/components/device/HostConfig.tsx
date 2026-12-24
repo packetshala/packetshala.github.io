@@ -234,6 +234,8 @@ function Ipv6Form({ dev, onApply }: { dev: Device; onApply: () => void }) {
   const list = nic ? s6.addrs.get(`${dev.id}|${nic.name}`) || [] : [];
   const g = s6.gw.get(dev.id);
   const why = s6.slaacFail.get(dev.id);
+  const dns6 = s6.dhcp.get(dev.id)?.dns;
+  const dhcpWhy = s6.dhcpFail.get(dev.id);
   const addrBad = !!addr && !parseCidr6(addr);
   const gwBad = !!gw && parse6(gw) === null;
   return (
@@ -242,7 +244,7 @@ function Ipv6Form({ dev, onApply }: { dev: Device; onApply: () => void }) {
       <div className="flex gap-4">
         {(['off', 'auto', 'static'] as const).map((m) => (
           <label key={m} className="flex items-center gap-1.5">
-            <input type="radio" checked={mode === m} onChange={() => setMode(m)} /> {m === 'off' ? 'Off' : m === 'auto' ? 'Automatic (SLAAC)' : 'Static'}
+            <input type="radio" checked={mode === m} onChange={() => setMode(m)} /> {m === 'off' ? 'Off' : m === 'auto' ? 'Automatic (SLAAC / DHCPv6)' : 'Static'}
           </label>
         ))}
       </div>
@@ -275,13 +277,15 @@ function Ipv6Form({ dev, onApply }: { dev: Device; onApply: () => void }) {
           {list.map((a) => (
             <div key={String(a.addr)}>
               {a.type === 'link-local' ? 'Link-local' : 'Global'}: {fmt6(a.addr, false)}/{a.len}
-              {a.origin === 'slaac' ? ' (SLAAC)' : ''}
+              {a.origin === 'slaac' ? ' (SLAAC)' : a.origin === 'dhcp' ? ' (DHCPv6)' : ''}
             </div>
           ))}
           <div>Gateway: {g ? `${fmt6(g.ip, false)}${g.from === 'ra' ? ' (from router advertisement)' : ''}` : '—'}</div>
+          {!!dns6?.length && <div>DNS: {dns6.join(', ')} (DHCPv6)</div>}
         </div>
       )}
-      {mode === 'auto' && why && <Callout tone="warn">SLAAC found no prefix: {why}</Callout>}
+      {mode === 'auto' && why && !dns6 && <Callout tone="warn">SLAAC found no prefix: {why}</Callout>}
+      {mode === 'auto' && dhcpWhy && <Callout tone="warn">DHCPv6: {dhcpWhy}</Callout>}
       {mode !== 'off' && <p className="text-xs text-muted">The link-local address (FE80::/64) is built automatically from the MAC address with EUI-64. SLAAC needs a router with "ipv6 unicast-routing" and a /64 address on this LAN.</p>}
     </section>
   );

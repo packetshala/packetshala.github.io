@@ -4,12 +4,16 @@
 // Results are cached per topology revision.
 import { isConsoleCable } from './cables';
 import type { Device, FhrpGroup, Iface, Link, OspfProcess, SwMode, Topology } from './types';
+import { computeRouting } from './routing';
+import { syncVtp } from './vtp';
+import type { BgpDev } from './bgp';
+import type { IkeResult } from './ipsec';
+import type { TunnelInfo } from './tunnel';
 import { findIface, isHostType, isL3Iface, isSwitchType } from './devices';
-import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList, wildMatch } from './ip';
-import { evalAcl } from './acl';
+import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList } from './ip';
 import { carry, key, l2Flood, otherEnd } from './l2';
-import { computeEigrp, type EigrpDev } from './eigrp';
-import { computeRip, type RipDev } from './rip';
+import type { EigrpDev } from './eigrp';
+import type { RipDev } from './rip';
 import { serialProtoProblem } from './ppp';
 import { linkPhy, unpowered, type LinkPhy, type PhyPort } from './phy';
 
@@ -45,6 +49,7 @@ export interface StpPortInfo {
   num: number;
   edge: boolean;
   inconsistent?: boolean;
+  why?: 'PVID_Inc' | 'ROOT_Inc' | 'LOOP_Inc'; // reason of the inconsistent state
 }
 export interface StpBridge {
   dev: string;
@@ -70,6 +75,8 @@ export interface Route {
   ad: number;
   metric: number;
   nh: RouteNH[];
+  tag?: number; // tag of an external route
+  ibgp?: boolean; // learned from an iBGP neighbour
 }
 export interface OspfIf {
   iface: string;
@@ -86,6 +93,7 @@ export interface OspfIf {
   role: 'DR' | 'BDR' | 'DROTHER' | 'P2P' | 'LOOP' | 'WAIT';
   dr?: string;
   bdr?: string;
+  auth?: 0 | 1 | 2; // none, plain text, MD5
 }
 export interface OspfNbr {
   rid: string;
@@ -95,6 +103,33 @@ export interface OspfNbr {
   iface: string;
   dev: string;
   peerIface: string;
+  broken?: boolean; // FULL, but the network type does not fit: no routes over this link
+}
+export interface OspfVlink {
+  area: number; // transit area
+  rid: string; // router ID of the other end
+  up: boolean;
+  why?: string;
+  cost?: number;
+  dev?: string;
+  nh?: RouteNH[];
+}
+export interface OspfBorder {
+  rid: string;
+  cost: number;
+  nh: RouteNH[];
+  abr: boolean;
+  asbr: boolean;
+  area: number;
+  intra: boolean;
+}
+export interface OspfExtLsa {
+  prefix: string;
+  mask: string;
+  adv: string;
+  metric: number;
+  type: 1 | 2;
+  tag?: number;
 }
 export interface OspfDev {
   pid: number;
@@ -102,6 +137,11 @@ export interface OspfDev {
   ifaces: OspfIf[];
   nbrs: OspfNbr[];
   problems: string[];
+  adjProblems?: string[];
+  abr?: boolean; // area border router
+  asbr?: boolean; // originates external routes
+  vlinks?: OspfVlink[];
+  borders?: OspfBorder[];
 }
 
 export interface DerivedState {
@@ -119,6 +159,12 @@ export interface DerivedState {
   inconsistent: Set<string>;
   routes: Map<string, Route[]>;
   ospf: Map<string, OspfDev>;
+  /** summary LSAs per area, external LSAs, NSSA external LSAs per area (only with several areas or external routes) */
+  ospfDb?: { sum: Map<number, { prefix: string; mask: string; adv: string; cost: number }[]>; asbr: Map<number, { id: string; adv: string; cost: number }[]>; ext: OspfExtLsa[]; nssa: Map<number, OspfExtLsa[]> };
+  bgp?: Map<string, BgpDev>;
+  tunnels: Map<string, TunnelInfo>; // key dev|iface
+  ike: Map<string, IkeResult>; // result of the IPsec negotiation per crypto map entry
+  segs: Map<string, { device: string; iface: string }[]>; // layer-3 neighbours of an interface (cache)
   eigrp?: Map<string, EigrpDev>;
   rip?: Map<string, RipDev>;
   hsrp: Map<string, HsrpInfo[]>; // key dev|iface (HSRP and VRRP groups)
@@ -352,6 +398,9 @@ export function computeState(topo: Topology): DerivedState {
     inconsistent: new Set(),
     routes: new Map(),
     ospf: new Map(),
+    tunnels: new Map(),
+    ike: new Map(),
+    segs: new Map(),
     hsrp: new Map(),
     phy: new Map(),
     off: unpowered(topo),
@@ -378,9 +427,9 @@ export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) {
     if (!isSwitchType(d.type)) continue;
     for (const i of d.interfaces) {
-      if (!i.bpduguard || !i.switchport) continue;
+      if (!i.bpduguard || !i.switchport || i.bpdufilter) continue;
       const p = peerOf(d.id, i.name);
-      if (p && isSwitchType(p.dev.type) && p.iface.switchport && !p.iface.shutdown) bpduErr.add(key(d.id, i.name));
+      if (p && isSwitchType(p.dev.type) && p.iface.switchport && !p.iface.shutdown && !p.iface.bpdufilter) bpduErr.add(key(d.id, i.name));
     }
   }
   const errOf = (d: Device, i: Iface) => i.errDisabled || bpduErr.has(key(d.id, i.name));
@@ -430,7 +479,7 @@ export function computeState(topo: Topology): DerivedState {
         st.up.set(key(d.id, i.name), { admin, line, proto: line && proto, err: err ? 'err-disabled' : undefined, why });
       } else if (i.kind === 'loopback') {
         st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: !i.shutdown, proto: !i.shutdown });
-      }
+      } else if (i.kind === 'tunnel') st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: !i.shutdown, proto: false }); // see tunnel.ts
     }
     for (const i of d.interfaces) {
       if (i.kind === 'subif') {
@@ -521,6 +570,11 @@ export function computeState(topo: Topology): DerivedState {
 
   // ---- layer-2 ports + operational modes
   for (const d of Object.values(topo.devices)) {
+    if (!isSwitchType(d.type)) continue;
+    for (const i of d.interfaces) if (i.switchport && i.kind === 'eth') st.oper.set(key(d.id, i.name), mkOper(d, st.bundle.has(key(d.id, i.name)) ? (findIface(d, st.bundle.get(key(d.id, i.name))!) ?? i) : i, i));
+  }
+  syncVtp(topo, st, peerOf);
+  for (const d of Object.values(topo.devices)) {
     if (!isSwitchType(d.type) && d.type !== 'wrouter') continue;
     const ports: string[] = [];
     for (const i of d.interfaces) {
@@ -593,19 +647,8 @@ export function computeState(topo: Topology): DerivedState {
   // ---- HSRP / VRRP (first hop redundancy) election
   electFhrp(topo, st);
 
-  // ---- routing: connected + static (first pass), OSPF, static (second pass)
-  for (const d of Object.values(topo.devices)) {
-    if (!deviceRoutes(d)) continue;
-    st.routes.set(d.id, buildBaseRoutes(d, st, null));
-  }
-  computeOspf(topo, st, peerOf);
-  const eigrpRoutes = computeEigrp(topo, st, peerOf, deviceRoutes);
-  const ripRoutes = computeRip(topo, st, peerOf, deviceRoutes);
-  for (const d of Object.values(topo.devices)) {
-    if (!deviceRoutes(d)) continue;
-    const dyn = [...(st.routes.get(d.id) || []).filter((r) => r.code.startsWith('O')), ...(eigrpRoutes.get(d.id) || []), ...(ripRoutes.get(d.id) || [])];
-    st.routes.set(d.id, buildBaseRoutes(d, st, dyn));
-  }
+  // ---- routing protocols, redistribution and tunnels
+  computeRouting(topo, st);
 
   // ---- warnings: duplicate IPs
   const seen = new Map<string, string>();
@@ -652,6 +695,7 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
 
   // PVID / native VLAN inconsistency detection (per link, once)
   const linkPeers = new Map<string, { a: Device; ap: string; b: Device; bp: string }>();
+  const cfgOf = (d: Device, port: string) => findIface(d, port);
   for (const d of bridges) {
     for (const port of st.l2Ports.get(d.id) || []) {
       const phys = physOf(d, port);
@@ -672,6 +716,8 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
     }
   }
 
+  // "spanning-tree guard": ports that are blocked because of the BPDUs they get (or miss)
+  const guard = new Map<string, 'ROOT_Inc' | 'LOOP_Inc'>();
   for (const v of [...allVlans].sort((a, b) => a - b)) {
     const inV = bridges.filter((b) => st.vlansActive.get(b.id)?.has(v));
     const info = new Map<string, { prio: number; mac: string; ports: string[] }>();
@@ -684,7 +730,7 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
       info.set(b.id, { prio, mac: baseMac(b), ports });
     }
     type Edge = { x: string; px: string; y: string; py: string };
-    const edges: Edge[] = [];
+    let edges: Edge[] = [];
     for (const b of inV) {
       for (const p of info.get(b.id)!.ports) {
         const lp = linkPeers.get(key(b.id, p));
@@ -692,6 +738,13 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
         if (!info.get(lp.b.id)?.ports.includes(lp.bp)) continue;
         if (st.inconsistent.has(`${b.id}|${p}|${v}`)) continue;
         if (carry(st, b.id, p, v) !== carry(st, lp.b.id, lp.bp, v)) continue;
+        // BPDU filter: no BPDUs pass this link, so both ends think that no switch is there
+        const mine = cfgOf(b, p);
+        const theirs = cfgOf(lp.b, lp.bp);
+        if (mine?.bpdufilter || theirs?.bpdufilter) {
+          if (mine?.stpGuard === 'loop' && !mine.bpdufilter) guard.set(`${b.id}|${p}|${v}`, 'LOOP_Inc');
+          continue;
+        }
         edges.push({ x: b.id, px: p, y: lp.b.id, py: lp.bp });
       }
     }
@@ -700,6 +753,10 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
     const rootPort = new Map<string, string>();
     const rootOf = new Map<string, string>();
     const sorted = [...inV].sort((a, b) => cmpBid(info.get(a.id)!, info.get(b.id)!));
+    const elect = () => {
+    rootCost.clear();
+    rootPort.clear();
+    rootOf.clear();
     for (const r of sorted) {
       if (rootOf.has(r.id)) continue;
       // BFS component
@@ -747,6 +804,24 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
         if (!changed) break;
       }
     }
+    };
+    elect();
+    // root guard: a port that would get a better BPDU than the own one must stay a designated port
+    for (let n = 0; n < inV.length * 2; n++) {
+      // the port next to the unwanted root acts first; after that the other ports do not see its BPDUs any more
+      const bad = edges.filter((e) => cfgOf(topo.devices[e.x], e.px)?.stpGuard === 'root' && !isDesignated(e)).sort((a, b) => (rootCost.get(a.y) ?? 0) - (rootCost.get(b.y) ?? 0))[0];
+      if (!bad) break;
+      guard.set(`${bad.x}|${bad.px}|${v}`, 'ROOT_Inc');
+      edges = edges.filter((e) => !(e.x === bad.x && e.px === bad.px) && !(e.y === bad.x && e.py === bad.px));
+      elect();
+    }
+    function isDesignated(e: Edge): boolean {
+      if (rootPort.get(e.x) === e.px) return false;
+      if (rootPort.get(e.y) === e.py) return true;
+      const a = { c: rootCost.get(e.x) ?? 0, bid: info.get(e.x)!, pid: portNum(topo.devices[e.x], e.px) };
+      const b = { c: rootCost.get(e.y) ?? 0, bid: info.get(e.y)!, pid: portNum(topo.devices[e.y], e.py) };
+      return a.c < b.c || (a.c === b.c && (cmpBid(a.bid, b.bid) < 0 || (cmpBid(a.bid, b.bid) === 0 && a.pid < b.pid)));
+    }
     const vlanInfo: StpVlan = { vlan: v, bridges: new Map() };
     for (const b of inV) {
       const bi = info.get(b.id)!;
@@ -754,17 +829,14 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
       for (const p of bi.ports) {
         const ifc = findIface(b, p);
         const e = edges.find((x) => x.x === b.id && x.px === p);
-        let role: StpPortInfo['role'] = 'Desg';
-        if (rootPort.get(b.id) === p) role = 'Root';
-        else if (e) {
-          const mine = { c: rootCost.get(b.id) ?? 0, bid: bi, pid: portNum(b, p) };
-          const theirs = { c: rootCost.get(e.y) ?? 0, bid: info.get(e.y)!, pid: portNum(topo.devices[e.y], e.py) };
-          const peerIsRootPort = rootPort.get(e.y) === e.py;
-          if (!peerIsRootPort) {
-            const mineBetter = mine.c < theirs.c || (mine.c === theirs.c && (cmpBid(mine.bid, theirs.bid) < 0 || (cmpBid(mine.bid, theirs.bid) === 0 && mine.pid < theirs.pid)));
-            if (!mineBetter) role = 'Altn';
-          }
+        const g = guard.get(`${b.id}|${p}|${v}`);
+        if (g) {
+          st.blocked.add(`${b.id}|${p}|${v}`);
+          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p), prio: ifc?.stpPortPriority ?? 128, num: portNum(b, p), edge: false, inconsistent: true, why: g });
+          st.warnings.push(g === 'ROOT_Inc' ? `%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.` : `%SPANTREE-2-LOOPGUARD_BLOCK: Loop guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.`);
+          continue;
         }
+        const role: StpPortInfo['role'] = rootPort.get(b.id) === p ? 'Root' : e && !isDesignated(e) ? 'Altn' : 'Desg';
         const state = role === 'Altn' ? 'BLK' : 'FWD';
         if (state === 'BLK') st.blocked.add(`${b.id}|${p}|${v}`);
         ports.push({ port: p, role, state, cost: costOf(b, p), prio: ifc?.stpPortPriority ?? 128, num: portNum(b, p), edge: !!ifc?.portfast && !e });
@@ -772,7 +844,7 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
       // inconsistent ports (shown as blocked)
       for (const p of st.l2Ports.get(b.id) || []) {
         if (st.inconsistent.has(`${b.id}|${p}|${v}`)) {
-          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p), prio: 128, num: portNum(b, p), edge: false, inconsistent: true });
+          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p), prio: 128, num: portNum(b, p), edge: false, inconsistent: true, why: 'PVID_Inc' });
         }
       }
       vlanInfo.bridges.set(b.id, { dev: b.id, prio: bi.prio, mac: bi.mac, rootCost: rootCost.get(b.id) ?? 0, rootPort: rootPort.get(b.id), rootDev: rootOf.get(b.id) || b.id, ports });
@@ -809,7 +881,7 @@ export function lpm(routes: Route[], ip: string, exclude?: Route): Route | undef
   return best;
 }
 
-function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null): Route[] {
+export function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null): Route[] {
   const ios = d.ios;
   const base = connectedRoutes(d, st);
   const pool: Route[] = [...base, ...(ospf || [])];
@@ -818,7 +890,7 @@ function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null): Rou
     let ok = false;
     const nh: RouteNH = {};
     if (s.iface) {
-      ok = !!st.up.get(key(d.id, s.iface))?.proto;
+      ok = s.iface === 'Null0' || !!st.up.get(key(d.id, s.iface))?.proto;
       nh.iface = s.iface;
       if (s.nextHop) nh.ip = s.nextHop;
     } else if (s.nextHop) {
@@ -860,205 +932,6 @@ function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null): Rou
     }
   }
   return out;
-}
-
-function computeOspf(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn: string) => { dev: Device; iface: Iface; link: Link } | null) {
-  const devs = Object.values(topo.devices).filter((d) => deviceRoutes(d) && d.ios && d.ios.ospf.length);
-  for (const d of devs) {
-    const proc = d.ios!.ospf[0];
-    const od: OspfDev = { pid: proc.pid, ifaces: [], nbrs: [], problems: [] };
-    const nets = [...proc.networks].sort((a, b) => ipToInt(a.wildcard) - ipToInt(b.wildcard));
-    for (const i of d.interfaces) {
-      if (!i.ip || !i.mask || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
-      const n = nets.find((x) => wildMatch(i.ip!, x.ip, x.wildcard));
-      if (!n) continue;
-      const listed = proc.passive.includes(i.name);
-      const passive = proc.passiveDefault ? !listed : listed;
-      od.ifaces.push({
-        iface: i.name,
-        ip: i.ip,
-        mask: i.mask,
-        area: n.area,
-        cost: ospfCost(i, proc),
-        passive,
-        loopback: i.kind === 'loopback',
-        serial: i.kind === 'serial',
-        prio: i.ospfPriority ?? 1,
-        hello: i.ospfHello ?? 10,
-        dead: i.ospfDead ?? (i.ospfHello ? i.ospfHello * 4 : 40),
-        role: i.kind === 'loopback' ? 'LOOP' : i.kind === 'serial' ? 'P2P' : 'WAIT',
-      });
-    }
-    // router ID
-    if (proc.routerId) od.rid = proc.routerId;
-    else {
-      const loops = d.interfaces.filter((i) => i.kind === 'loopback' && i.ip && !i.shutdown).map((i) => i.ip!);
-      const pickMax = (l: string[]) => l.sort((a, b) => ipToInt(b) - ipToInt(a))[0];
-      od.rid = loops.length ? pickMax(loops) : pickMax(d.interfaces.filter((i) => i.ip && st.up.get(key(d.id, i.name))?.proto).map((i) => i.ip!));
-    }
-    if (!od.rid) od.problems.push('%OSPF-4-NORTRID: OSPF process cannot pick a router-id (no up interface with an IP address)');
-    st.ospf.set(d.id, od);
-  }
-  // duplicate router IDs
-  const rids = new Map<string, string>();
-  for (const [id, od] of st.ospf) {
-    if (!od.rid) continue;
-    if (rids.has(od.rid)) {
-      const other = topo.devices[rids.get(od.rid)!];
-      od.problems.push(`%OSPF-4-DUP_RTRID: duplicate router-id ${od.rid} also used by ${other.name}`);
-      st.ospf.get(other.id)!.problems.push(`%OSPF-4-DUP_RTRID: duplicate router-id ${od.rid} also used by ${topo.devices[id].name}`);
-    }
-    rids.set(od.rid, id);
-  }
-
-  // neighbours
-  const ospfPkt = (src: string) => ({ src, dst: '224.0.0.5', proto: 'ospf' as const, ttl: 1 });
-  for (const d of devs) {
-    const od = st.ospf.get(d.id)!;
-    if (!od.rid) continue;
-    for (const oi of od.ifaces) {
-      if (oi.passive || oi.loopback) continue;
-      const candidates: { dev: Device; iface: string }[] = [];
-      if (oi.serial) {
-        const p = peerOf(d.id, oi.iface);
-        if (p) candidates.push({ dev: p.dev, iface: p.iface.name });
-      } else {
-        const ifc = findIface(d, oi.iface)!;
-        const fl = l2Flood(topo, st, d.id, oi.iface, { srcMac: ifc.mac, kind: 'ospf' });
-        for (const e of fl.endpoints) candidates.push({ dev: topo.devices[e.device], iface: e.iface });
-      }
-      for (const c of candidates) {
-        const pod = st.ospf.get(c.dev.id);
-        if (!pod || !pod.rid || c.dev.id === d.id) continue;
-        const pi = pod.ifaces.find((x) => x.iface === c.iface);
-        const pIface = findIface(c.dev, c.iface)!;
-        const tag = `${d.name} ${oi.iface} <-> ${c.dev.name} ${c.iface}`;
-        if (!pi) continue;
-        if (pi.passive) continue;
-        if (networkOf(oi.ip, oi.mask) !== networkOf(pi.ip, pi.mask) || oi.mask !== pi.mask) {
-          if (!oi.serial) od.problems.push(`${tag}: subnet/mask mismatch (${oi.ip}/${maskToPrefix(oi.mask)} vs ${pi.ip}/${maskToPrefix(pi.mask)})`);
-          if (oi.serial && networkOf(oi.ip, oi.mask) !== networkOf(pi.ip, pi.mask)) {
-            od.problems.push(`${tag}: subnet mismatch`);
-            continue;
-          }
-          if (!oi.serial) continue;
-        }
-        if (oi.area !== pi.area) {
-          od.problems.push(`${tag}: area mismatch (area ${oi.area} vs area ${pi.area})`);
-          continue;
-        }
-        if (oi.hello !== pi.hello || oi.dead !== pi.dead) {
-          od.problems.push(`${tag}: hello/dead timer mismatch (${oi.hello}/${oi.dead} vs ${pi.hello}/${pi.dead})`);
-          continue;
-        }
-        if (od.rid === pod.rid) continue;
-        const myIf = findIface(d, oi.iface)!;
-        if (!evalAcl(d.ios!.acls, myIf.aclIn, ospfPkt(pi.ip), false).permit || !evalAcl(c.dev.ios!.acls, pIface.aclIn, ospfPkt(oi.ip), false).permit) {
-          od.problems.push(`${tag}: OSPF hellos blocked by an inbound ACL`);
-          continue;
-        }
-        od.nbrs.push({ rid: pod.rid, prio: pi.prio, state: '', ip: pi.ip, iface: oi.iface, dev: c.dev.id, peerIface: c.iface });
-      }
-    }
-  }
-  // DR/BDR election
-  const ridInt = (r: string) => ipToInt(r);
-  for (const d of devs) {
-    const od = st.ospf.get(d.id)!;
-    for (const oi of od.ifaces) {
-      if (oi.loopback || oi.passive) continue;
-      const nb = od.nbrs.filter((n) => n.iface === oi.iface);
-      if (oi.serial) {
-        for (const n of nb) n.state = 'FULL/  -';
-        continue;
-      }
-      const parts = [{ rid: od.rid!, prio: oi.prio, ip: oi.ip, self: true }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, ip: n.ip, self: false }))];
-      const elig = parts.filter((p) => p.prio > 0).sort((a, b) => b.prio - a.prio || ridInt(b.rid) - ridInt(a.rid));
-      const dr = elig[0];
-      const bdr = elig[1];
-      oi.dr = dr?.ip;
-      oi.bdr = bdr?.ip;
-      oi.role = dr?.self ? 'DR' : bdr?.self ? 'BDR' : nb.length ? 'DROTHER' : 'DR';
-      if (!nb.length) {
-        oi.role = 'DR';
-        oi.dr = oi.ip;
-      }
-      for (const n of nb) {
-        const nRole = dr && n.rid === dr.rid ? 'DR' : bdr && n.rid === bdr.rid ? 'BDR' : 'DROTHER';
-        const full = oi.role === 'DR' || oi.role === 'BDR' || nRole !== 'DROTHER';
-        n.state = `${full ? 'FULL' : '2WAY'}/${nRole}`;
-      }
-    }
-  }
-
-  // SPF
-  type Pref = { prefix: string; mask: string; cost: number; area: number; dev: string };
-  const prefixes: Pref[] = [];
-  const originators: string[] = [];
-  for (const d of devs) {
-    const od = st.ospf.get(d.id)!;
-    if (!od.rid) continue;
-    for (const oi of od.ifaces) {
-      if (oi.loopback) prefixes.push({ prefix: oi.ip, mask: '255.255.255.255', cost: oi.cost, area: oi.area, dev: d.id });
-      else prefixes.push({ prefix: networkOf(oi.ip, oi.mask), mask: oi.mask, cost: oi.cost, area: oi.area, dev: d.id });
-    }
-    const proc = d.ios!.ospf[0];
-    if (proc.defaultOriginate) {
-      const base = st.routes.get(d.id) || [];
-      if (base.some((r) => r.prefix === '0.0.0.0' && r.mask === '0.0.0.0') || (d.ios!.extraLines.includes('__ospf_default_always'))) originators.push(d.id);
-    }
-  }
-  for (const d of devs) {
-    const od = st.ospf.get(d.id)!;
-    if (!od.rid) continue;
-    const myAreas = new Set(od.ifaces.map((i) => i.area));
-    const dist = new Map<string, number>([[d.id, 0]]);
-    const first = new Map<string, RouteNH[]>([[d.id, []]]);
-    const done = new Set<string>();
-    while (true) {
-      let u: string | null = null;
-      for (const [k, v] of dist) if (!done.has(k) && (u === null || v < dist.get(u)!)) u = k;
-      if (u === null) break;
-      done.add(u);
-      const uod = st.ospf.get(u)!;
-      for (const n of uod.nbrs) {
-        // adjacency must be seen from both sides
-        const back = st.ospf.get(n.dev)?.nbrs.some((x) => x.dev === u && x.peerIface === n.iface);
-        if (!back) continue;
-        const cost = uod.ifaces.find((x) => x.iface === n.iface)!.cost;
-        const nd = dist.get(u)! + cost;
-        const hops = u === d.id ? [{ ip: n.ip, iface: n.iface }] : first.get(u)!;
-        const cur = dist.get(n.dev);
-        if (cur === undefined || nd < cur) {
-          dist.set(n.dev, nd);
-          first.set(n.dev, hops);
-        } else if (nd === cur && !done.has(n.dev)) {
-          const merged = [...first.get(n.dev)!];
-          for (const h of hops) if (!merged.some((m) => m.ip === h.ip)) merged.push(h);
-          first.set(n.dev, merged);
-        }
-      }
-    }
-    const connected = new Set((st.routes.get(d.id) || []).filter((r) => r.code === 'C' || r.code === 'L').map((r) => `${r.prefix}/${r.mask}`));
-    const best = new Map<string, Route>();
-    for (const p of prefixes) {
-      if (p.dev === d.id) continue;
-      const k = `${p.prefix}/${p.mask}`;
-      if (connected.has(k)) continue;
-      const dd = dist.get(p.dev);
-      if (dd === undefined) continue;
-      const metric = dd + p.cost;
-      const code = myAreas.has(p.area) ? 'O' : 'O IA';
-      const cur = best.get(k);
-      if (!cur || metric < cur.metric) best.set(k, { code, prefix: p.prefix, mask: p.mask, ad: 110, metric, nh: [...first.get(p.dev)!] });
-      else if (metric === cur.metric) for (const h of first.get(p.dev)!) if (!cur.nh.some((x) => x.ip === h.ip)) cur.nh.push(h);
-    }
-    if (!originators.includes(d.id)) {
-      const reach = originators.filter((o) => dist.has(o)).sort((a, b) => dist.get(a)! - dist.get(b)!);
-      if (reach.length) best.set('0.0.0.0/0.0.0.0', { code: 'O*E2', prefix: '0.0.0.0', mask: '0.0.0.0', ad: 110, metric: 1, nh: [...first.get(reach[0])!] });
-    }
-    st.routes.set(d.id, [...(st.routes.get(d.id) || []), ...best.values()]);
-  }
 }
 
 export function isUp(st: DerivedState, dev: string, ifn: string) {

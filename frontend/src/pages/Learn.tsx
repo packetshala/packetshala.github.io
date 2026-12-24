@@ -42,7 +42,7 @@ export function LearnPage() {
                 <ProgressRing value={(100 * mdone) / m.topics.length} size={64} stroke={6} tone={mdone === m.topics.length ? 'ok' : 'accent'} label={<span className="text-[13px]">{mdone}/{m.topics.length}</span>} />
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-semibold tracking-wide text-muted uppercase">
-                    Module {m.num} · exam weight {m.weight}
+                    Module {m.num} · {m.weight === 'extra' ? 'not part of the exam' : `exam weight ${m.weight}`}
                   </div>
                   <h2 className="text-base font-semibold">{m.title}</h2>
                   <p className="mt-1 text-sm text-muted">{m.intro}</p>

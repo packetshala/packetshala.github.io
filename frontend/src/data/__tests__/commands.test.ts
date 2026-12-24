@@ -5,7 +5,7 @@ import { emptyTopology, createDevice } from '../../engine/devices';
 
 const ERR = /^% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)/;
 const switchCats = ['Switching', 'STP & EtherChannel'];
-const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel/;
+const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session/;
 
 it('every reference example runs in PacketShala', () => {
   const bad: string[] = [];
@@ -34,6 +34,13 @@ it('every reference example runs in PacketShala', () => {
       tacacs: ['enable', 'configure terminal', 'tacacs server T'],
       aaagroup: ['enable', 'configure terminal', 'aaa new-model', 'aaa group server radius T'],
       raguard: ['enable', 'configure terminal', 'ipv6 nd raguard policy T'],
+      bgp: ['enable', 'configure terminal', 'interface lo0', 'router bgp 65001'],
+      routemap: ['enable', 'configure terminal', 'route-map T permit 10'],
+      tunnel: ['enable', 'configure terminal', 'interface tunnel0'],
+      isakmp: ['enable', 'configure terminal', 'crypto isakmp policy 10'],
+      cryptomap: ['enable', 'configure terminal', 'crypto map CMAP 10 ipsec-isakmp'],
+      acl6: ['enable', 'configure terminal', 'ipv6 access-list T'],
+      dhcp6: ['enable', 'configure terminal', 'ipv6 dhcp pool T'],
     };
     if (r.cmd === 'clock rate' || r.cmd === 'encapsulation ppp') pre.if = ['enable', 'configure terminal', 'interface s0/1/0'];
     if (r.cmd === 'ppp authentication') pre.if = ['enable', 'configure terminal', 'interface s0/1/0', 'encapsulation ppp'];

@@ -19,7 +19,11 @@ export const PORT_NAMES: Record<string, number> = {
   tftp: 69,
   https: 443,
   syslog: 514,
+  isakmp: 500,
+  'non500-isakmp': 4500,
 };
+/** 80 -> "www" */
+export const portName = (p: number): string => Object.entries(PORT_NAMES).find(([k, v]) => v === p && !['dns', 'http', 'ssh'].includes(k))?.[0] ?? String(p);
 
 export function aclKind(name: string): 'standard' | 'extended' | null {
   if (!/^\d+$/.test(name)) return null;
@@ -29,7 +33,7 @@ export function aclKind(name: string): 'standard' | 'extended' | null {
   return null;
 }
 
-function portMatch(op: string | undefined, ports: number[] | undefined, p: number | undefined): boolean {
+export function portMatch(op: string | undefined, ports: number[] | undefined, p: number | undefined): boolean {
   if (!op) return true;
   if (p === undefined) return false;
   const [a, b] = ports || [];
@@ -53,14 +57,7 @@ export function entryMatches(acl: Acl, e: AclEntry, pkt: Packet): boolean {
   if (!wildMatch(pkt.src, e.src, e.srcWild)) return false;
   if (acl.type === 'standard') return true;
   if (!wildMatch(pkt.dst, e.dst, e.dstWild)) return false;
-  if (e.proto !== 'ip') {
-    if (e.proto === 'icmp' && pkt.proto !== 'icmp') return false;
-    if (e.proto === 'tcp' && pkt.proto !== 'tcp') return false;
-    if (e.proto === 'udp' && pkt.proto !== 'udp') return false;
-    if (e.proto === 'ospf' && pkt.proto !== 'ospf') return false;
-    if (e.proto === 'eigrp' && pkt.proto !== 'eigrp') return false;
-    if (!['icmp', 'tcp', 'udp', 'ospf', 'eigrp'].includes(e.proto)) return false;
-  }
+  if (e.proto !== 'ip' && e.proto !== pkt.proto) return false;
   if (e.proto === 'icmp' && e.icmpType) {
     if (e.icmpType === 'echo' && pkt.icmpType !== 'echo') return false;
     if (e.icmpType === 'echo-reply' && pkt.icmpType !== 'echo-reply') return false;

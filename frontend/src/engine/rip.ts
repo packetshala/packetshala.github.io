@@ -10,12 +10,13 @@
 //   classful network when the update crosses a major network boundary. RIPv1 inside the
 //   same major network only sends subnets with the same mask as the outgoing interface.
 // - A router ignores a classful summary of a major network it has its own subnets in.
-import type { Device, Iface, Link, RipProcess, Topology } from './types';
+import type { Device, RipProcess, Topology } from './types';
 import type { DerivedState, Route } from './compute';
+import type { ExtRoute } from './redist';
 import { findIface, isL3Iface } from './devices';
 import { ipToInt, networkOf } from './ip';
 import { evalAcl } from './acl';
-import { key, l2Flood } from './l2';
+import { key, l3Peers } from './l2';
 
 export interface RipIf {
   iface: string;
@@ -37,6 +38,13 @@ export interface RipDbEntry {
   connected?: string; // interface name when directly connected
   via: { ip: string; iface: string }[];
   isDefault?: boolean;
+  redist?: string; // redistributed from this source
+}
+export interface RipEdge {
+  from: string;
+  fromIf: RipIf;
+  to: string;
+  toIf: RipIf;
 }
 export interface RipDev {
   version?: 1 | 2;
@@ -45,6 +53,8 @@ export interface RipDev {
   sources: RipSource[]; // neighbours whose updates are accepted
   db: RipDbEntry[];
   problems: string[];
+  adjProblems?: string[];
+  edges: RipEdge[]; // updates this router sends: interface -> neighbour
 }
 
 export function classfulMask(ip: string): string {
@@ -57,17 +67,16 @@ export function ripProc(d: Device): RipProcess | undefined {
   return d.ios?.rip;
 }
 
-type PeerOf = (dev: string, ifn: string) => { dev: Device; iface: Iface; link: Link } | null;
-type Ent = { metric: number; nhs: { ip: string; iface: string }[]; connected?: string; isDefault?: boolean };
+type Ent = { metric: number; nhs: { ip: string; iface: string }[]; connected?: string; isDefault?: boolean; own?: boolean; redist?: string; tag?: number };
 
-export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string, RipDev> }, peerOf: PeerOf, routerOk: (d: Device) => boolean): Map<string, Route[]> {
-  const out = new Map<string, Route[]>();
+/** RIP interfaces, and who hears whose updates */
+export function ripAdjacency(topo: Topology, st: DerivedState, routerOk: (d: Device) => boolean) {
   const res = new Map<string, RipDev>();
   st.rip = res;
   const devs = Object.values(topo.devices).filter((d) => routerOk(d) && ripProc(d));
   for (const d of devs) {
     const p = ripProc(d)!;
-    const rd: RipDev = { version: p.version, autoSummary: p.autoSummary !== false, ifaces: [], sources: [], db: [], problems: [] };
+    const rd: RipDev = { version: p.version, autoSummary: p.autoSummary !== false, ifaces: [], sources: [], db: [], problems: [], edges: [] };
     const send: 1 | 2 = p.version ?? 1;
     const recv: (1 | 2)[] = p.version ? [p.version] : [1, 2];
     for (const i of d.interfaces) {
@@ -79,23 +88,12 @@ export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string
     res.set(d.id, rd);
   }
 
-  // who hears whose updates: (sender, interface) -> (receiver, interface)
-  type Edge = { from: string; fromIf: RipIf; to: string; toIf: RipIf };
-  const edges: Edge[] = [];
   for (const d of devs) {
     const rd = res.get(d.id)!;
     for (const ri of rd.ifaces) {
       const me = findIface(d, ri.iface)!;
       if (ri.passive || me.kind === 'loopback') continue;
-      const cands: { dev: Device; iface: string }[] = [];
-      if (me.kind === 'serial') {
-        const pr = peerOf(d.id, ri.iface);
-        if (pr) cands.push({ dev: pr.dev, iface: pr.iface.name });
-      } else {
-        const fl = l2Flood(topo, st, d.id, ri.iface, { srcMac: me.mac, kind: 'bcast' });
-        for (const e of fl.endpoints) cands.push({ dev: topo.devices[e.device], iface: e.iface });
-      }
-      for (const c of cands) {
+      for (const c of l3Peers(topo, st, d.id, me).map((e) => ({ dev: topo.devices[e.device], iface: e.iface }))) {
         if (c.dev.id === d.id) continue;
         const prd = res.get(c.dev.id);
         const pri = prd?.ifaces.find((x) => x.iface === c.iface);
@@ -115,32 +113,50 @@ export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string
           prd.problems.push(`${tag}: RIP updates from ${ri.ip} blocked by inbound ACL ${pIf?.aclIn}`);
           continue;
         }
-        edges.push({ from: d.id, fromIf: ri, to: c.dev.id, toIf: pri });
+        rd.edges.push({ from: d.id, fromIf: ri, to: c.dev.id, toIf: pri });
         if (!prd.sources.some((s) => s.ip === ri.ip)) prd.sources.push({ ip: ri.ip, iface: c.iface, dev: d.id });
       }
     }
   }
 
-  // own entries: connected subnets of RIP interfaces (+ default when originated)
+  for (const rd of res.values()) rd.adjProblems = [...rd.problems];
+}
+
+/** converged RIP tables. ext: redistributed routes per device; usable: see eigrpRoutes */
+export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, ExtRoute[]>, usable?: (dev: string, k: string, ad: number, code: string) => boolean): Map<string, Route[]> {
+  const out = new Map<string, Route[]>();
+  const res = st.rip!;
+  const devs = [...res.keys()].map((id) => topo.devices[id]);
+  const edges = [...res.values()].flatMap((r) => r.edges);
+  // own entries: connected subnets of RIP interfaces (+ default when originated, + redistributed routes)
   const tables = new Map<string, Map<string, Ent>>();
   const subnetted = new Map<string, Set<string>>(); // major networks a router has its own subnets of
   for (const d of devs) {
     const rd = res.get(d.id)!;
+    rd.problems = [...(rd.adjProblems || [])];
+    rd.db = [];
     const t = new Map<string, Ent>();
-    for (const ri of rd.ifaces) t.set(`${networkOf(ri.ip, ri.mask)}/${ri.mask}`, { metric: 0, nhs: [], connected: ri.iface });
-    if (ripProc(d)!.defaultOriginate) t.set('0.0.0.0/0.0.0.0', { metric: 0, nhs: [], isDefault: true });
+    for (const ri of rd.ifaces) t.set(`${networkOf(ri.ip, ri.mask)}/${ri.mask}`, { metric: 0, nhs: [], connected: ri.iface, own: true });
+    // the seed metric is what the neighbour sees
+    for (const x of ext.get(d.id) || []) {
+      const k = `${x.prefix}/${x.mask}`;
+      if (!t.has(k)) t.set(k, { metric: x.metric - 1, nhs: [], own: true, redist: x.from, isDefault: x.mask === '0.0.0.0' || undefined, tag: x.tag });
+    }
+    if (ripProc(d)!.defaultOriginate) t.set('0.0.0.0/0.0.0.0', { metric: 0, nhs: [], isDefault: true, own: true });
     tables.set(d.id, t);
     subnetted.set(d.id, new Set(d.interfaces.filter((i) => i.ip && i.mask && i.mask !== classfulMask(i.ip) && st.up.get(key(d.id, i.name))?.proto).map((i) => classfulNet(i.ip!))));
   }
 
   // what a sender puts in one update out of one interface: key -> metric
-  const advertise = (from: string, fi: RipIf): Map<string, number> => {
-    const adv = new Map<string, number>();
+  const advertise = (from: string, fi: RipIf): Map<string, { m: number; tag?: number }> => {
+    const adv = new Map<string, { m: number; tag?: number }>();
+    const ad = ripProc(topo.devices[from])!.distance ?? 120;
     const rd = res.get(from)!;
     const majorOut = classfulNet(fi.ip);
     for (const [k, e] of tables.get(from)!) {
       if (e.nhs.some((n) => n.iface === fi.iface)) continue; // split horizon
       if (e.connected === fi.iface) continue; // the subnet of the link itself is known on the other side
+      if (!e.own && usable && !usable(from, k, ad, 'R')) continue;
       const [prefix, mask] = k.split('/');
       let ak = k;
       if (!e.isDefault) {
@@ -149,7 +165,7 @@ export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string
         else if (fi.send === 1 && mask !== fi.mask) continue; // RIPv1 carries no mask
       }
       const m = e.metric;
-      if (!adv.has(ak) || m < adv.get(ak)!) adv.set(ak, m);
+      if (!adv.has(ak) || m < adv.get(ak)!.m) adv.set(ak, { m, tag: e.tag });
     }
     return adv;
   };
@@ -159,7 +175,7 @@ export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string
     for (const e of edges) {
       const adv = advertise(e.from, e.fromIf);
       const t = tables.get(e.to)!;
-      for (const [k, m0] of adv) {
+      for (const [k, { m: m0, tag }] of adv) {
         const metric = m0 + 1;
         if (metric > 15) continue;
         const [prefix, mask] = k.split('/');
@@ -167,10 +183,10 @@ export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string
         // a classful summary of a major network this router has its own subnets of is ignored
         if (!isDefault && mask === classfulMask(prefix) && subnetted.get(e.to)!.has(prefix)) continue;
         const ex = t.get(k);
-        if (ex?.connected || (ex?.isDefault && ex.metric === 0)) continue;
+        if (ex?.own) continue;
         const nh = { ip: e.fromIf.ip, iface: e.toIf.iface };
         if (!ex || metric < ex.metric) {
-          t.set(k, { metric, nhs: [nh], isDefault });
+          t.set(k, { metric, nhs: [nh], isDefault, tag });
           changed = true;
         } else if (metric === ex.metric && !ex.nhs.some((n) => n.ip === nh.ip) && ex.nhs.length < 4) {
           ex.nhs.push(nh);
@@ -186,9 +202,9 @@ export function computeRip(topo: Topology, st: DerivedState & { rip?: Map<string
     const routes: Route[] = [];
     for (const [k, e] of tables.get(d.id)!) {
       const [prefix, mask] = k.split('/');
-      rd.db.push({ prefix, mask, metric: e.metric, connected: e.connected, via: e.nhs, isDefault: e.isDefault });
+      rd.db.push({ prefix, mask, metric: e.redist ? e.metric + 1 : e.metric, connected: e.connected, via: e.nhs, isDefault: e.isDefault, redist: e.redist });
       if (e.connected || !e.nhs.length) continue;
-      routes.push({ code: e.isDefault ? 'R*' : 'R', prefix, mask, ad: 120, metric: e.metric, nh: e.nhs.map((n) => ({ ip: n.ip, iface: n.iface })) });
+      routes.push({ code: e.isDefault ? 'R*' : 'R', prefix, mask, ad: ripProc(d)!.distance ?? 120, metric: e.metric, ...(e.tag !== undefined ? { tag: e.tag } : {}), nh: e.nhs.map((n) => ({ ip: n.ip, iface: n.iface })) });
     }
     rd.db.sort((a, b) => ipToInt(a.prefix) - ipToInt(b.prefix) || ipToInt(a.mask) - ipToInt(b.mask));
     out.set(d.id, routes);

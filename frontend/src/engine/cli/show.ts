@@ -1,3 +1,5 @@
+import { tunnelText } from './vpn';
+import { natGlobal } from '../sim';
 import { eigrpDelay } from '../eigrp';
 import { hwModel, hwModule, hwOf } from '../hardware';
 import type { Device, Iface, Topology } from '../types';
@@ -33,6 +35,7 @@ export function showIpIntBrief(topo: Topology, d: Device): string {
 function hwText(i: Iface) {
   if (i.kind === 'serial') return 'Hardware is HD64570';
   if (i.kind === 'loopback') return 'Hardware is Loopback';
+  if (i.kind === 'tunnel') return 'Hardware is Tunnel';
   if (i.kind === 'vlan') return `Hardware is EtherSVI, address is ${i.mac} (bia ${i.mac})`;
   if (i.kind === 'portchannel') return `Hardware is EtherChannel, address is ${i.mac} (bia ${i.mac})`;
   const t = i.bandwidth >= 1000000 ? 'Gigabit Ethernet' : 'Fast Ethernet';
@@ -47,15 +50,16 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
   for (const i of list) {
     const s = ifStatusText(st, d, i);
     const err = st.up.get(key(d.id, i.name))?.err;
-    out.push(`${i.name} is ${err ? 'down' : s.status}, line protocol is ${s.proto}${err ? ' (err-disabled)' : s.proto === 'up' ? ' (connected)' : ' (notconnect)'}`);
+    out.push(`${i.name} is ${err ? 'down' : s.status}, line protocol is ${s.proto}${err ? ' (err-disabled)' : i.kind === 'tunnel' ? '' : s.proto === 'up' ? ' (connected)' : ' (notconnect)'}`);
     out.push(`  ${hwText(i)}`);
     if (i.description) out.push(`  Description: ${i.description}`);
     if (i.ip) out.push(`  Internet address is ${i.ip}/${maskToPrefix(i.mask!)}`);
-    out.push(`  MTU 1500 bytes, BW ${i.bandwidth} Kbit/sec, DLY ${eigrpDelay(i)} usec,`);
+    out.push(`  MTU ${i.kind === 'tunnel' ? 17916 : 1500} bytes, BW ${i.bandwidth} Kbit/sec, DLY ${eigrpDelay(i)} usec,`);
     out.push('     reliability 255/255, txload 1/255, rxload 1/255');
     if (i.kind === 'subif') out.push(`  Encapsulation 802.1Q Virtual LAN, Vlan ID  ${i.encapVlan ?? 'not set'}`);
     else if (i.kind === 'serial' && i.encap === 'ppp') out.push(s.proto === 'up' ? '  Encapsulation PPP, LCP Open\n  Open: IPCP, CDPCP, loopback not set\n  Keepalive set (10 sec)' : '  Encapsulation PPP, LCP Closed, loopback not set\n  Keepalive set (10 sec)');
     else if (i.kind === 'serial') out.push('  Encapsulation HDLC, loopback not set, keepalive set (10 sec)');
+    else if (i.kind === 'tunnel') out.push(...tunnelText(topo, d, i));
     else out.push('  Encapsulation ARPA, loopback not set');
     if (i.kind === 'eth') {
       const p = st.phy.get(key(d.id, i.name));
@@ -64,7 +68,7 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
       const sp = p ? `${p.speed}Mb/s` : set(i.speedSetting) ? `${i.speedSetting}Mb/s` : 'Auto-speed';
       out.push(`  ${dup}, ${sp}, media type is ${mediaOf(topo, d, i)}`);
     }
-    out.push('  ARP type: ARPA, ARP Timeout 04:00:00');
+    if (i.kind !== 'tunnel') out.push('  ARP type: ARPA, ARP Timeout 04:00:00');
     out.push('  Last input 00:00:01, output 00:00:01, output hang never');
     out.push('  5 minute input rate 0 bits/sec, 0 packets/sec');
     const n = d.runtime.ctr?.[i.name] ?? { in: 0, out: 0, crc: 0, late: 0, coll: 0, lost: 0 };
@@ -205,7 +209,9 @@ function routeLine(r: Route): string[] {
   const out: string[] = [];
   r.nh.forEach((h, idx) => {
     const lead = idx === 0 ? `${code}${p} [${r.ad}/${r.metric}] ` : `${' '.repeat(8 + p.length)} [${r.ad}/${r.metric}] `;
-    if (h.ip && h.iface && (r.code.startsWith('O') || r.code === 'D' || r.code.startsWith('R'))) out.push(`${lead}via ${h.ip}, 00:00:12, ${h.iface}`);
+    if (h.iface === 'Null0' && !r.code.startsWith('S')) out.push(`${code}${p} is a summary, 00:00:12, Null0`);
+    else if (r.code.startsWith('B') && h.ip) out.push(`${lead}via ${h.ip}, 00:18:42`);
+    else if (h.ip && h.iface && /^[ODR]/.test(r.code)) out.push(`${lead}via ${h.ip}, 00:00:12, ${h.iface}`);
     else if (h.ip && h.iface) out.push(`${code}${p} [${r.ad}/0] via ${h.ip}, ${h.iface}`);
     else if (h.ip) out.push(`${lead}via ${h.ip}`);
     else out.push(`${code}${p} is directly connected, ${h.iface}`);
@@ -238,6 +244,7 @@ export function showIpRoute(topo: Topology, d: Device, filter?: string): string 
   if (filter === 'ospf') list = list.filter((r) => r.code.startsWith('O'));
   if (filter === 'eigrp') list = list.filter((r) => r.code.startsWith('D'));
   if (filter === 'rip') list = list.filter((r) => r.code.startsWith('R'));
+  if (filter === 'bgp') list = list.filter((r) => r.code.startsWith('B'));
   const groups = new Map<string, Route[]>();
   for (const r of list) {
     const c = classful(r.prefix);
@@ -257,7 +264,7 @@ export function showIpRoute(topo: Topology, d: Device, filter?: string): string 
     }
     for (const r of rs) L.push(...routeLine(r));
   }
-  if (def && (!filter || (filter === 'static' && def.code.startsWith('S')) || (filter === 'ospf' && def.code.startsWith('O')) || (filter === 'eigrp' && def.code.startsWith('D')) || (filter === 'rip' && def.code.startsWith('R')))) L.push(...routeLine(def).map((l) => l.replace('0.0.0.0/0', '0.0.0.0/0')));
+  if (def && (!filter || (filter === 'static' && def.code.startsWith('S')) || (filter === 'ospf' && def.code.startsWith('O')) || (filter === 'eigrp' && def.code.startsWith('D')) || (filter === 'rip' && def.code.startsWith('R')) || (filter === 'bgp' && def.code.startsWith('B')))) L.push(...routeLine(def).map((l) => l.replace('0.0.0.0/0', '0.0.0.0/0')));
   return L.join('\n');
 }
 
@@ -356,7 +363,7 @@ export function showSpanningTree(topo: Topology, d: Device, vlanFilter?: number)
     out.push(`  Bridge ID  Priority    ${b.prio}  (priority ${b.prio - v} sys-id-ext ${v})`, `             Address     ${b.mac}`, '             Hello Time  2 sec  Max Age 20 sec  Forward Delay 15 sec', '             Aging Time  20', '');
     out.push(`${pad('Interface', 17)}${pad('Role', 5)}${pad('Sts', 4)}${pad('Cost', 10)}${pad('Prio.Nbr', 9)}Type`, '---------------- ---- --- --------- -------- --------------------------------');
     for (const p of [...b.ports].sort((a, c) => a.num - c.num)) {
-      out.push(`${pad(shortIfName(p.port), 17)}${pad(p.role, 5)}${pad(p.state, 4)}${pad(p.cost, 10)}${pad(`${p.prio}.${p.num}`, 9)}${p.inconsistent ? 'P2p *PVID_Inc' : p.edge ? 'P2p Edge' : 'P2p'}`);
+      out.push(`${pad(shortIfName(p.port), 17)}${pad(p.role, 5)}${pad(p.state, 4)}${pad(p.cost, 10)}${pad(`${p.prio}.${p.num}`, 9)}${p.inconsistent ? `P2p *${p.why ?? 'PVID_Inc'}` : p.edge ? 'P2p Edge' : 'P2p'}`);
     }
     out.push('');
   }
@@ -402,6 +409,9 @@ export function showOspfNeighbor(topo: Topology, d: Device): string {
   if (!od) return '';
   const L = [`${pad('Neighbor ID', 16)}${pad('Pri', 6)}${pad('State', 16)}${pad('Dead Time', 12)}${pad('Address', 16)}Interface`];
   for (const n of od.nbrs) L.push(`${pad(n.rid, 16)}${pad(n.prio, 6)}${pad(n.state, 16)}${pad('00:00:3' + (n.rid.length % 10), 12)}${pad(n.ip, 16)}${n.iface}`);
+  (od.vlinks || []).forEach((v, k) => {
+    if (v.up) L.push(`${pad(v.rid, 16)}${pad(0, 6)}${pad('FULL/  -', 16)}${pad('   -', 12)}${pad(v.nh?.[0]?.ip ?? '-', 16)}OSPF_VL${k}`);
+  });
   return L.join('\n');
 }
 
@@ -424,10 +434,28 @@ export function showOspf(topo: Topology, d: Device): string {
   const od = st.ospf.get(d.id);
   if (!od) return '%OSPF: Router process not running';
   const areas = new Set(od.ifaces.map((i) => i.area));
-  const L = [` Routing Process "ospf ${od.pid}" with ID ${od.rid ?? '0.0.0.0'}`, ' Supports only single TOS(TOS0) routes', ` Number of areas in this router is ${areas.size}. ${areas.size} normal 0 stub 0 nssa`, ' Reference bandwidth unit is 100 mbps'];
-  for (const a of [...areas].sort()) L.push(`    Area ${a === 0 ? 'BACKBONE(0)' : a}`, `        Number of interfaces in this area is ${od.ifaces.filter((i) => i.area === a).length}`);
+  const L = [` Routing Process "ospf ${od.pid}" with ID ${od.rid ?? '0.0.0.0'}`, ' Supports only single TOS(TOS0) routes', ...(od.abr || od.asbr ? [` It is an ${[od.abr ? 'area border' : '', od.asbr ? 'autonomous system boundary' : ''].filter(Boolean).join(' and ')} router`] : []), ...redistText(d), ` Number of areas in this router is ${areas.size}. ${areaCount(d, [...areas])}`, ` Reference bandwidth unit is ${d.ios?.ospf[0]?.refBw ?? 100} mbps`];
+  for (const a of [...areas].sort((x, y) => x - y)) {
+    const cfg = d.ios?.ospf[0]?.areas?.find((x) => x.id === a);
+    L.push(`    Area ${a === 0 ? 'BACKBONE(0)' : a}`, `        Number of interfaces in this area is ${od.ifaces.filter((i) => i.area === a).length}`);
+    if (cfg?.type) L.push(`        It is a ${cfg.type === 'nssa' ? 'NSSA' : 'stub'} area${cfg.noSummary ? ', no summary LSA in this area' : ''}`);
+    if (cfg?.type && od.abr) L.push(`        generates stub default route with cost ${cfg.defaultCost ?? 1}`);
+    L.push(`        Area has ${cfg?.auth === 'md5' ? 'message digest authentication' : cfg?.auth === 'simple' ? 'simple password authentication' : 'no authentication'}`);
+    if (cfg?.ranges?.length) L.push('        Area ranges are', ...cfg.ranges.map((r) => `           ${r.ip}/${maskToPrefix(r.mask)} ${r.notAdvertise ? 'DoNotAdvertise' : 'Advertise'}`));
+  }
   if (od.problems.length) L.push('', ' Simulator notes (adjacency problems detected):', ...od.problems.map((p) => '   - ' + p));
   return L.join('\n');
+}
+
+/** "2 normal 1 stub 0 nssa" */
+function areaCount(d: Device, areas: number[]): string {
+  const t = (a: number) => d.ios?.ospf[0]?.areas?.find((x) => x.id === a)?.type;
+  return `${areas.filter((a) => !t(a)).length} normal ${areas.filter((a) => t(a) === 'stub').length} stub ${areas.filter((a) => t(a) === 'nssa').length} nssa`;
+}
+function redistText(d: Device): string[] {
+  const l = d.ios?.ospf[0]?.redist;
+  if (!l?.length) return [];
+  return [' Redistributing External Routes from,', ...l.map((r) => `    ${r.from}${r.id ? ' ' + r.id : ''}${r.metric !== undefined ? ` with metric mapped to ${r.metric}` : ''}${r.subnets ? ', includes subnets in redistribution' : ''}`)];
 }
 
 export function showIpProtocols(topo: Topology, d: Device): string {
@@ -437,13 +465,16 @@ export function showIpProtocols(topo: Topology, d: Device): string {
   if (!od || !proc) return '';
   const L = [`Routing Protocol is "ospf ${proc.pid}"`, '  Outgoing update filter list for all interfaces is not set', '  Incoming update filter list for all interfaces is not set', `  Router ID ${od.rid ?? '0.0.0.0'}`];
   const areas = new Set(od.ifaces.map((i) => i.area));
-  L.push(`  Number of areas in this router is ${areas.size}. ${areas.size} normal 0 stub 0 nssa`, '  Maximum path: 4', '  Routing for Networks:');
+  if (od.abr || od.asbr) L.push(`  It is an ${[od.abr ? 'area border' : '', od.asbr ? 'autonomous system boundary' : ''].filter(Boolean).join(' and ')} router`);
+  if (proc.redist?.length) L.push(...redistText(d).map((x) => ' ' + x));
+  L.push(`  Number of areas in this router is ${areas.size}. ${areaCount(d, [...areas])}`, `  Maximum path: ${proc.maxPaths ?? 4}`, '  Routing for Networks:');
   for (const n of proc.networks) L.push(`    ${n.ip} ${n.wildcard} area ${n.area}`);
   const passive = od.ifaces.filter((i) => i.passive).map((i) => i.iface);
   if (passive.length) L.push('  Passive Interface(s):', ...passive.map((p) => `    ${p}`));
   L.push('  Routing Information Sources:', `    ${pad('Gateway', 16)}${pad('Distance', 14)}Last Update`);
-  for (const n of od.nbrs) L.push(`    ${pad(n.rid, 16)}${pad(110, 14)}00:00:12`);
-  L.push('  Distance: (default is 110)');
+  for (const n of od.nbrs) L.push(`    ${pad(n.rid, 16)}${pad(proc.distance?.intra ?? 110, 14)}00:00:12`);
+  const ds = proc.distance;
+  L.push('  Distance: (default is 110)', ...(ds ? [`    External ${ds.ext ?? 110}, inter-area ${ds.inter ?? 110}, intra-area ${ds.intra ?? 110}`] : []));
   return L.join('\n');
 }
 
@@ -468,7 +499,14 @@ export function showNat(d: Device, stats: boolean): string {
     return [`Total translations: ${rt.length} (${rt.filter((e) => e.static).length} static, ${rt.filter((e) => !e.static).length} dynamic, ${rt.filter((e) => !e.static).length} extended)`, `Outside Interfaces: ${outside.join(', ')}`, `Inside Interfaces: ${inside.join(', ')}`, `Hits: ${rt.length * 5}  Misses: 0`].join('\n');
   }
   const L = [`${pad('Pro', 5)}${pad('Inside global', 22)}${pad('Inside local', 22)}${pad('Outside local', 22)}Outside global`];
-  for (const s of d.ios?.nat.statics || []) if (!rt.some((e) => e.static && e.insideLocal === s.local)) rt.push({ proto: '---', insideLocal: s.local, insideGlobal: s.global, outsideLocal: '---', outsideGlobal: '---', static: true });
+  for (const s of d.ios?.nat.statics || []) {
+    if (s.proto) {
+      const e = { proto: s.proto, insideLocal: `${s.local}:${s.lport}`, insideGlobal: `${natGlobal(d, s) ?? '0.0.0.0'}:${s.gport}`, outsideLocal: '---', outsideGlobal: '---', static: true };
+      const old = rt.find((x) => x.static && x.insideLocal === e.insideLocal && x.proto === e.proto);
+      if (old) old.insideGlobal = e.insideGlobal;
+      else rt.push(e);
+    } else if (!rt.some((e) => e.static && e.insideLocal === s.local)) rt.push({ proto: '---', insideLocal: s.local, insideGlobal: s.global, outsideLocal: '---', outsideGlobal: '---', static: true });
+  }
   for (const e of rt) L.push(`${pad(e.proto, 5)}${pad(e.insideGlobal, 22)}${pad(e.insideLocal, 22)}${pad(e.outsideLocal, 22)}${e.outsideGlobal}`);
   return L.join('\n');
 }
@@ -716,6 +754,20 @@ export function showOspfDatabase(topo: Topology, d: Device): string {
     }
     if (nets.length) L.push('', `                Net Link States (Area ${area})`, '', 'Link ID         ADV Router      Age         Seq#       Checksum', ...nets);
   }
-  if (areas.length > 1) L.push('', '! PacketShala: summary (type 3) LSAs of an area border router are not listed');
+  const db = st.ospfDb;
+  if (db) {
+    const row = (id: string, adv: string, extra = '') => `${pad(id, 16)}${pad(adv, 16)}${pad(388, 12)}0x80000001 ${ck(id + adv)}${extra}`;
+    const head = 'Link ID         ADV Router      Age         Seq#       Checksum';
+    for (const area of areas) {
+      const s = db.sum.get(area) || [];
+      if (s.length) L.push('', `                Summary Net Link States (Area ${area})`, '', head, ...s.map((x) => row(x.prefix, x.adv)));
+      const b = db.asbr.get(area) || [];
+      if (b.length) L.push('', `                Summary ASB Link States (Area ${area})`, '', head, ...b.map((x) => row(x.id, x.adv)));
+      const n = db.nssa.get(area) || [];
+      if (n.length) L.push('', `                Type-7 AS External Link States (Area ${area})`, '', head + ' Tag', ...n.map((x) => row(x.prefix, x.adv, ` ${x.tag ?? 0}`)));
+    }
+    const normal = areas.some((a) => !d.ios?.ospf[0]?.areas?.find((x) => x.id === a)?.type);
+    if (db.ext.length && normal) L.push('', '                Type-5 AS External Link States', '', head + ' Tag', ...db.ext.map((x) => row(x.prefix, x.adv, ` ${x.tag ?? 0}`)));
+  }
   return L.join('\n');
 }

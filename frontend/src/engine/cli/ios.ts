@@ -9,6 +9,7 @@ import { reconcileInterfaces } from '../hardware';
 import { getState } from '../compute';
 import { isIp, isValidMask, ipToInt, networkOf, broadcastOf, maskToPrefix, parseVlanList, vlanListToString, sameSubnet, isValidMac, prefixToMask } from '../ip';
 import { aclKind } from '../acl';
+import { checkAcl6 } from '../acl6';
 import { parseAclEntry } from './aclparse';
 import { key } from '../l2';
 import { DEFAULT_CLOCK_RATE, serialRole } from '../cables';
@@ -21,12 +22,17 @@ import type { Session } from './session';
 import { registerIpv6, doPing6, doTrace6 } from './ios6';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
+import { bgpProtocolsText, registerRouting } from './routing';
+import { registerVpn } from './vpn';
+import { registerServices } from './services2';
+import { vtpChanged, vtpMode } from '../vtp';
 import { isIp6 } from '../ip6';
+import { appRequest6 } from '../sim6';
 import { dhcpClientRequest, duplexWarning, pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } from './ccna2';
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard';
+export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6';
 
 export interface CliCtx {
   s: Session;
@@ -45,7 +51,7 @@ function cmd(modes: string, pattern: string, handler: Handler, opts: { devs?: st
 }
 
 const EXEC = 'user,priv';
-const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip,radius,tacacs,aaagroup,raguard';
+const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip,radius,tacacs,aaagroup,raguard,bgp,routemap,isakmp,tset,cryptomap,ipsecprof,acl6,dhcp6';
 const IFM = 'if,subif,ifrange';
 const SW = 'switch,l3switch';
 const RT = 'router,l3switch,firewall';
@@ -232,7 +238,7 @@ cmd(EXEC, 'show interfaces switchport', (c) => {
   for (const i of c.d.interfaces) if (i.switchport && i.kind === 'eth') c.out.push(S.showSwitchport(c.topo, c.d, i.name), '');
 }, { devs: SW });
 cmd(EXEC, 'show ip route', (c) => c.out.push(S.showIpRoute(c.topo, c.d)));
-cmd(EXEC, 'show ip route {connected|static|ospf|eigrp|rip}:f', (c, a) => c.out.push(S.showIpRoute(c.topo, c.d, str(a, 'f'))));
+cmd(EXEC, 'show ip route {connected|static|ospf|eigrp|rip|bgp}:f', (c, a) => c.out.push(S.showIpRoute(c.topo, c.d, str(a, 'f'))));
 cmd(EXEC, 'show vlan brief', (c) => c.out.push(S.showVlanBrief(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show vlan', (c) => c.out.push(S.showVlanBrief(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show mac address-table', (c) => c.out.push(S.showMacTable(c.topo, c.d)), { devs: SW });
@@ -243,7 +249,7 @@ cmd(EXEC, 'show ip ospf interface', (c) => c.out.push(showOspfInterface(c.topo, 
 cmd(EXEC, 'show ip ospf interface <if:if>', (c, a) => c.out.push(showOspfInterface(c.topo, c.d, findIface(c.d, str(a, 'if'))?.name ?? '-')), { devs: RT });
 cmd(EXEC, 'show ip ospf interface brief', (c) => c.out.push(S.showOspfIntBrief(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip ospf', (c) => c.out.push(S.showOspf(c.topo, c.d)), { devs: RT });
-cmd(EXEC, 'show ip protocols', (c) => c.out.push([S.showIpProtocols(c.topo, c.d), eigrpProtocolsText(c).join('\n'), ripProtocolsText(c)].filter(Boolean).join('\n\n')), { devs: RT });
+cmd(EXEC, 'show ip protocols', (c) => c.out.push([S.showIpProtocols(c.topo, c.d), eigrpProtocolsText(c).join('\n'), ripProtocolsText(c), bgpProtocolsText(c)].filter(Boolean).join('\n\n')), { devs: RT });
 cmd(EXEC, '{show} {arp}', (c) => c.out.push(S.showArp(c.topo, c.d)));
 cmd(EXEC, 'show ip arp', (c) => c.out.push(S.showArp(c.topo, c.d)));
 cmd(EXEC, 'show cdp neighbors', (c) => c.out.push(S.showCdp(c.topo, c.d, false)));
@@ -266,8 +272,6 @@ cmd('config', 'mac address-table static <word:m> vlan <num:v:1-4094> interface <
   setExtra(c, new RegExp(`^mac address-table static ${str(a, 'm')} vlan ${a.v} `), `mac address-table static ${str(a, 'm').toLowerCase()} vlan ${a.v} interface ${i.name}`);
 }, { devs: SW, approx: true });
 cmd('config', 'port-channel load-balance <word:m>', (c, a) => setExtra(c, /^port-channel load-balance /, `port-channel load-balance ${str(a, 'm')}`), { devs: SW, approx: true });
-cmd('config', 'vtp password <word:p>', (c, a) => setExtra(c, /^__vtp_password /, `__vtp_password ${str(a, 'p')}`), { devs: SW, approx: true });
-cmd('config', 'vtp version <num:v:1-3>', (c, a) => setExtra(c, /^__vtp_version /, `__vtp_version ${a.v}`), { devs: SW, approx: true });
 cmd(IFM, 'mls qos trust {cos|dscp}:t', (c) => c.out.push('% PacketShala: QoS is not simulated; this command is accepted and has no effect.'), { devs: SW });
 cmd('line', 'history size <num:n:0-256>', () => {}, { approx: true });
 cmd(EXEC, 'show spanning-tree vlan <num:v:1-4094>', (c, a) => c.out.push(S.showSpanningTree(c.topo, c.d, Number(a.v))), { devs: SW });
@@ -307,7 +311,6 @@ cmd(EXEC, 'show logging', (c) => {
 cmd(EXEC, 'show users', (c) => c.out.push('    Line       User       Host(s)              Idle       Location', `*  0 con 0                idle                 00:00:00`));
 cmd(EXEC, 'show flash:', (c) => c.out.push(flashText(c.d)));
 cmd(EXEC, 'show snmp community', (c) => c.out.push(...ios(c).snmpCommunities.map((s) => `Community name: ${s.name}\nCommunity Index: ${s.name}\nstorage-type: nonvolatile  active  access: ${s.mode === 'RO' ? 'read-only' : 'read-write'}\n`)));
-cmd(EXEC, 'show vtp status', (c) => c.out.push(`VTP Version                     : 2`, `VTP Operating Mode              : ${ios(c).vtpMode ?? 'Server'}`, `VTP Domain Name                 : ${ios(c).vtpDomain ?? ''}`, `Number of existing VLANs        : ${Object.keys(ios(c).vlans).length + 4}`, '(VTP propagation is not simulated)'), { devs: SW, approx: true });
 
 // ---------------------------------------------------------------------------
 // global configuration
@@ -502,6 +505,8 @@ cmd('line', 'transport input {ssh|telnet} {ssh|telnet}', (c) => void (line(c).tr
 cmd('line', 'exec-timeout <num:m:0-35791> [<num:s:0-2147483>]', (c, a) => void (line(c).execTimeout = `${a.m} ${a.s ?? 0}`));
 cmd('line', 'access-class <word:acl> in', (c, a) => void (line(c).accessClass = str(a, 'acl')));
 cmd('line', 'no access-class <word:acl> in', (c) => void (line(c).accessClass = undefined));
+cmd('line', 'ipv6 access-class <word:acl> in', (c, a) => void (line(c).accessClass6 = str(a, 'acl')));
+cmd('line', 'no ipv6 access-class <word:acl> in', (c) => void (line(c).accessClass6 = undefined));
 cmd('line', 'logging synchronous', () => {});
 cmd('line', 'privilege level <num:l:0-15>', () => {}, { approx: true });
 
@@ -511,25 +516,30 @@ cmd('config', 'interface range <rest:r>', (c, a) => c.s.enterRange(str(a, 'r')))
 cmd('config', 'no interface <if:if>', (c, a) => {
   const n = str(a, 'if');
   const i = findIface(c.d, n);
-  if (!i || !['loopback', 'subif', 'vlan', 'portchannel'].includes(i.kind)) return void c.out.push('% Invalid input detected (only logical interfaces can be removed)');
+  if (!i || !['loopback', 'subif', 'vlan', 'portchannel', 'tunnel'].includes(i.kind)) return void c.out.push('% Invalid input detected (only logical interfaces can be removed)');
   c.d.interfaces = c.d.interfaces.filter((x) => x !== i);
   if (i.kind === 'portchannel') for (const m of c.d.interfaces) if (m.channelGroup && `Port-channel${m.channelGroup.id}` === i.name) m.channelGroup = undefined;
   bump(c);
 });
 
 // VLANs
+const VTP_CLIENT = 'VTP VLAN configuration not allowed when device is in CLIENT mode.';
 cmd('config', 'vlan <vlist:v>', (c, a) => {
+  if (vtpMode(c.d) === 'client') return void c.out.push(VTP_CLIENT);
   const set = parseVlanList(str(a, 'v'))!;
   for (const v of set) {
     if (v < 1 || v > 4094) return void c.out.push('% Bad VLAN list - VLAN IDs must be 1-4094');
     if (v >= 1002 && v <= 1005) return void c.out.push(`% Default VLAN ${v} may not be deleted/modified`);
   }
-  for (const v of set) if (!ios(c).vlans[v]) ios(c).vlans[v] = { name: `VLAN${String(v).padStart(4, '0')}` };
+  const fresh = [...set].filter((v) => !ios(c).vlans[v]);
+  for (const v of fresh) ios(c).vlans[v] = { name: `VLAN${String(v).padStart(4, '0')}` };
+  if (fresh.length) vtpChanged(c.d);
   c.s.vlans = [...set];
   c.s.setMode('vlan');
   bump(c);
 }, { devs: SW });
 cmd('config', 'no vlan <vlist:v>', (c, a) => {
+  if (vtpMode(c.d) === 'client') return void c.out.push(VTP_CLIENT);
   for (const v of parseVlanList(str(a, 'v'))!) {
     if (v === 1) {
       c.out.push('%Default VLAN 1 may not be deleted.');
@@ -537,10 +547,13 @@ cmd('config', 'no vlan <vlist:v>', (c, a) => {
     }
     delete ios(c).vlans[v];
   }
+  vtpChanged(c.d);
   bump(c);
 }, { devs: SW });
 cmd('vlan', 'name <word:n>', (c, a) => {
-  for (const v of c.s.vlans) ios(c).vlans[v].name = str(a, 'n');
+  for (const v of c.s.vlans) if (ios(c).vlans[v]) ios(c).vlans[v].name = str(a, 'n');
+  vtpChanged(c.d);
+  bump(c);
 });
 cmd('vlan', 'shutdown', (c) => {
   for (const v of c.s.vlans) ios(c).vlans[v].shutdown = true;
@@ -550,15 +563,6 @@ cmd('vlan', 'no shutdown', (c) => {
   for (const v of c.s.vlans) ios(c).vlans[v].shutdown = false;
   bump(c);
 });
-
-cmd('config', 'vtp mode {server|client|transparent|off}:m', (c, a) => {
-  ios(c).vtpMode = str(a, 'm');
-  c.out.push(`Setting device to VTP ${str(a, 'm').toUpperCase()} mode.`);
-}, { devs: SW, approx: true });
-cmd('config', 'vtp domain <word:d>', (c, a) => {
-  ios(c).vtpDomain = str(a, 'd');
-  c.out.push(`Changing VTP domain name from NULL to ${str(a, 'd')}`);
-}, { devs: SW, approx: true });
 
 // routing
 cmd('config', 'ip routing', (c) => {
@@ -586,10 +590,10 @@ const addRoute = (c: CliCtx, a: Args) => {
   if (networkOf(net, mask) !== net) return void c.out.push('%Inconsistent address and mask');
   const nh = a.nh as string | undefined;
   const ifn = a.if as string | undefined;
-  if (ifn && !findIface(c.d, ifn)) return void c.out.push('% Invalid input detected (interface does not exist)');
+  if (ifn && ifn !== 'Null0' && !findIface(c.d, ifn)) return void c.out.push('% Invalid input detected (interface does not exist)');
   if (nh && c.d.interfaces.some((i) => i.ip === nh)) return void c.out.push('%Invalid next hop address (it\'s this router)');
   const ad = a.ad ? Number(a.ad) : 1;
-  const iface = ifn ? findIface(c.d, ifn)!.name : undefined;
+  const iface = ifn === 'Null0' ? ifn : ifn ? findIface(c.d, ifn)!.name : undefined;
   const list = ios(c).staticRoutes;
   const ex = list.find((r) => r.prefix === net && r.mask === mask && r.nextHop === nh && r.iface === iface);
   if (ex) ex.ad = ad;
@@ -608,8 +612,8 @@ cmd('config', 'no ip route <ip:net> <ip:mask> <ip:nh>', (c, a) => {
   bump(c);
 }, { devs: 'router,l3switch,firewall' });
 cmd('config', 'no ip route <ip:net> <ip:mask> <if:if>', (c, a) => {
-  const i = findIface(c.d, str(a, 'if'));
-  ios(c).staticRoutes = ios(c).staticRoutes.filter((r) => !(r.prefix === str(a, 'net') && r.mask === str(a, 'mask') && r.iface === i?.name));
+  const n = str(a, 'if') === 'Null0' ? 'Null0' : findIface(c.d, str(a, 'if'))?.name;
+  ios(c).staticRoutes = ios(c).staticRoutes.filter((r) => !(r.prefix === str(a, 'net') && r.mask === str(a, 'mask') && r.iface === n));
   bump(c);
 }, { devs: 'router,l3switch,firewall' });
 
@@ -628,7 +632,6 @@ cmd('config', 'no router ospf <num:pid:1-65535>', (c, a) => {
   ios(c).ospf = ios(c).ospf.filter((p) => p.pid !== Number(a.pid));
   bump(c);
 }, { devs: RT });
-cmd('config', 'router bgp <rest:x>', (c) => c.out.push('% PacketShala: BGP is not part of the CCNA 200-301 blueprint and is not simulated. Use OSPF, EIGRP, RIP or static routes.'), { devs: RT });
 const proc = (c: CliCtx) => ios(c).ospf.find((p) => p.pid === c.s.ospfPid) || ios(c).ospf[0];
 cmd('router', 'network <ip:ip> <ip:wild> area <num:area:0-4294967295>', (c, a) => {
   const p = proc(c);
@@ -684,12 +687,12 @@ cmd('router', 'no passive-interface <if:if>', (c, a) => {
   bump(c);
 });
 cmd('router', 'default-information originate', (c) => {
-  proc(c).defaultOriginate = true;
+  Object.assign(proc(c), { defaultOriginate: true, defaultOriginateMetric: undefined, defaultOriginateType: undefined });
   ios(c).extraLines = ios(c).extraLines.filter((x) => x !== '__ospf_default_always');
   bump(c);
 });
 cmd('router', 'default-information originate always', (c) => {
-  proc(c).defaultOriginate = true;
+  Object.assign(proc(c), { defaultOriginate: true, defaultOriginateMetric: undefined, defaultOriginateType: undefined });
   if (!ios(c).extraLines.includes('__ospf_default_always')) ios(c).extraLines.push('__ospf_default_always');
   bump(c);
 });
@@ -703,7 +706,6 @@ cmd('router', 'auto-cost reference-bandwidth <num:bw:1-4294967>', (c, a) => {
   bump(c);
 });
 cmd('router', 'log-adjacency-changes', () => {});
-cmd('router', 'maximum-paths <num:n:1-32>', () => {}, { approx: true });
 
 // DHCP server
 cmd('config', 'ip dhcp pool <word:n>', (c, a) => {
@@ -1472,7 +1474,8 @@ function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number;
 }
 
 export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 'ssh' | 'telnet'): { ok: boolean; target?: Device; msg?: string; srcSeen?: string } {
-  const r = appRequest(topo, fromId, host, 'tcp', proto === 'ssh' ? 22 : 23, proto === 'ssh' ? 'SSH' : 'Telnet');
+  const six = isIp6(host);
+  const r = (six ? appRequest6 : appRequest)(topo, fromId, host, 'tcp', proto === 'ssh' ? 22 : 23, proto === 'ssh' ? 'SSH' : 'Telnet');
   if (!r.ok || !r.device) {
     const refused = r.device ? true : false;
     return { ok: false, msg: `% Connection ${refused ? 'refused by remote host' : 'timed out; remote host not responding'}\n! PacketShala hint: ${r.reason}` };
@@ -1480,11 +1483,16 @@ export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 's
   const t = r.device;
   if (!t.ios) return { ok: false, msg: '% Connection refused by remote host' };
   const ac = t.ios.lineVty.accessClass;
-  if (ac && t.ios.acls[ac]) {
+  if (ac && t.ios.acls[ac] && !six) {
     const acl = t.ios.acls[ac];
     const hit = acl.entries.find((e) => e.remark === undefined && ((ipToInt(r.srcSeen!) & ~ipToInt(e.srcWild)) >>> 0) === ((ipToInt(e.src) & ~ipToInt(e.srcWild)) >>> 0));
     if (hit) hit.hits++;
     if (!hit || hit.action === 'deny') return { ok: false, msg: `% Connection refused by remote host\n! PacketShala hint: access-class ${ac} on ${t.name}'s VTY lines denies source ${r.srcSeen}` };
+  }
+  const ac6 = t.ios.lineVty.accessClass6;
+  if (ac6 && six) {
+    const hit = checkAcl6(t, ac6, { src: r.srcSeen!, dst: host, proto: 'tcp', dport: proto === 'ssh' ? 22 : 23, ttl: 64, v6: true }, true);
+    if (hit && !hit.permit) return { ok: false, msg: `% Connection refused by remote host\n! PacketShala hint: ipv6 access-class ${ac6} on ${t.name}'s VTY lines denies source ${r.srcSeen}` };
   }
   return { ok: true, target: t, srcSeen: r.srcSeen };
 }
@@ -1494,3 +1502,6 @@ registerEigrp(cmd);
 registerRip(cmd);
 registerCcna2(cmd, { linkMessages, ping: doPing, trace: doTrace });
 registerFiles(cmd);
+registerRouting(cmd);
+registerVpn(cmd);
+registerServices(cmd);

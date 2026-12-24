@@ -135,6 +135,7 @@ function guideItem(topo: Topology, d: Device, i: Iface): GuideItem {
   if (i.kind === 'loopback') return { ...base, kind: 'logical', logical: 'loopback interface (no cable)' };
   if (i.kind === 'vlan') return { ...base, kind: 'logical', logical: `VLAN ${i.vlanId ?? '?'} interface (SVI, no cable)` };
   if (i.kind === 'portchannel') return { ...base, kind: 'logical', logical: 'EtherChannel (its member ports have the cables)' };
+  if (i.kind === 'tunnel') return { ...base, kind: 'logical', logical: `tunnel (no cable)${i.tunDest ? `, to ${i.tunDest}` : ''}` };
   const p = portPeer(topo, d.id, i.name);
   if (!p) return { ...base, kind: 'none', via: i.kind === 'subif' && i.parent ? shortIfName(i.parent) : undefined };
   return {

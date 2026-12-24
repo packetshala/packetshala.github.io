@@ -88,8 +88,6 @@ export function registerRip(cmd: Reg) {
     proc(c).defaultOriginate = false;
     bump(c);
   });
-  cmd('rip', 'redistribute <rest:x>', (c) =>
-    c.out.push('% PacketShala: redistribution into RIP is not simulated. To send a default route to the other RIP routers use "default-information originate".'));
   cmd('rip', 'timers basic <num:u:1-4294967295> <num:i:1-4294967295> <num:h:0-4294967295> <num:f:1-4294967295>', () => {}, { approx: true });
   cmd('rip', 'maximum-paths <num:n:1-32>', () => {}, { approx: true });
 
@@ -106,6 +104,7 @@ export function registerRip(cmd: Reg) {
         lastMajor = major;
       }
       L.push(`${e.prefix}/${maskToPrefix(e.mask)}${e.connected ? `    directly connected, ${e.connected}` : ''}`);
+      if (e.redist) L.push(`    [${e.metric}] via 0.0.0.0, from ${e.redist} (redistributed)`);
       for (const v of e.via) L.push(`    [${e.metric}] via ${v.ip}, 00:00:12, ${v.iface}`);
     }
     for (const p of r.problems) L.push(`! ${p}`);
@@ -125,7 +124,7 @@ export function ripProtocolsText(c: { d: CliCtx['d']; topo: CliCtx['topo'] }): s
     '  Incoming update filter list for all interfaces is not set',
     '  Sending updates every 30 seconds, next due in 12 seconds',
     '  Invalid after 180 seconds, hold down 180, flushed after 240',
-    '  Redistributing: rip',
+    `  Redistributing: ${['rip', ...(p.redist || []).map((x) => `${x.from}${x.id ? ' ' + x.id : ''}`)].join(', ')}`,
     `  Default version control: send version ${sendV}, receive ${p.version ? `version ${p.version}` : 'any version'}`,
     '    Interface             Send  Recv  Triggered RIP  Key-chain',
   ];
@@ -135,8 +134,8 @@ export function ripProtocolsText(c: { d: CliCtx['d']; topo: CliCtx['topo'] }): s
   const pas = r.ifaces.filter((x) => x.passive);
   if (pas.length) L.push('  Passive Interface(s):', ...pas.map((x) => `    ${x.iface}`));
   L.push('  Routing Information Sources:', '    Gateway         Distance      Last Update');
-  for (const s of r.sources) L.push(`    ${pad(s.ip, 16)}${pad(120, 14)}00:00:12`);
-  L.push('  Distance: (default is 120)');
+  for (const s of r.sources) L.push(`    ${pad(s.ip, 16)}${pad(p.distance ?? 120, 14)}00:00:12`);
+  L.push(`  Distance: ${p.distance ? `${p.distance} ` : ''}(default is 120)`, ...r.problems.filter((x) => x.includes('redistribute')).map((x) => `! ${x}`));
   return L.join('\n');
 }
 

@@ -125,6 +125,7 @@ export function shuffleOptions(q: QuizItem): QuizItem {
 /** Pick n questions spread across the CCNA modules (roughly by exam weight). */
 export function pickExam(n: number, filter?: { module?: string; topic?: string }): QuizItem[] {
   let pool = QUIZ_BANK;
+  if (!filter?.topic && !filter?.module) pool = pool.filter((q) => q.module !== 'm8'); // module 8 goes further than CCNA
   if (filter?.topic) pool = pool.filter((q) => q.topic === filter.topic);
   else if (filter?.module) pool = pool.filter((q) => q.module === filter.module);
   if (filter?.topic || filter?.module) return shuffle(pool).slice(0, n).map(shuffleOptions);

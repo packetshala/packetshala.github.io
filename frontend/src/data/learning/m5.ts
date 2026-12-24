@@ -393,7 +393,7 @@ interface gi0/1
 - **GRE** tunnels carry multicast/routing protocols but are not encrypted - often GRE over IPsec.
 - DMVPN builds dynamic spoke-to-spoke tunnels.
 
-(PacketShala models branch connectivity with routed links; VPN encryption is not simulated.)`,
+**In PacketShala** you can build GRE tunnels and IPsec site-to-site VPNs (Lab 52 and 53, module 8). The settings, the mistakes and the packets are simulated, the data is not really encrypted. Remote-access VPN is theory only.`,
       hi: `**VPN** Internet par ek secure tunnel banata hai.
 
 - **Site-to-site**: poore offices ko jodta hai (IPsec), users ko software nahi chahiye.
@@ -406,7 +406,8 @@ interface gi0/1
         { q: 'Which VPN type requires client software on the user device?', o: ['Site-to-site', 'Remote-access', 'GRE', 'MPLS'], a: 1, e: 'Remote-access VPNs use a client.' },
         { q: 'Which protocol suite provides encryption for site-to-site VPNs?', o: ['GRE', 'IPsec', 'PPP', 'CDP'], a: 1, e: 'IPsec.' },
       ],
-      exercise: 'Open Office Network Labs > Branch Office Connectivity and describe where a site-to-site VPN would be configured in a real deployment.',
+      exercise: 'Open Office Network Labs > Branch Office Connectivity and describe where a site-to-site VPN belongs. Then build one: Lab 53.',
+      labs: ['lab-52', 'lab-53'],
     },
     {
       id: 'm5-wireless-sec',

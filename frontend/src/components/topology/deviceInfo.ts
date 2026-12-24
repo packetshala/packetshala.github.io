@@ -100,7 +100,7 @@ export function deviceSummary(topo: Topology, d: Device): DeviceSummary {
     const v6 = (s6.addrs.get(`${d.id}|${i.name}`) || []).find((a) => a.type === 'global');
     const ip = i.ip ? `${i.ip}/${i.mask ? maskBits(i.mask) : 0}` : NOT_SET;
     const ipv6 = v6 ? `${fmt6(v6.addr)}/${v6.len}` : NOT_SET;
-    const hasMac = i.kind !== 'serial' && i.kind !== 'loopback' && !!i.mac;
+    const hasMac = i.kind !== 'serial' && i.kind !== 'loopback' && i.kind !== 'tunnel' && !!i.mac;
     const p = peer.get(i.name) ?? '';
     return {
       port: i.name,
@@ -110,7 +110,7 @@ export function deviceSummary(topo: Topology, d: Device): DeviceSummary {
       ipv6,
       mac: hasMac ? ciscoMac(i.mac) : NOT_SET,
       peer: p,
-      used: !!p || ip !== NOT_SET || ipv6 !== NOT_SET || i.kind === 'vlan' || i.kind === 'subif' || i.kind === 'loopback' || i.kind === 'portchannel',
+      used: !!p || ip !== NOT_SET || ipv6 !== NOT_SET || i.kind === 'vlan' || i.kind === 'subif' || i.kind === 'loopback' || i.kind === 'portchannel' || i.kind === 'tunnel',
     };
   });
   rows.push(...consoleRows);
@@ -123,6 +123,8 @@ export function deviceSummary(topo: Topology, d: Device): DeviceSummary {
     extra.push(['DNS Server', d.host.dns || NOT_SET]);
     const gw6 = s6.gw.get(d.id);
     if (gw6) extra.push(['IPv6 Gateway', fmt6(gw6.ip)]);
+    const dns6 = s6.dhcp.get(d.id)?.dns;
+    if (dns6?.length) extra.push(['IPv6 DNS', dns6.join(', ')]);
   }
   if (d.type === 'laptop' && d.wifi?.ssid) extra.push(['Wi-Fi network', d.wifi.ssid]);
 

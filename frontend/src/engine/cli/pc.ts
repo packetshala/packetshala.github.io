@@ -2,10 +2,10 @@
 import type { Session } from './session';
 import { CliError } from './session';
 import { ping, traceroute } from '../sim';
-import { dhcpRelease, dhcpRenew, dnsResolve } from '../services';
+import { dhcpRelease, dhcpRenew, dnsResolve, dnsResolve6 } from '../services';
 import { isIp, isValidMask, macToWindows, sameSubnet } from '../ip';
 import { fmt6, isIp6, parse6, parseCidr6 } from '../ip6';
-import { getState6, hostNic6 } from '../compute6';
+import { dns6Of, getState6, hostNic6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
 import { runUnix, runWinExtra, winPingOpts, WIN_HELP } from './pcos';
 
@@ -44,12 +44,14 @@ function run(s: Session, line: string, out: string[]): string | void {
   const v6Lines = (ifn: string) => {
     const s6 = getState6(s.topo);
     const list = s6.addrs.get(`${d.id}|${ifn}`) || [];
-    for (const a of list.filter((x) => x.type === 'global')) out.push(`   IPv6 Address. . . . . . . . . . . : ${fmt6(a.addr, false)}${a.origin === 'slaac' ? ' (SLAAC)' : ''}`);
+    for (const a of list.filter((x) => x.type === 'global')) out.push(`   IPv6 Address. . . . . . . . . . . : ${fmt6(a.addr, false)}${a.origin === 'slaac' ? ' (SLAAC)' : a.origin === 'dhcp' ? ' (DHCPv6)' : ''}`);
     for (const a of list.filter((x) => x.type === 'link-local')) out.push(`   Link-local IPv6 Address . . . . . : ${fmt6(a.addr, false)}%${d.interfaces.findIndex((x) => x.name === ifn) + 11}`);
     const gw = s6.gw.get(d.id);
     if (list.length) out.push(`   IPv6 Default Gateway. . . . . . . : ${gw && gw.iface === ifn ? fmt6(gw.ip, false) + (gw.from === 'ra' ? '%' + (d.interfaces.findIndex((x) => x.name === ifn) + 11) : '') : ''}`);
     const why = s6.slaacFail.get(d.id);
     if (why && d.host?.ipv6Mode === 'auto' && hostNic6(d)?.name === ifn) out.push(`   ! PacketShala hint: SLAAC got no IPv6 prefix - ${why}`);
+    const no = s6.dhcpFail.get(d.id);
+    if (no) out.push(`   ! PacketShala hint: DHCPv6 - ${no}`);
     return list.length > 0;
   };
   const nicLines = (all: boolean) => {
@@ -59,7 +61,10 @@ function run(s: Session, line: string, out: string[]): string | void {
         out.push(`   Physical Address. . . . . . . . . : ${macToWindows(i.mac)}`, `   DHCP Enabled. . . . . . . . . . . : ${d.host?.dhcp ? 'Yes' : 'No'}`);
       }
       if (!i.ip) {
-        if (hostNic6(d)?.name === i.name && v6Lines(i.name)) continue;
+        if (hostNic6(d)?.name === i.name && v6Lines(i.name)) {
+          if (all && dns6Of(s.topo, d).length) out.push(`   DNS Servers . . . . . . . . . . . : ${dns6Of(s.topo, d).join('\n                                       ')}`);
+          continue;
+        }
         out.push('   Media State . . . . . . . . . . . : Media disconnected / no IP address');
         continue;
       }
@@ -68,7 +73,7 @@ function run(s: Session, line: string, out: string[]): string | void {
       if (d.host?.apipa) out.push(`   Autoconfiguration IPv4 Address. . : ${i.ip}`);
       else out.push(`   IPv4 Address. . . . . . . . . . . : ${i.ip}`);
       out.push(`   Subnet Mask . . . . . . . . . . . : ${i.mask}`, `   Default Gateway . . . . . . . . . : ${d.host?.gateway ?? ''}`);
-      if (all) out.push(`   DNS Servers . . . . . . . . . . . : ${d.host?.dns ?? ''}`);
+      if (all) out.push(`   DNS Servers . . . . . . . . . . . : ${[...(hostNic6(d)?.name === i.name ? dns6Of(s.topo, d) : []), ...(d.host?.dns ? [d.host.dns] : [])].join('\n                                       ')}`);
     }
   };
   if (d.host?.os === 'linux' || d.host?.os === 'macos') return runUnix(s, args, out);
@@ -148,12 +153,14 @@ function run(s: Session, line: string, out: string[]): string | void {
     }
     case 'ping': {
       const o = winPingOpts(args);
-      const { count, host } = o;
+      const { count } = o;
+      let { host } = o;
       if (o.bad) return void out.push(`Bad option ${o.bad}.`, 'Usage: ping [-n count] [-l size] [-f] [-t] <target>');
       if (!host) {
         out.push('Usage: ping [-n count] [-l size] [-f] [-t] <target>');
         return;
       }
+      if (!isIp(host) && !isIp6(host) && !dnsResolve(s.topo, d.id, host).ok) host = dnsResolve6(s.topo, d.id, host) ?? host;
       if (isIp6(host)) {
         const r = ping6(s.topo, d.id, host, count);
         const ip6 = r.dstIp.toLowerCase();

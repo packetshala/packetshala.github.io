@@ -22,7 +22,7 @@ export type DeviceType =
 
 export type CableType = 'copper-straight' | 'copper-cross' | 'fiber' | 'fiber-sm' | 'fiber-mm' | 'serial' | 'serial-dce' | 'serial-dte' | 'console' | 'usb-console' | 'wireless';
 
-export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 'subif' | 'portchannel';
+export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 'subif' | 'portchannel' | 'tunnel';
 
 export type SwMode = 'access' | 'trunk' | 'dynamic auto' | 'dynamic desirable';
 export type ChannelMode = 'on' | 'active' | 'passive' | 'desirable' | 'auto';
@@ -73,6 +73,8 @@ export interface Iface {
   bpduguard?: boolean;
   stpCost?: number;
   stpPortPriority?: number;
+  stpGuard?: 'root' | 'loop'; // "spanning-tree guard root|loop"
+  bpdufilter?: boolean;
   channelGroup?: { id: number; mode: ChannelMode };
   dhcpSnoopTrust?: boolean;
   arpInspTrust?: boolean;
@@ -92,6 +94,27 @@ export interface Iface {
   ospfPriority?: number;
   ospfHello?: number;
   ospfDead?: number;
+  ospfNetwork?: 'broadcast' | 'point-to-point'; // "ip ospf network ..."
+  ospfAuth?: 'simple' | 'md5' | 'null'; // "ip ospf authentication [message-digest|null]"
+  ospfKey?: string; // "ip ospf authentication-key"
+  ospfMd5?: { id: number; key: string }[]; // "ip ospf message-digest-key N md5 KEY"
+  eigrpSummary?: { asn: number; ip: string; mask: string }[]; // "ip summary-address eigrp AS NET MASK"
+  // --- GRE / IPsec tunnel interface ---
+  tunSource?: string; // interface name or address
+  tunDest?: string;
+  tunMode?: 'gre' | 'ipsec';
+  tunKey?: number;
+  tunKeepalive?: [number, number];
+  tunProtect?: string; // "tunnel protection ipsec profile NAME"
+  cryptoMap?: string; // "crypto map NAME"
+  // --- IPv6 services ---
+  acl6In?: string; // "ipv6 traffic-filter NAME in"
+  acl6Out?: string;
+  dhcp6Server?: string; // "ipv6 dhcp server POOL"
+  dhcp6Relay?: string; // "ipv6 dhcp relay destination ADDRESS"
+  ndManaged?: boolean; // "ipv6 nd managed-config-flag" (M flag: address from DHCPv6)
+  ndOther?: boolean; // "ipv6 nd other-config-flag" (O flag: DNS from DHCPv6)
+  ndNoAuto?: boolean; // "ipv6 nd prefix default no-autoconfig": hosts do not build a SLAAC address
   clockRate?: number;
   encap?: 'hdlc' | 'ppp'; // serial encapsulation (default HDLC)
   pppAuth?: ('chap' | 'pap')[];
@@ -125,6 +148,7 @@ export interface LineCfg {
   login: 'none' | 'login' | 'local';
   transport: 'all' | 'ssh' | 'telnet' | 'none';
   accessClass?: string;
+  accessClass6?: string; // "ipv6 access-class"
   execTimeout?: string;
   aaaList?: string; // "login authentication <list>" (AAA)
 }
@@ -183,6 +207,9 @@ export interface RipProcess {
   passiveDefault?: boolean;
   autoSummary?: boolean; // undefined = on (IOS default for RIP)
   defaultOriginate?: boolean;
+  redist?: Redist[];
+  defaultMetric?: number;
+  distance?: number;
 }
 
 export interface EigrpProcess {
@@ -193,6 +220,77 @@ export interface EigrpProcess {
   passiveDefault?: boolean;
   autoSummary?: boolean;
   variance?: number;
+  redist?: Redist[];
+  defaultMetric?: EigrpSeed;
+  distance?: [number, number]; // internal, external
+}
+
+/** seed metric of a route that is redistributed into EIGRP: bandwidth kbps, delay (tens of usec), reliability, load, MTU */
+export type EigrpSeed = [number, number, number, number, number];
+export type RouteSource = 'static' | 'connected' | 'ospf' | 'eigrp' | 'rip' | 'bgp';
+/** one "redistribute ..." line of a routing process */
+export interface Redist {
+  from: RouteSource;
+  id?: number; // process ID (OSPF) or AS number (EIGRP, BGP)
+  metric?: number;
+  seed?: EigrpSeed; // into EIGRP
+  metricType?: 1 | 2; // into OSPF
+  subnets?: boolean; // into OSPF: without it only classful networks are taken
+  map?: string; // route-map
+  tag?: number;
+}
+
+export interface PrefixListEntry {
+  seq: number;
+  action: 'permit' | 'deny';
+  ip: string;
+  mask: string;
+  ge?: number;
+  le?: number;
+}
+export interface RouteMapEntry {
+  seq: number;
+  action: 'permit' | 'deny';
+  acls?: string[]; // match ip address N
+  lists?: string[]; // match ip address prefix-list NAME
+  tags?: number[]; // match tag N
+  setMetric?: number;
+  setTag?: number;
+  setType?: 1 | 2;
+}
+
+export interface BgpNeighbor {
+  ip: string;
+  remoteAs?: number;
+  desc?: string;
+  updateSource?: string; // interface name
+  multihop?: number; // "ebgp-multihop [N]"
+  nextHopSelf?: boolean;
+  shutdown?: boolean;
+  password?: string;
+  defaultOriginate?: boolean;
+  rrClient?: boolean;
+  weight?: number;
+}
+export interface BgpProcess {
+  asn: number;
+  routerId?: string;
+  neighbors: BgpNeighbor[];
+  networks: { ip: string; mask: string }[];
+  redist?: Redist[];
+  localPref?: number; // "bgp default local-preference"
+  defaultInfo?: boolean; // "default-information originate"
+}
+
+export interface OspfArea {
+  id: number;
+  type?: 'stub' | 'nssa';
+  noSummary?: boolean; // totally stubby
+  defaultCost?: number;
+  nssaDefault?: boolean; // "area N nssa default-information-originate"
+  auth?: 'simple' | 'md5';
+  ranges?: { ip: string; mask: string; notAdvertise?: boolean; cost?: number }[];
+  vlinks?: { rid: string; auth?: string; key?: string }[];
 }
 
 export interface OspfNetwork {
@@ -208,7 +306,15 @@ export interface OspfProcess {
   passive: string[];
   passiveDefault?: boolean;
   defaultOriginate?: boolean;
+  defaultOriginateMetric?: number;
+  defaultOriginateType?: 1 | 2;
   refBw?: number; // Mbps
+  areas?: OspfArea[];
+  redist?: Redist[];
+  defaultMetric?: number;
+  distance?: { intra?: number; inter?: number; ext?: number };
+  summaries?: { ip: string; mask: string; notAdvertise?: boolean }[]; // "summary-address" (external routes)
+  maxPaths?: number;
 }
 
 export interface AclEntry {
@@ -248,9 +354,59 @@ export interface DhcpPool {
 }
 
 export interface NatConfig {
-  statics: { local: string; global: string; proto?: string; lport?: number; gport?: number }[];
+  statics: { local: string; global: string; proto?: 'tcp' | 'udp'; lport?: number; gport?: number; iface?: string }[]; // with proto: port forwarding, iface: the address of that interface
   dynamics: { acl: string; pool?: string; iface?: string; overload: boolean }[];
   pools: Record<string, { start: string; end: string; mask: string }>;
+}
+
+export interface IsakmpPolicy {
+  prio: number;
+  enc: string; // des | 3des | aes | aes 192 | aes 256
+  hash: string; // sha | md5 | sha256 | sha384 | sha512
+  auth: string; // rsa-sig | pre-share
+  group: number;
+  lifetime?: number;
+}
+export interface CryptoMapEntry {
+  name: string;
+  seq: number;
+  peer?: string;
+  sets?: string[]; // transform sets
+  acl?: string;
+  pfs?: string;
+  desc?: string;
+}
+/** IPsec site-to-site VPN configuration */
+export interface CryptoConfig {
+  policies: IsakmpPolicy[];
+  keys: { key: string; ip: string; mask?: string }[];
+  sets: { name: string; transforms: string[]; mode?: 'tunnel' | 'transport' }[];
+  maps: CryptoMapEntry[];
+  profiles: { name: string; sets: string[]; pfs?: string }[];
+}
+
+/** IPv6 access list ("ipv6 access-list NAME") */
+export interface Acl6Entry {
+  seq: number;
+  action: 'permit' | 'deny';
+  proto: string; // ipv6 | tcp | udp | icmp
+  src: string; // "any", "2001:DB8:1::/64" or "2001:DB8:1::10/128"
+  srcPortOp?: string;
+  srcPort?: number[];
+  dst: string;
+  dstPortOp?: string;
+  dstPort?: number[];
+  icmpType?: string;
+  established?: boolean;
+  log?: boolean;
+  remark?: string;
+  hits: number;
+}
+export interface Dhcp6Pool {
+  name: string;
+  prefix?: string; // "2001:DB8:1::/64"
+  dns?: string[];
+  domain?: string;
 }
 
 export interface UserAccount {
@@ -298,6 +454,12 @@ export interface IosConfig {
   ospf6?: Ospf6Process[];
   eigrp?: EigrpProcess[];
   rip?: RipProcess;
+  bgp?: BgpProcess;
+  prefixLists?: Record<string, PrefixListEntry[]>;
+  routeMaps?: Record<string, RouteMapEntry[]>;
+  crypto?: CryptoConfig;
+  acl6?: Record<string, Acl6Entry[]>;
+  dhcp6Pools?: Dhcp6Pool[];
   aaaNewModel: boolean;
   aaa?: AaaConfig;
   tracks?: { id: number; iface: string; what: 'line-protocol' | 'ip routing' }[]; // "track <n> interface <if> line-protocol"
@@ -307,6 +469,7 @@ export interface IosConfig {
   ftpPass?: string;
   vtpMode?: string;
   vtpDomain?: string;
+  vtpRev?: number; // VTP configuration revision
   extraLines: string[]; // accepted-but-not-simulated global commands (shown in running-config)
   loginBlock?: { blockFor: number; attempts: number; within: number }; // login block-for (seconds)
   minPasswordLength?: number; // security passwords min-length
@@ -434,6 +597,19 @@ export interface Runtime {
   nd?: ArpEntry[]; // IPv6 neighbour cache (NDP)
   ctr?: Record<string, IfCounters>; // frames of simulated traffic per interface
   aaa?: Record<string, { req: number; ok: number; no: number; to: number }>; // AAA requests per server
+  sa?: IpsecSa[]; // IPsec security associations that carried traffic
+}
+
+export interface IpsecSa {
+  peer: string;
+  local: string;
+  iface: string;
+  map: string; // crypto map name, or the tunnel interface
+  id: string; // protected flow (ACL line) or "gre"
+  srcNet: string;
+  dstNet: string;
+  sent: number;
+  recv: number;
 }
 
 export interface IfCounters {
@@ -522,8 +698,8 @@ export interface Packet {
   src: string;
   dst: string;
   v6?: boolean;
-  proto: 'icmp' | 'tcp' | 'udp' | 'ospf' | 'eigrp';
-  icmpType?: 'echo' | 'echo-reply' | 'unreachable' | 'time-exceeded';
+  proto: 'icmp' | 'tcp' | 'udp' | 'ospf' | 'eigrp' | 'gre' | 'esp';
+  icmpType?: 'echo' | 'echo-reply' | 'unreachable' | 'time-exceeded' | 'nd-ns' | 'nd-na';
   sport?: number;
   dport?: number;
   ttl: number;
@@ -531,13 +707,15 @@ export interface Packet {
   reply?: boolean; // reply direction (used by stateful firewall)
   size?: number; // bytes of the IP packet (extended ping); undefined = small
   df?: boolean; // don't fragment
+  inner?: Packet; // the packet inside a GRE or ESP packet
+  key?: number; // GRE tunnel key
 }
 
 export interface SimStep {
   device: string;
   deviceName: string;
   linkId?: string;
-  kind: 'l2' | 'l3' | 'arp' | 'nat' | 'acl' | 'fw' | 'deliver' | 'drop' | 'info' | 'ndp';
+  kind: 'l2' | 'l3' | 'arp' | 'nat' | 'acl' | 'fw' | 'deliver' | 'drop' | 'info' | 'ndp' | 'vpn';
   text: string;
   inIface?: string;
   outIface?: string;

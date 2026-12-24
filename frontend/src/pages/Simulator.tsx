@@ -16,7 +16,6 @@ import { DevicePanel } from '../components/device/DevicePanel';
 import { DeviceWindow } from '../components/device/DeviceWindow';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { MissionBar } from '../components/MissionBar';
-import { clearTerminalBuffers } from '../components/Terminal';
 import { Button, Empty, Input, Modal, cx } from '../components/ui';
 import { getState } from '../engine/compute';
 import { LinkPanel } from '../components/topology/LinkPanel';
@@ -623,7 +622,6 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
 
   const fresh = () => {
     if (dirty && !confirm('Discard unsaved changes and start a new network?')) return;
-    clearTerminalBuffers();
     load(emptyTopology(), { projectId: null, projectName: 'Untitled network', mission: null });
   };
 
@@ -680,7 +678,6 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
             const j = JSON.parse(await f.text());
             const t = j.topology ?? j;
             if (!validateTopology(t)) throw new Error('not a PacketShala topology file');
-            clearTerminalBuffers();
             load(t, { projectId: null, projectName: j.name || f.name.replace(/\.json$/, ''), mission: null });
             toast('Topology imported', 'ok');
           } catch (err) {
@@ -744,7 +741,6 @@ function ProjectList({ open, onClose }: { open: boolean; onClose: () => void }) 
     try {
       const p = await api.project(id);
       if (!validateTopology(p.data)) throw new Error('project data is not a topology');
-      clearTerminalBuffers();
       load(p.data as Topology, { projectId: p.id, projectName: p.name, mission: null });
       onClose();
     } catch (e) {

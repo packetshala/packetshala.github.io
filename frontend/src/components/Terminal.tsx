@@ -2,19 +2,16 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } 
 import { getSession, useSim } from '../lib/store';
 import { usePhone } from '../lib/usePhone';
 import { usePref } from '../lib/prefs';
+import type { Session } from '../engine/cli/session';
 import { isIosDevice } from '../engine/devices';
 import { PortGuide } from './PortGuide';
 import { cx } from './ui';
 
-// Scrollback per device survives switching between devices / tabs.
-const buffers = new Map<string, string[]>();
-const histPos = new Map<string, number>();
-const shownPrompt = new Map<string, unknown>();
+// Scrollback per session: it survives switching between devices and tabs, and starts empty when another network is opened.
+const buffers = new WeakMap<Session, string[]>();
+const histPos = new WeakMap<Session, number>();
+const shownPrompt = new WeakMap<Session, unknown>();
 const MAX_LINES = 3000;
-
-export function clearTerminalBuffers() {
-  buffers.clear();
-}
 
 const KEYS = [
   { id: 'tab', label: 'Tab', name: 'Tab: complete', ios: false },
@@ -38,18 +35,18 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const scrollRef = useRef<HTMLDivElement>(null);
   const session = getSession(topo, deviceId);
 
-  if (!buffers.has(deviceId)) {
+  if (!buffers.has(session)) {
     const start = session.start();
-    buffers.set(deviceId, start ? start.split('\n') : []);
+    buffers.set(session, start ? start.split('\n') : []);
   }
-  const lines = buffers.get(deviceId)!;
+  const lines = buffers.get(session)!;
 
   // print text that precedes an interactive prompt ("User Access Verification") once
   const flushPreamble = () => {
     const s = session.remote ?? session;
     const p = s.pending[s.pending.length - 1];
-    if (p && shownPrompt.get(deviceId) !== p) {
-      shownPrompt.set(deviceId, p);
+    if (p && shownPrompt.get(session) !== p) {
+      shownPrompt.set(session, p);
       const pre = session.promptPreamble();
       if (pre) lines.push(...pre.split('\n'));
     }
@@ -92,7 +89,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     }
     if (topo.rev !== rev || sim) touch();
     flushPreamble();
-    histPos.set(deviceId, -1);
+    histPos.set(session, -1);
     setValue(out.refill ?? '');
     force((n) => n + 1);
   };
@@ -108,10 +105,10 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     } else if (k === 'up' || k === 'down') {
       const h = (session.remote ?? session).history;
       if (!h.length) return;
-      let p = histPos.get(deviceId) ?? -1;
+      let p = histPos.get(session) ?? -1;
       if (k === 'up') p = p < 0 ? h.length - 1 : Math.max(0, p - 1);
       else p = p < 0 ? -1 : p + 1 >= h.length ? -1 : p + 1;
-      histPos.set(deviceId, p);
+      histPos.set(session, p);
       setValue(p < 0 ? '' : h[p]);
     } else if (k === 'end') {
       if (!session.isPc) run('end', '^Z');

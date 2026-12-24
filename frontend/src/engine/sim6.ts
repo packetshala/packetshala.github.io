@@ -4,7 +4,8 @@ import type { Device, Iface, Packet, SimStep, Topology } from './types';
 import { getState, type DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
 import { key, l2Flood, learnAlongPath, type L2Hop } from './l2';
-import { describeL2, firewallCheck, newCtx, protoLabel, step, type SimCtx } from './sim';
+import { describeL2, firewallCheck, newCtx, protoLabel, serviceListening, step, type AppResult, type SimCtx } from './sim';
+import { checkAcl6 } from './acl6';
 import { addrsOf, forwards6, getState6, globalsOf, hostNic6, linkLocalOf, lpm6, upAt, v6Enabled, type State6 } from './compute6';
 import { fmt6, inPrefix6, isLinkLocal, mcastMac, parse6, solicitedNode } from './ip6';
 
@@ -87,6 +88,9 @@ function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: b
     if (!owns(s6, st, pd, nextHop) && !forwards6(pd)) return { error: `${pd.name} does not own ${fmt6(nextHop)}` };
     return { dev: pd, iface: e.iface, path: [{ device: d.id, outPort: egress.name, linkId: l.id }, { device: pd.id, inPort: e.iface }], mac: '' };
   }
+  // a packet that is only passed on: the solicitation comes from the address of the exit interface (RFC 4861, 7.2.2)
+  const own = s6.addrs.get(key(d.id, egress.name)) || [];
+  if (src !== undefined && own.length && !own.some((a) => a.addr === src)) src = (own.find((a) => a.type === 'link-local') ?? own[0]).addr;
   const nhs = fmt6(nextHop);
   const cached = (d.runtime.nd || []).find((a) => a.ip === nhs && a.iface === egress.name);
   const fl = l2Flood(topo, st, d.id, egress.name, { srcMac: egress.mac, kind: 'data', learn: ctx.commit });
@@ -104,6 +108,12 @@ function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: b
   }
   const td = topo.devices[target.device];
   const ti = findIface(td, target.iface)!;
+  const ns = checkAcl6(td, ti.acl6In, { src: src !== undefined ? fmt6(src) : '::', dst: fmt6(sn), proto: 'icmp', icmpType: 'nd-ns', ttl: 255, v6: true }, false);
+  const na = checkAcl6(d, egress.acl6In, { src: nhs, dst: src !== undefined ? fmt6(src) : '::', proto: 'icmp', icmpType: 'nd-na', ttl: 255, v6: true }, false);
+  if ((ns && !ns.permit) || (na && !na.permit)) {
+    const [w, i, r] = ns && !ns.permit ? [td, ti, ns] : [d, egress, na!];
+    return { error: `${w.name}: the IPv6 ACL ${i.acl6In} on ${shortIfName(i.name)} also blocks Neighbor Discovery (${r.text}) - put "permit icmp any any nd-na" and "permit icmp any any nd-ns" before that line` };
+  }
   if (!cached)
     step(ctx, td, { kind: 'ndp', text: `NDP Neighbor Advertisement: ${nhs} is at ${ti.mac} (ICMPv6 type 136)`, inIface: ti.name, srcIp: nhs, dstIp: src !== undefined ? fmt6(src) : undefined, srcMac: ti.mac, dstMac: egress.mac, proto: 'ICMPv6 NA', icmpType: 'neighbor-advertisement' });
   if (ctx.commit) {
@@ -134,9 +144,22 @@ export function sendPacket6(ctx: SimCtx, devId: string, pkt0: Packet, opts: { so
     step(ctx, d, { kind: 'drop', text: `DROPPED: ${reason}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     return { ok: false, pkt, reason, dropAt: d.id, hops };
   };
-  while (hops++ < 40) {
+  const visits = new Map<string, number>();
+  const again = () => {
+    const n = (visits.get(d.id) ?? 0) + 1;
+    visits.set(d.id, n);
+    return n <= 20;
+  };
+  while (hops++ < 255 && again()) {
     const st = ctx.st;
     if (inIf) {
+      if (inIf.acl6In) {
+        const a = checkAcl6(d, inIf.acl6In, pkt, ctx.commit);
+        if (a) {
+          step(ctx, d, { kind: 'acl', text: `Inbound IPv6 ACL ${inIf.acl6In} on ${shortIfName(inIf.name)} ${a.permit ? 'permits' : 'DENIES the packet'} (${a.text})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: a.permit ? 'ok' : 'drop' });
+          if (!a.permit) return fail(`blocked by the inbound IPv6 ACL ${inIf.acl6In} on ${d.name} ${shortIfName(inIf.name)} (${a.text})`);
+        }
+      }
       if (owns(s6, st, d, dst)) {
         step(ctx, d, { kind: 'deliver', text: `IPv6 packet delivered to ${d.name} (${pkt.dst})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
         return { ok: true, device: d, pkt, hops };
@@ -179,6 +202,13 @@ export function sendPacket6(ctx: SimCtx, devId: string, pkt0: Packet, opts: { so
     } else if (!inIf) {
       step(ctx, d, { kind: 'l3', text: eg.nextHop === dst ? `${pkt.dst} is on-link - deliver directly` : `${pkt.dst} is off-link - send to the default router ${fmt6(eg.nextHop)}`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     }
+    if (inIf && egress.acl6Out) {
+      const a = checkAcl6(d, egress.acl6Out, pkt, ctx.commit);
+      if (a) {
+        step(ctx, d, { kind: 'acl', text: `Outbound IPv6 ACL ${egress.acl6Out} on ${shortIfName(egress.name)} ${a.permit ? 'permits' : 'DENIES the packet'} (${a.text})`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: a.permit ? 'ok' : 'drop' });
+        if (!a.permit) return fail(`blocked by the outbound IPv6 ACL ${egress.acl6Out} on ${d.name} ${shortIfName(egress.name)} (${a.text})`);
+      }
+    }
     const nh = ndResolve(ctx, s6, d, egress, eg.nextHop, parse6(pkt.src) ?? undefined);
     if ('error' in nh) return fail(nh.error);
     describeL2(ctx, nh.path, pkt, egress.mac, nh.mac);
@@ -217,6 +247,23 @@ function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: stri
   const t = fwd.device!;
   const back = sendPacket6(ctx, t.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: isHostType(t.type) ? 128 : 64, v6: true, reply: true });
   return { ctx, fwd, back };
+}
+
+/** one TCP or UDP request over IPv6 (web page, DNS, SSH, Telnet) and its answer */
+export function appRequest6(topo: Topology, srcId: string, dst: string, proto: 'tcp' | 'udp', dport: number, app: string, opts: { commit?: boolean } = {}): AppResult {
+  const ctx = newCtx(topo, opts.commit ?? true);
+  const to = fmt6(parse6(dst)!);
+  const fwd = sendPacket6(ctx, srcId, { src: '', dst: to, proto, sport: 49152 + Math.floor(Math.random() * 1000), dport, ttl: 128, app, v6: true });
+  if (!fwd.ok) return { ok: false, reason: fwd.reason, steps: ctx.steps };
+  const target = fwd.device!;
+  const l = serviceListening(target, proto, dport, to);
+  if (!l.ok) {
+    step(ctx, target, { kind: 'drop', text: l.reason!, status: 'drop' });
+    return { ok: false, reason: l.reason, device: target, steps: ctx.steps };
+  }
+  const back = sendPacket6(ctx, target.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto, sport: fwd.pkt.dport, dport: fwd.pkt.sport, ttl: 128, app, v6: true, reply: true });
+  if (!back.ok || back.device?.id !== srcId) return { ok: false, reason: `request reached ${target.name} but the reply was lost: ${back.reason || 'delivered to wrong device'}`, device: target, steps: ctx.steps };
+  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src };
 }
 
 export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string } = {}): Ping6Result {

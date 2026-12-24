@@ -134,8 +134,8 @@ export function registerEigrp(cmd: Reg) {
     c.out.push(`EIGRP-IPv4 Topology Table for AS(${e.asn})/ID(${e.rid ?? '0.0.0.0'})`, 'Codes: P - Passive, A - Active, U - Update, Q - Query, R - Reply,', '       r - reply Status, s - sia Status', '');
     for (const t of e.topo) {
       const succ = t.paths.filter((p) => p.successor).length;
-      c.out.push(`P ${t.prefix}/${maskToPrefix(t.mask)}, ${succ} successors, FD is ${t.fd}`);
-      for (const p of t.paths) c.out.push(t.connected ? `        via Connected, ${p.iface}` : `        via ${p.via} (${p.metric}/${p.rd}), ${p.iface}${p.successor ? '' : '   <- feasible successor'}`);
+      c.out.push(`P ${t.prefix}/${maskToPrefix(t.mask)}, ${succ} successors, FD is ${t.fd}${t.ext && !t.origin ? ', external' : ''}`);
+      for (const p of t.paths) c.out.push(t.connected ? `        via Connected, ${p.iface}` : t.origin ? `        via ${t.origin} (${p.metric}/0)${p.iface ? ', ' + p.iface : ''}` : `        via ${p.via} (${p.metric}/${p.rd}), ${p.iface}${p.successor ? '' : '   <- feasible successor'}`);
     }
   }, { devs: RT });
   cmd(EXEC, 'show ip eigrp topology all-links', (c) => c.s.runAsPriv('show ip eigrp topology', c.out), { devs: RT });
@@ -145,13 +145,14 @@ export function eigrpProtocolsText(c: { d: CliCtx['d']; topo: CliCtx['topo'] }):
   const p = c.d.ios?.eigrp?.[0];
   const e = getState(c.topo).eigrp?.get(c.d.id);
   if (!p || !e) return [];
-  const L = [`Routing Protocol is "eigrp ${p.asn}"`, '  Outgoing update filter list for all interfaces is not set', '  Incoming update filter list for all interfaces is not set', '  Default networks flagged in outgoing updates', '  Default networks accepted from incoming updates', `  EIGRP-IPv4 Protocol for AS(${p.asn})`, '    Metric weight K1=1, K2=0, K3=1, K4=0, K5=0', `    Router-ID: ${e.rid ?? '0.0.0.0'}`, `  Maximum path: 4`, `  Maximum hopcount 100`, `  Maximum metric variance ${p.variance ?? 1}`, '', `  ${p.autoSummary ? 'Automatic Summarization: enabled' : 'Automatic Summarization: disabled'}`, '  Routing for Networks:'];
-  for (const n of p.networks) L.push(`    ${n.ip}${n.wildcard ? '/' + (32 - maskToPrefix(n.wildcard.split('.').map((x) => 255 - Number(x)).join('.'))) : ''}`);
+  const L = [`Routing Protocol is "eigrp ${p.asn}"`, '  Outgoing update filter list for all interfaces is not set', '  Incoming update filter list for all interfaces is not set', '  Default networks flagged in outgoing updates', '  Default networks accepted from incoming updates', `  EIGRP-IPv4 Protocol for AS(${p.asn})`, '    Metric weight K1=1, K2=0, K3=1, K4=0, K5=0', `    Router-ID: ${e.rid ?? '0.0.0.0'}`, `  Maximum path: 4`, `  Maximum hopcount 100`, `  Redistributing: ${[`eigrp ${p.asn}`, ...(p.redist || []).map((x) => `${x.from}${x.id ? ' ' + x.id : ''}`)].join(', ')}`, `  Maximum metric variance ${p.variance ?? 1}`, '', `  ${p.autoSummary ? 'Automatic Summarization: enabled' : 'Automatic Summarization: disabled'}`, '  Routing for Networks:'];
+  for (const n of p.networks) L.push(`    ${n.ip}${n.wildcard ? '/' + maskToPrefix(n.wildcard.split('.').map((x) => 255 - Number(x)).join('.')) : ''}`);
   const pas = e.ifaces.filter((i) => i.passive);
   if (pas.length) L.push('  Passive Interface(s):', ...pas.map((i) => `    ${i.iface}`));
   L.push('  Routing Information Sources:', '    Gateway         Distance      Last Update');
-  for (const n of e.nbrs) L.push(`    ${pad(n.ip, 16)}${pad(90, 14)}00:00:12`);
-  L.push('  Distance: internal 90 external 170');
+  for (const n of e.nbrs) L.push(`    ${pad(n.ip, 16)}${pad(p.distance?.[0] ?? 90, 14)}00:00:12`);
+  const ds = p.distance ?? [90, 170];
+  L.push(`  Distance: internal ${ds[0]} external ${ds[1]}`, ...e.problems.filter((x) => x.includes('redistribute')).map((x) => `! ${x}`));
   return L;
 }
 

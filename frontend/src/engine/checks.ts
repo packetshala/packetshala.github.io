@@ -24,10 +24,13 @@ export type Check =
   | { kind: 'vlan'; device: string; vlan: number; name?: string; label?: string }
   | { kind: 'access'; device: string; iface: string; vlan: number; label?: string }
   | { kind: 'trunk'; device: string; iface: string; native?: number; label?: string }
-  | { kind: 'route'; device: string; prefix: string; code?: string; label?: string }
+  | { kind: 'route'; device: string; prefix: string; code?: string; expect?: boolean; label?: string }
   | { kind: 'ospfNbr'; device: string; count: number; label?: string }
   | { kind: 'eigrpNbr'; device: string; count: number; label?: string }
   | { kind: 'ospf6Nbr'; device: string; count: number; label?: string }
+  | { kind: 'bgpNbr'; device: string; count: number; label?: string }
+  /** a ping that must go through a tunnel (GRE) or encrypted (ESP) */
+  | { kind: 'vpn'; from: string; to: string; proto: 'GRE' | 'ESP'; label?: string }
   | { kind: 'dhcp'; device: string; label?: string }
   | { kind: 'hostip'; device: string; ip?: string; gw?: string; label?: string }
   | { kind: 'dns'; from: string; name: string; ip?: string; label?: string }
@@ -73,13 +76,17 @@ export function checkLabel(t: Topology, c: Check): string {
     case 'trunk':
       return `${devName(t, c.device)} ${c.iface} is trunking${c.native ? ` (native VLAN ${c.native})` : ''}`;
     case 'route':
-      return `${devName(t, c.device)} routing table has ${c.prefix}${c.code ? ` (${c.code})` : ''}`;
+      return `${devName(t, c.device)} routing table ${c.expect === false ? 'does not have' : 'has'} ${c.prefix}${c.code ? ` (${c.code})` : ''}`;
     case 'ospfNbr':
       return `${devName(t, c.device)} has ${c.count} OSPF neighbor(s)`;
     case 'eigrpNbr':
       return `${devName(t, c.device)} has ${c.count} EIGRP neighbor(s)`;
     case 'ospf6Nbr':
       return `${devName(t, c.device)} has ${c.count} OSPFv3 neighbor(s)`;
+    case 'bgpNbr':
+      return `${devName(t, c.device)} has ${c.count} BGP neighbor(s) in state Established`;
+    case 'vpn':
+      return `${devName(t, c.from)} -> ${c.to} goes through the ${c.proto === 'ESP' ? 'encrypted IPsec VPN' : 'GRE tunnel'}`;
     case 'dhcp':
       return `${devName(t, c.device)} received an IP address from DHCP`;
     case 'hostip':
@@ -192,6 +199,7 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
       const r = cidrToMask(c.prefix)!;
       const routes = st.routes.get(c.device) || [];
       const hit = routes.find((x) => x.prefix === networkOf(r.ip, r.mask) && x.mask === r.mask && (!c.code || x.code.startsWith(c.code)));
+      if (c.expect === false) return { pass: !hit, detail: hit ? 'the route is still there' : undefined };
       return { pass: !!hit, detail: hit ? undefined : (lpm(routes, r.ip) ? 'only a less specific route exists' : 'route missing') };
     }
     case 'ospfNbr': {
@@ -208,6 +216,17 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
       const od = getState6(t).ospf.get(c.device);
       const n = od?.nbrs.filter((x) => x.state.startsWith('FULL')).length ?? 0;
       return { pass: n >= c.count, detail: `${n} neighbor(s)${od?.problems.length ? ': ' + od.problems[0] : ''}` };
+    }
+    case 'bgpNbr': {
+      const bd = st.bgp?.get(c.device);
+      const n = bd?.nbrs.filter((x) => x.state === 'Established').length ?? 0;
+      const why = bd?.nbrs.find((x) => x.state !== 'Established')?.why;
+      return { pass: n >= c.count, detail: `${n} neighbor(s)${why ? ': ' + why : ''}` };
+    }
+    case 'vpn': {
+      const r = ping(t, c.from, c.to, 5);
+      const inside = r.steps.some((s) => s.kind === 'vpn' && s.status !== 'drop' && s.proto === c.proto);
+      return { pass: r.ok && inside, detail: !r.ok ? r.reason : inside ? undefined : c.proto === 'ESP' ? 'the packets are not encrypted' : 'the packets do not use the tunnel' };
     }
     case 'dhcp': {
       const d = need(c.device);

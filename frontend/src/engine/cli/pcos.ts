@@ -5,12 +5,12 @@
 import type { Device, DnsType, Iface } from '../types';
 import type { Session } from './session';
 import { ping, traceroute, appRequest } from '../sim';
-import { dhcpRelease, dhcpRenew, dnsQuery, dnsResolve, httpGet, type DnsQuery } from '../services';
+import { dhcpRelease, dhcpRenew, dnsQuery, dnsResolve, dnsServerOf, httpGet, type DnsQuery } from '../services';
 import { getState } from '../compute';
 import { key } from '../l2';
 import { connectorOf } from '../cables';
 import { isIp, maskToPrefix, macToWindows, networkOf, broadcastOf } from '../ip';
-import { fmt6 } from '../ip6';
+import { fmt6, isIp6 } from '../ip6';
 import { getState6 } from '../compute6';
 import { fileShell, openStore, pcFiles, putFile } from './files';
 import { runAdhoc, runPlaybook } from '../ansible';
@@ -101,7 +101,7 @@ export function nslookup(s: Session, args: string[], out: string[]) {
     }
   }
   const [name, server] = w;
-  const srv = server && isIp(server) ? server : d.host?.dns;
+  const srv = server && (isIp(server) || isIp6(server)) ? server : dnsServerOf(s.topo, d);
   if (!name) return void out.push(`Default Server:  ${srv ?? 'UnKnown'}\nAddress:  ${srv ?? ''}`);
   if (!srv) return void out.push('*** Default servers are not available (no DNS server configured)');
   if (isIp(name) && !type) {

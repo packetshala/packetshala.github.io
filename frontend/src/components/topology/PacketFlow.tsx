@@ -19,6 +19,7 @@ const KIND_LABEL: Record<SimStep['kind'], string> = {
   nat: 'NAT',
   acl: 'ACL',
   fw: 'Firewall',
+  vpn: 'VPN tunnel',
   deliver: 'Delivered',
   drop: 'DROP',
   info: 'Info',

@@ -366,14 +366,14 @@ router eigrp 100
  redistribute ospf 1 metric 10000 100 255 1 1500
 \`\`\`
 
-**In PacketShala** redistribution is not simulated: the command is refused with a note. To give other routers a way out, use \`default-information originate\` (RIP, OSPF) or static routes.`,
+**In PacketShala** you can build it: OSPF, EIGRP, RIP, BGP, static and connected routes, with route-maps and prefix lists. Lesson "Redistribution, route-maps and prefix lists" in module 8 goes through it step by step.`,
       hi: `**Redistribution** = ek protocol ke routes doosre protocol mein daalna (jaise RIP ke routes OSPF mein). Ye do routing domains ke border wale router par hota hai. Ye CCNP ka topic hai, CCNA ka nahi.
 
 - Aise routes **external** kehlate hain: OSPF mein \`O E2\`, EIGRP mein \`D EX\` (AD 170).
 - **Seed metric** dena padta hai (\`metric\`), warna RIP aur EIGRP route ko unreachable maan sakte hain.
 - Do jagah dono taraf redistribution se **routing loop** ban sakta hai.
 
-**PacketShala mein** redistribution simulate nahi hota. Default route bhejne ke liye \`default-information originate\` ya static route use karo.`,
+**PacketShala mein** yeh sach mein chalta hai: OSPF, EIGRP, RIP, BGP aur static routes. Poora step by step module 8 mein hai (Lab 50).`,
       example: 'Company A runs OSPF, company B runs RIP. The border router runs both and has "redistribute rip subnets" under OSPF and "redistribute ospf 1 metric 2" under RIP, so each side learns the other side\'s networks.',
       commands: [
         ['redistribute rip subnets', 'Under OSPF: bring RIP routes in (type E2)'],
@@ -387,7 +387,8 @@ router eigrp 100
         { q: 'What is the AD of an external EIGRP route?', o: ['90', '110', '120', '170'], a: 3, e: 'D EX routes have AD 170.' },
         { q: 'Why do you add a metric when redistributing into RIP?', o: ['To set the hop count of the new routes', 'To change the AD', 'To enable version 2', 'It is never needed'], a: 0, e: 'RIP needs a hop count for routes from other protocols.' },
       ],
-      exercise: 'Draw two routing domains (OSPF and RIP) with one border router and write its redistribution commands. Then build the same network in PacketShala with a default route from the border router (default-information originate) instead.',
+      exercise: 'Build two routing domains (OSPF and RIP) with one border router and redistribute in both directions. Then do Lab 50 with OSPF and EIGRP.',
+      labs: ['lab-50'],
     },
     {
       id: 'm3-fhrp',
