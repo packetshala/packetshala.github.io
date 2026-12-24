@@ -190,6 +190,10 @@ export class Session {
       ipsecprof: '(ipsec-profile)#',
       acl6: '(config-ipv6-acl)#',
       dhcp6: '(config-dhcpv6)#',
+      telephony: '(config-telephony)#',
+      ephonedn: '(config-ephone-dn)#',
+      ephone: '(config-ephone)#',
+      dialpeer: '(config-dial-peer)#',
     };
     return n + map[this.mode];
   }

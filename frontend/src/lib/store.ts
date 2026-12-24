@@ -1,8 +1,10 @@
 import { makeLink, validateConnection } from '../engine/cables';
 import { DEFAULT_MODEL, hasHardware, type HwType } from '../engine/hardware';
 import { create } from 'zustand';
-import type { CableType, Device, DeviceType, Link, Topology, SimStep } from '../engine/types';
+import type { CableType, Device, DeviceType, Link, Topology, SimStep, Shape } from '../engine/types';
+import type { OwnLab } from '../engine/ownlab';
 import { createDevice, emptyTopology, findIface, newId } from '../engine/devices';
+import { bootPhones } from '../engine/telephony';
 import { Session } from '../engine/cli/session';
 import { isPhone } from './usePhone';
 import { api, type LabProg, type TopicProg, type TroubleProg } from './api';
@@ -142,12 +144,16 @@ function persistSettings(s: AppState) {
 // Simulator workspace state
 // ---------------------------------------------------------------------------
 export interface Mission {
-  kind: 'lab' | 'trouble' | 'office' | 'exam';
+  /** own = a lab made by the user; make = the user is building the networks of an own lab */
+  kind: 'lab' | 'trouble' | 'office' | 'exam' | 'own' | 'make';
   id: string;
   title: string;
   startedAt: number;
   timeLimitSec?: number;
   hintsUsed?: number;
+  /** own labs carry their content along, so they survive a restart (and a deleted lab) */
+  own?: OwnLab;
+  slot?: 'start' | 'finish';
 }
 
 export interface SimView {
@@ -172,7 +178,7 @@ interface SimState {
   cable: CableType | 'auto';
   pendingConnect: { a: string; b: string; sticky?: boolean } | null;
   /** palette tool: click the canvas to place this device (sticky = Ctrl+click, keeps placing) */
-  placing: { type: DeviceType | 'note'; sticky: boolean } | null;
+  placing: { type: DeviceType | 'note' | Shape['kind']; sticky: boolean } | null;
   /** canvas-level undo / redo (JSON snapshots of the topology) */
   past: string[];
   future: string[];
@@ -184,6 +190,7 @@ interface SimState {
   pasteDevices: (at?: { x: number; y: number }) => string[];
   removeMany: (deviceIds: string[], linkIds: string[], noteIds?: string[]) => void;
   addNote: (x: number, y: number, text?: string) => string;
+  addShape: (kind: Shape['kind'], x: number, y: number) => string;
   /** returns an error message, or null when renamed */
   renameDevice: (id: string, name: string) => string | null;
   newModels: Record<HwType, string>; // hardware model used for newly added routers / switches
@@ -304,6 +311,7 @@ export const useSim = create<SimState>((set, get) => ({
     autosave(get());
   },
   touch: () => {
+    bootPhones(get().topo);
     set({ version: get().version + 1, dirty: true });
     autosave(get());
   },
@@ -459,7 +467,7 @@ export const useSim = create<SimState>((set, get) => ({
     const lnk = new Set(linkIds);
     const nts = new Set(noteIds);
     const hits = dev.size + t.links.filter((l) => lnk.has(l.id)).length + (t.notes || []).filter((n) => nts.has(n.id)).length;
-    if (!hits) return;
+    if (!hits && !(t.shapes || []).some((x) => nts.has(x.id))) return;
     get().snapshot();
     for (const i of dev) {
       delete t.devices[i];
@@ -467,6 +475,7 @@ export const useSim = create<SimState>((set, get) => ({
     }
     t.links = t.links.filter((l) => !lnk.has(l.id) && !dev.has(l.a.device) && !dev.has(l.b.device));
     t.notes = (t.notes || []).filter((n) => !nts.has(n.id));
+    if (t.shapes) t.shapes = t.shapes.filter((x) => !nts.has(x.id));
     t.rev++;
     set({ selected: null, selectedLink: null });
     get().touch();
@@ -477,6 +486,16 @@ export const useSim = create<SimState>((set, get) => ({
     if (!t.notes) t.notes = [];
     const id = newId(t, 'n');
     t.notes.push({ id, x: Math.round(x), y: Math.round(y), text });
+    t.rev++;
+    get().touch();
+    return id;
+  },
+  addShape: (kind, x, y) => {
+    get().snapshot();
+    const t = get().topo;
+    const id = newId(t, 's');
+    const [w, h] = kind === 'line' ? [200, 6] : kind === 'ellipse' ? [240, 180] : [300, 200];
+    (t.shapes = t.shapes || []).push({ id, kind, x: Math.round(x - w / 2), y: Math.round(y - h / 2), w, h, color: '#2f7fd6', ...(kind === 'line' ? {} : { fill: true }) });
     t.rev++;
     get().touch();
     return id;

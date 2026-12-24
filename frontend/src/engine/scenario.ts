@@ -1,9 +1,10 @@
 // Scenario builder: creates a topology from a compact spec and configures
 // IOS devices by running real CLI commands through the CLI engine.
-import type { CableFault, CableType, DeviceType, FirewallRule, PublicHost, ServerServices, Ssid, Topology, WRouterCfg } from './types';
+import type { CableFault, CableType, DeviceType, FirewallRule, MailClient, PublicHost, ServerServices, Ssid, Topology, WRouterCfg } from './types';
 import { createDevice, emptyTopology, findIface, isIosDevice } from './devices';
 import { Session } from './cli/session';
 import { dhcpRenew } from './services';
+import { bootPhones } from './telephony';
 import { saveStartup } from './cli/ios';
 
 export interface HostSpec {
@@ -27,7 +28,8 @@ export interface ScenarioSpec {
   poe?: string[]; // access points / cameras / phones without a power adapter
   config?: Record<string, string>;
   hosts?: Record<string, HostSpec>;
-  servers?: Record<string, Partial<{ dhcp: ServerServices['dhcp']; dns: ServerServices['dns']; http: Partial<ServerServices['http']>; tftp: ServerServices['tftp']; ntp: ServerServices['ntp']; syslog: ServerServices['syslog']; ftp: ServerServices['ftp']; ssh: ServerServices['ssh']; aaa: ServerServices['aaa'] }>>;
+  servers?: Record<string, Partial<{ dhcp: ServerServices['dhcp']; dns: ServerServices['dns']; http: Partial<ServerServices['http']>; tftp: ServerServices['tftp']; ntp: ServerServices['ntp']; syslog: ServerServices['syslog']; ftp: ServerServices['ftp']; ssh: ServerServices['ssh']; aaa: ServerServices['aaa']; mail: ServerServices['mail'] }>>;
+  mail?: Record<string, Partial<MailClient>>; // e-mail account of a PC, phone or tablet
   ssids?: Record<string, Ssid[]>;
   apNative?: Record<string, number>;
   wrouter?: Record<string, Partial<WRouterCfg>>;
@@ -125,7 +127,9 @@ export function buildScenario(spec: ScenarioSpec, opts: { strict?: boolean } = {
     if (s.ftp) sv.ftp = s.ftp;
     if (s.ssh) sv.ssh = s.ssh;
     if (s.aaa) sv.aaa = s.aaa;
+    if (s.mail) sv.mail = s.mail;
   }
+  for (const [id, m] of Object.entries(spec.mail || {})) topo.devices[id].mail = { name: '', email: '', incoming: '', outgoing: '', user: '', password: '', inbox: [], sent: [], ...m };
   // physical details of a cable: "R1-SW1": { len, fault }
   for (const [k, p] of Object.entries(spec.cables || {})) {
     const l = topo.links.find((x) => [`${x.a.device}-${x.b.device}`, `${x.b.device}-${x.a.device}`].includes(k));
@@ -144,6 +148,7 @@ export function buildScenario(spec: ScenarioSpec, opts: { strict?: boolean } = {
   }
   if (spec.save) for (const d of Object.values(topo.devices)) if (d.ios && isIosDevice(d)) saveStartup(d);
   for (const id of spec.dhcp || []) dhcpRenew(topo, id);
+  bootPhones(topo);
   topo.notes = (spec.notes || []).map((n, i) => ({ id: `n${i}`, ...n }));
   topo.rev++;
   if (opts.strict && errors.length) throw new Error(errors.join('\n'));

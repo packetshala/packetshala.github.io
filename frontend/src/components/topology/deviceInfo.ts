@@ -6,7 +6,8 @@ import { fmt6 } from '../../engine/ip6';
 import { key } from '../../engine/l2';
 import { isConsoleCable } from '../../engine/cables';
 import { hwModel } from '../../engine/hardware';
-import { isHostType, isIosDevice, shortIfName, template } from '../../engine/devices';
+import { isHostType, isIosDevice, shortIfName, template, isMobile } from '../../engine/devices';
+import { phoneRegs } from '../../engine/telephony';
 import type { Device, Iface, Topology } from '../../engine/types';
 
 export type EndState = 'up' | 'down' | 'blocked' | 'err';
@@ -126,7 +127,11 @@ export function deviceSummary(topo: Topology, d: Device): DeviceSummary {
     const dns6 = s6.dhcp.get(d.id)?.dns;
     if (dns6?.length) extra.push(['IPv6 DNS', dns6.join(', ')]);
   }
-  if (d.type === 'laptop' && d.wifi?.ssid) extra.push(['Wi-Fi network', d.wifi.ssid]);
+  if ((d.type === 'laptop' || isMobile(d.type)) && d.wifi?.ssid) extra.push(['Wi-Fi network', d.wifi.ssid]);
+  if (d.type === 'ipphone') {
+    const r = phoneRegs(topo).get(d.id);
+    extra.push(['Number', r?.number ?? NOT_SET], ['Voice VLAN', st.voice.has(d.id) ? String(st.voice.get(d.id)) : NOT_SET], ['Call manager', r?.registered ? `${r.router!.name} (registered)` : (r?.reason ?? NOT_SET)]);
+  }
 
   const anyV6 = rows.some((r) => r.ipv6 !== NOT_SET);
   return {

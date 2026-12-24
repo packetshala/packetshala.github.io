@@ -5,7 +5,7 @@ import { powerOn } from '../../engine/hwops';
 import { consoleTarget } from '../../engine/cables';
 import { PhysicalTab } from './PhysicalView';
 import { useSim, useApp, getSession } from '../../lib/store';
-import { template, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
+import { template, hasMail, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
 import { httpGet } from '../../engine/services';
 import { getState } from '../../engine/compute';
 import { pdClass } from '../../engine/phy';
@@ -18,22 +18,27 @@ import { IosGui } from './IosGui';
 import { HostConfig } from './HostConfig';
 import { ServerServices } from './ServerServices';
 import { AnsibleTab } from './AnsibleTab';
+import { MailTab } from './MailTab';
+import { PhoneTab } from './PhoneTab';
 import { FirewallRules, InternetConfig, PoePower, SsidEditor, WRouterConfig } from './OtherConfig';
 import { Session } from '../../engine/cli/session';
 
-type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'ansible' | 'info';
+type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'info';
 
 export function tabsFor(d: Device): { id: Tab; label: string }[] {
   const t: { id: Tab; label: string }[] = [];
   if (isIosDevice(d)) t.push({ id: 'cli', label: 'CLI' });
   const unix = d.host?.os === 'linux' || d.host?.os === 'macos';
-  if (isHostType(d.type)) t.push({ id: 'desktop', label: unix ? 'Shell' : 'Command Prompt' });
+  const phone = d.type === 'ipphone';
+  if (phone) t.push({ id: 'phone', label: 'Phone' });
+  if (isHostType(d.type) && !phone) t.push({ id: 'desktop', label: unix ? 'Shell' : 'Command Prompt' });
   if (hasHardware(d.type)) t.push({ id: 'physical', label: 'Physical' });
   if (d.type === 'pc' || d.type === 'laptop') t.push({ id: 'terminal', label: 'Terminal' });
-  if (d.type !== 'cloud') t.push({ id: 'config', label: 'Config' });
+  if (d.type !== 'cloud' && d.type !== 'hub') t.push({ id: 'config', label: 'Config' });
   if (d.type === 'server') t.push({ id: 'services', label: 'Services' });
   if (d.type === 'firewall') t.push({ id: 'rules', label: 'Firewall rules' });
-  if (isHostType(d.type)) t.push({ id: 'browser', label: 'Web Browser' });
+  if (isHostType(d.type) && !phone) t.push({ id: 'browser', label: 'Web Browser' });
+  if (hasMail(d.type)) t.push({ id: 'mail', label: 'Email' });
   if (unix && (d.type === 'pc' || d.type === 'laptop')) t.push({ id: 'ansible', label: 'Ansible' });
   t.push({ id: 'info', label: 'Info' });
   return t;
@@ -71,7 +76,7 @@ export function DevicePanel({
     <div className="flex h-full min-h-0 flex-col">
       <Header dev={dev} onClose={onClose} compact={compact} headerProps={headerProps} actions={headerActions} />
       <div className={bodyHidden ? 'hidden' : 'contents'}>
-      <Tabs tabs={tabs} value={tab} onChange={setTab} className="px-2" />
+      <Tabs tabs={tabs} value={tab} onChange={setTab} className="shrink-0 gap-0 overflow-x-auto px-1 whitespace-nowrap [&>button]:mb-0 [&>button]:shrink-0" />
       <div className="min-h-0 flex-1 overflow-auto p-3">
         {tab === 'cli' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <Terminal deviceId={dev.id} className="h-full min-h-[200px]" />)}
         {tab === 'physical' && <PhysicalTab dev={dev} />}
@@ -81,6 +86,8 @@ export function DevicePanel({
         {tab === 'services' && <ServerServices dev={dev} />}
         {tab === 'rules' && <FirewallRules dev={dev} />}
         {tab === 'browser' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <Browser dev={dev} />)}
+        {tab === 'mail' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <MailTab key={dev.id} dev={dev} />)}
+        {tab === 'phone' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <PhoneTab key={dev.id} dev={dev} />)}
         {tab === 'ansible' && <AnsibleTab dev={dev} />}
         {tab === 'info' && <Info key={dev.host?.os} dev={dev} />}
       </div>

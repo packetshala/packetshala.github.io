@@ -29,6 +29,7 @@ import { isConsoleCable, isSerialCable } from '../../engine/cables';
 import { cx } from '../ui';
 import { usePref } from '../../lib/prefs';
 import { DeviceHoverCard } from './DeviceHoverCard';
+import { ShapeNodeView, type ShapeNode } from './Shapes';
 import { endState, maskBits, type EndState } from './deviceInfo';
 import { edgeLayout, midLabelOffset } from './edgeLabels';
 import { hostPart, linkAddressing, problemLabel, problemText, showsIpOnCable } from '../../engine/portmap';
@@ -50,7 +51,7 @@ const MAP_MAX = 420;
 
 export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean; off?: boolean }, 'device'>;
 export type NoteNode = Node<{ note: CanvasNote }, 'note'>;
-type AnyNode = DevNode | NoteNode;
+type AnyNode = DevNode | NoteNode | ShapeNode;
 export type LinkEdge = Edge<
   {
     link: Link;
@@ -635,7 +636,7 @@ function PortLabel({
   );
 }
 
-const nodeTypes = { device: DeviceNode, note: NoteNodeView };
+const nodeTypes = { device: DeviceNode, note: NoteNodeView, shape: ShapeNodeView };
 const edgeTypes = { link: LinkEdgeView };
 
 // ---------------------------------------------------------------------------
@@ -694,6 +695,8 @@ export function buildFlow(
     selected: d.id === opts.selected,
     data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting, off: st.off.has(d.id) },
   }));
+  // drawings lie behind everything; only their outline and text take the mouse
+  nodes.unshift(...(topo.shapes || []).map((s): ShapeNode => ({ id: s.id, type: 'shape', position: { x: s.x, y: s.y }, width: s.w, height: s.h, zIndex: -2, connectable: false, style: { pointerEvents: 'none' }, data: { shape: s, locked: opts.exam } })));
   for (const n of topo.notes || []) nodes.push({ id: n.id, type: 'note', position: { x: n.x, y: n.y }, zIndex: -1, data: { note: n } });
   const groups = new Map<string, Link[]>();
   const consoles = topo.links.filter((l) => isConsoleCable(l.cable) && topo.devices[l.a.device] && topo.devices[l.b.device]);
@@ -775,7 +778,19 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
     [topo, version, showIps, showPorts, selected, selectedLink, hlLink, connecting, exam],
   );
   const [nodes, setNodes] = useState<AnyNode[]>(flow.nodes);
-  useEffect(() => setNodes(flow.nodes), [flow]);
+  // a new network state keeps the selected notes and drawings selected
+  const fresh = useRef<string | null>(null);
+  useEffect(() => {
+    setNodes((old) => {
+      const sel = new Set(old.filter((n) => n.selected && n.type !== 'device').map((n) => n.id));
+      if (fresh.current) {
+        sel.clear();
+        sel.add(fresh.current);
+        fresh.current = null;
+      }
+      return sel.size ? flow.nodes.map((n) => (sel.has(n.id) ? { ...n, selected: true } : n)) : flow.nodes;
+    });
+  }, [flow]);
 
   // fit view when a different topology is loaded (not after undo / redo)
   const loadedTopo = useRef<Topology | null>(null);
@@ -788,7 +803,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       const first = loadedTopo.current === null;
       loadedTopo.current = topo;
       // (an empty canvas is not fitted: React Flow would queue the fit and jump on the first device placed)
-      const empty = !Object.keys(topo.devices).length && !topo.notes?.length;
+      const empty = !Object.keys(topo.devices).length && !topo.notes?.length && !topo.shapes?.length;
       if ((first || !undoRedo) && !empty) setTimeout(() => rf.fitView({ padding: '5%', maxZoom: 1.2, duration: 200 }), 50);
     }
   }, [topo, rf]);
@@ -809,6 +824,11 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         if (note) {
           note.x = Math.round(n.position.x);
           note.y = Math.round(n.position.y);
+        }
+        const sh = topo.shapes?.find((x) => x.id === n.id);
+        if (sh) {
+          sh.x = Math.round(n.position.x);
+          sh.y = Math.round(n.position.y);
         }
       }
       touch();
@@ -831,7 +851,10 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       if (!pl || readOnly) return;
       const p = rf.screenToFlowPosition({ x: clientX, y: clientY });
       if (pl.type === 'note') addNote(p.x - 10, p.y - 10, '');
-      else {
+      else if (pl.type === 'rect' || pl.type === 'ellipse' || pl.type === 'line') {
+        select(null);
+        fresh.current = useSim.getState().addShape(pl.type, p.x, p.y);
+      } else {
         addDevice(pl.type, Math.round(p.x - 30), Math.round(p.y - ICON_BOX / 2));
         // sticky mode (Ctrl+click in the palette): keep placing, don't open each new device
         if (pl.sticky) set({ selected: null });
@@ -841,7 +864,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         setGhost(null);
       }
     },
-    [rf, addDevice, addNote, set, readOnly],
+    [rf, addDevice, addNote, set, select, readOnly],
   );
 
   const onDrop = useCallback(
@@ -913,7 +936,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
           removeMany(
             ns.filter((n) => n.type === 'device').map((n) => n.id),
             es.map((e) => e.id),
-            ns.filter((n) => n.type === 'note').map((n) => n.id),
+            ns.filter((n) => n.type !== 'device').map((n) => n.id),
           )
         }
         onNodeClick={(e, n) => {
@@ -959,7 +982,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
             <MapIcon size={14} />
           </ControlButton>}
         </Controls>
-        {mapOn && !phone && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'note' ? '#e3cf5a' : 'var(--c-accent)')} maskColor="rgba(0,0,0,.25)" style={{ background: 'var(--c-panel)', width: mapW, height: mapH }} />}
+        {mapOn && !phone && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'note' ? '#e3cf5a' : n.type === 'shape' ? 'var(--c-panel2)' : 'var(--c-accent)')} maskColor="rgba(0,0,0,.25)" style={{ background: 'var(--c-panel)', width: mapW, height: mapH }} />}
       </ReactFlow>
       {mapOn && !phone && (
         <div
@@ -981,7 +1004,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       )}
       {placing && ghost && (
         <div className="pointer-events-none absolute z-10 opacity-60" style={{ left: ghost.x - 23, top: ghost.y - 23 }}>
-          {placing.type === 'note' ? <div className="rounded border border-[#e3cf5a] bg-[#fff6b3] px-2 py-1 text-[11px] text-[#3b3200]">Note</div> : <DeviceIcon type={placing.type} size={46} />}
+          {placing.type === 'note' ? <div className="rounded border border-[#e3cf5a] bg-[#fff6b3] px-2 py-1 text-[11px] text-[#3b3200]">Note</div> : placing.type === 'rect' || placing.type === 'ellipse' || placing.type === 'line' ? <div className={cx('border-2 border-accent', placing.type === 'line' ? 'mt-6 w-24 border-b-0' : 'h-14 w-20', placing.type === 'ellipse' ? 'rounded-[50%]' : 'rounded-md')} /> : <DeviceIcon type={placing.type} size={46} />}
         </div>
       )}
     </div>

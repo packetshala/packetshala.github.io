@@ -20,6 +20,10 @@ const STRIP_TITLE: Partial<Record<Body, string>> = {
   firewall: 'FRONT PANEL',
   cloud: 'HAND-OFF PORTS',
   globe: 'HAND-OFF PORTS',
+  hub: 'FRONT PANEL',
+  deskphone: 'BACK PANEL',
+  mobile: 'CONNECTORS',
+  tablet: 'CONNECTORS',
 };
 
 /** Simple, original line drawings of each body type (not product photos). */
@@ -172,6 +176,47 @@ function Illustration({ body, x, y, on, antennas = 0, vendor }: { body: Body; x:
     case 'cloud':
       g = <path d={`M${x + 40} ${y + 100} a24 24 0 0 1 0 -48 a30 30 0 0 1 56 -12 a24 24 0 0 1 30 26 a18 18 0 0 1 -6 34 z`} fill="#3b4a5e" stroke="#7b8ba1" strokeWidth={2} />;
       break;
+    case 'hub':
+      g = (
+        <>
+          <rect x={x + 10} y={y + 48} width={130} height={38} rx={4} fill={fill} stroke={edge} />
+          {Array.from({ length: 8 }, (_, k) => (
+            <rect key={k} x={x + 18 + k * 12} y={y + 64} width={9} height={9} rx={1} fill={dark} stroke="#4a5563" />
+          ))}
+          {Array.from({ length: 8 }, (_, k) => (
+            <circle key={`l${k}`} cx={x + 22.5 + k * 12} cy={y + 57} r={1.6} fill={led} />
+          ))}
+          <circle cx={x + 128} cy={y + 68} r={3} fill={led} />
+        </>
+      );
+      break;
+    case 'deskphone':
+      g = (
+        <>
+          <path d={`M${x + 34} ${y + 104} l10 -84 h72 l10 84 z`} fill={fill} stroke={edge} />
+          <rect x={x + 62} y={y + 28} width={48} height={28} rx={2} fill={on ? '#cfe6ff' : '#0d1117'} stroke="#4a5563" />
+          {Array.from({ length: 12 }, (_, k) => (
+            <rect key={k} x={x + 64 + (k % 3) * 15} y={y + 62 + Math.floor(k / 3) * 9} width={11} height={6} rx={1.5} fill="#9aa7b6" />
+          ))}
+          <path d={`M${x + 40} ${y + 28} q-14 34 -4 70 q3 6 10 3 l3 -10 q-5 -22 1 -46 l2 -14 q-4 -7 -12 -3 z`} fill={dark} stroke={edge} />
+        </>
+      );
+      break;
+    case 'mobile':
+    case 'tablet': {
+      const w = body === 'mobile' ? 50 : 84;
+      g = (
+        <>
+          <rect x={x + 75 - w / 2} y={y + 12} width={w} height={104} rx={8} fill={dark} stroke={edge} strokeWidth={2} />
+          <rect x={x + 75 - w / 2 + 4} y={y + 20} width={w - 8} height={84} rx={2} fill={on ? '#1e3a5f' : '#0d1117'} />
+          <circle cx={x + 75} cy={y + 110} r={2.4} fill={edge} />
+          {on &&
+            [8, 15, 22].map((r) => <path key={r} d={`M${x + 75 - r} ${y + 62} a${r} ${r * 0.8} 0 0 1 ${r * 2} 0`} stroke="#60a5fa" strokeWidth={2} fill="none" />)}
+          {on && <circle cx={x + 75} cy={y + 68} r={2.4} fill="#60a5fa" />}
+        </>
+      );
+      break;
+    }
     case 'globe':
       g = (
         <>

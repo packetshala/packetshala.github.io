@@ -4,11 +4,59 @@ import { useSim, useApp } from '../lib/store';
 import { missionInfo, restartMission } from '../lib/missions';
 import { runChecks, type CheckResult } from '../engine/checks';
 import { api } from '../lib/api';
+import { saveSlot } from '../lib/ownlabs';
+import { useNavigate } from 'react-router-dom';
 import { Badge, Button, Md, Modal, Callout } from './ui';
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export function MissionBar() {
+  const make = useSim((s) => s.mission?.kind === 'make');
+  return make ? <MakeBar /> : <WorkBar />;
+}
+
+/** the user is building the start or the finished network of an own lab */
+function MakeBar() {
+  const mission = useSim((s) => s.mission)!;
+  const setMission = useSim((s) => s.setMission);
+  const toast = useApp((s) => s.toast);
+  const nav = useNavigate();
+  const finish = mission.slot === 'finish';
+  const save = async (back: boolean) => {
+    try {
+      await saveSlot(Number(mission.id), mission.slot ?? 'start', useSim.getState().topo);
+      toast(finish ? 'Saved as the finished network' : 'Saved as the start network', 'ok');
+      useSim.setState({ dirty: false });
+      if (back) {
+        setMission(null);
+        nav(`/labs/make/${mission.id}`);
+      }
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent/10 px-3 py-1.5 text-sm max-md:gap-1.5 max-md:px-2">
+      <ClipboardCheck size={16} className="shrink-0 text-accent max-md:hidden" />
+      <span className="min-w-0">
+        <b>{mission.title}</b>: {finish ? 'solve the lab here, the way a student should do it' : 'change the start network (what the student sees first)'}
+      </span>
+      <div className="ml-auto flex flex-wrap gap-1.5">
+        <Button size="sm" onClick={() => save(false)}>
+          Save
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => save(true)}>
+          <CheckCircle2 size={14} /> Save and go back to the lab
+        </Button>
+        <Button size="sm" variant="ghost" title="Stop without saving to the lab (keeps the network)" onClick={() => setMission(null)}>
+          <X size={14} />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function WorkBar() {
   const mission = useSim((s) => s.mission);
   const topo = useSim((s) => s.topo);
   const setMission = useSim((s) => s.setMission);
@@ -28,7 +76,9 @@ export function MissionBar() {
     setSolved(false);
     setResults(null);
     setTimeUp(false);
-  }, [mission?.id, mission?.kind]);
+    // own labs have no page to read first, so the task opens with the lab
+    if (mission?.kind === 'own' && Date.now() - mission.startedAt < 3000) setModal('brief');
+  }, [mission?.id, mission?.kind, mission?.startedAt]);
   const checkRef = useRef<((final: boolean) => Promise<void>) | null>(null);
   const expired = !!mission?.timeLimitSec && (now - mission.startedAt) / 1000 >= mission.timeLimitSec;
   useEffect(() => {
@@ -69,7 +119,7 @@ export function MissionBar() {
     }
     if (ok && !solved) {
       setSolved(true);
-      if (mission.kind === 'lab') await setLab(mission.id, 'completed', info.title);
+      if (mission.kind === 'lab' || mission.kind === 'own') await setLab(mission.id, 'completed', info.title);
       else if (mission.kind === 'trouble') await setTrouble(mission.id, { solved: true, hints_used: hintsUsed });
       else api.event('office', mission.id, info.title);
       toast('All checks passed!', 'ok');

@@ -53,12 +53,13 @@ function mdiSide(d: Device, i: Iface): 'mdi' | 'mdix' | null {
   if (d.type === 'cloud' || d.type === 'internet') return null;
   if (isSwitchType(d.type)) return 'mdix';
   if (d.type === 'wrouter') return i.name === 'Internet' ? 'mdi' : 'mdix';
+  if (d.type === 'hub' || (d.type === 'ipphone' && i.name === 'PC')) return 'mdix';
   return 'mdi';
 }
 
 /** Can this port fix a wrong straight/crossover cable by itself (Auto-MDIX)? */
 export function autoMdix(d: Device): boolean {
-  if (isHostType(d.type)) return false;
+  if (isHostType(d.type) || d.type === 'hub') return false;
   const hw = hwOf(d);
   if (hw && d.type === 'router') return !LEGACY_FE_ROUTERS.has(hw.model);
   if (hw && d.type === 'switch') return hw.model !== '2950T-24';
@@ -166,8 +167,10 @@ export function autoConnection(topo: Topology, a: string, b: string): { ai: stri
   if (a === b) return { error: 'Cannot connect a device to itself' };
   const used = new Set(topo.links.flatMap((l) => [`${l.a.device}|${l.a.iface}`, `${l.b.device}|${l.b.iface}`]));
   const free = (d: Device, kind: 'eth' | 'serial') => d.interfaces.filter((i) => i.kind === kind && !used.has(`${d.id}|${i.name}`) && !i.channelGroup);
-  const ea = free(da, 'eth');
-  const eb = free(db, 'eth');
+  // a PC goes into the PC port of an IP phone, everything else into its switch port
+  const forPhone = (d: Device, other: Device, list: Iface[]) => (d.type !== 'ipphone' ? list : list.filter((i) => i.name === (isHostType(other.type) && other.type !== 'ipphone' ? 'PC' : 'Switch')));
+  const ea = forPhone(da, db, free(da, 'eth'));
+  const eb = forPhone(db, da, free(db, 'eth'));
   if (ea.length && eb.length) {
     // prefer SFP-SFP pairs for fibre, else copper ports
     const sfpA = ea.find((i) => connectorOf(da, i.name) === 'SFP');

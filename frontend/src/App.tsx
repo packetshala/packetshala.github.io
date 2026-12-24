@@ -10,6 +10,7 @@ import { SimulatorPage } from './pages/Simulator';
 import { DashboardPage } from './pages/Dashboard';
 import { DevicesPage } from './pages/Devices';
 import { LabsPage, LabDetail } from './pages/Labs';
+import { LabMaker, MyLabsPage } from './pages/MyLabs';
 import { LearnPage, TopicPage } from './pages/Learn';
 import { SubnettingPage } from './pages/Subnetting';
 import { TroublePage } from './pages/Trouble';
@@ -264,6 +265,8 @@ export default function App() {
             <Route path="/simulator" element={<SimulatorPage />} />
             <Route path="/devices" element={<DevicesPage />} />
             <Route path="/labs" element={<LabsPage />} />
+            <Route path="/labs/my" element={<MyLabsPage />} />
+            <Route path="/labs/make/:id" element={<LabMaker />} />
             <Route path="/labs/:id" element={<LabDetail />} />
             <Route path="/learn" element={<LearnPage />} />
             <Route path="/learn/:id" element={<TopicPage />} />

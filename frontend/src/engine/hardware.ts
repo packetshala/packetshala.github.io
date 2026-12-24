@@ -10,7 +10,7 @@ import type { Device, DeviceType, Iface, Topology } from './types';
 
 export type HwType = DeviceType;
 export type Connector = 'RJ-45' | 'SFP' | 'Smart Serial' | 'DB-60' | 'Antenna';
-export type Body = 'rack' | 'firewall' | 'tower' | 'sff' | 'tiny' | 'laptop' | 'server' | 'tower-server' | 'printer' | 'dome' | 'bullet' | 'ap' | 'home-router' | 'cloud' | 'globe';
+export type Body = 'rack' | 'firewall' | 'tower' | 'sff' | 'tiny' | 'laptop' | 'server' | 'tower-server' | 'printer' | 'dome' | 'bullet' | 'ap' | 'home-router' | 'cloud' | 'globe' | 'hub' | 'deskphone' | 'mobile' | 'tablet';
 export type PowerStyle = 'rocker' | 'cord' | 'iec' | 'dc' | 'poe' | 'psu2' | 'battery' | 'none';
 export type AuxType = 'usb' | 'usbc' | 'hdmi' | 'dp' | 'vga' | 'audio' | 'serial' | 'console' | 'rj45' | 'reset' | 'usbb' | 'wps';
 
@@ -548,6 +548,15 @@ HW_MODELS.push(
   host({ id: 'WRT300N', type: 'wrouter', name: 'Linksys WRT300N', series: 'Home / SOHO router', year: 2006, era: 'Legacy', body: 'home-router', antennas: 3, vendor: 'Linksys', summary: 'Draft-802.11n home router: 1 Internet + 4 LAN ports.', ports: [{ ...nic('Internet', '10/100 Mbps', 'Internet') }, ...range(4, 1).map((i) => ({ ...nic(`LAN ${i}`, '10/100 Mbps', `Ethernet${i}`) })), wifi('Wireless', '802.11n draft', 'Wi-Fi radio')], aux: [{ type: 'reset', label: 'Reset' }], power: 'dc', specs: [['Wi-Fi', '802.11n (draft)'], ['Ports', '1 WAN + 4 LAN']] }),
   host({ id: 'ArcherC6', type: 'wrouter', name: 'TP-Link Archer C6', series: 'Home / small office router', year: 2018, era: 'Current', body: 'home-router', antennas: 4, vendor: 'TP-Link', summary: 'AC1200 dual-band router with Gigabit WAN + 4 Gigabit LAN.', ports: [{ ...nic('WAN', '10/100/1000 Mbps', 'Internet') }, ...range(4, 1).map((i) => ({ ...nic(`LAN ${i}`, '10/100/1000 Mbps', `Ethernet${i}`) })), wifi('Wireless', '802.11ac (AC1200)', 'Wi-Fi radio')], aux: [{ type: 'wps', label: 'WPS / Reset' }], power: 'dc', specs: [['Wi-Fi', 'AC1200 dual band'], ['Ports', '1 WAN + 4 LAN, Gigabit']] }),
   host({ id: 'RV160W', type: 'wrouter', name: 'Cisco RV160W', series: 'Small business VPN router', year: 2019, era: 'Current', body: 'home-router', antennas: 2, vendor: 'Cisco', summary: 'Small business router with Wi-Fi 5, 1 WAN + 4 LAN Gigabit ports.', ports: [{ ...nic('WAN', '10/100/1000 Mbps', 'Internet') }, ...range(4, 1).map((i) => ({ ...nic(`LAN ${i}`, '10/100/1000 Mbps', `Ethernet${i}`) })), wifi('Wireless', '802.11ac (Wi-Fi 5)', 'Wi-Fi radio')], aux: [{ type: 'usb', label: 'USB' }, { type: 'reset', label: 'Reset' }], power: 'dc', specs: [['Wi-Fi', '802.11ac'], ['Ports', '1 WAN + 4 LAN, Gigabit'], ['VPN', 'IPsec / SSL (not simulated)']] }),
+  // hubs, IP phones, smartphones, tablets
+  host({ id: 'DS108', type: 'hub', name: 'NETGEAR DS108', series: 'Dual speed hub', year: 1998, era: 'Legacy', body: 'hub', vendor: 'NETGEAR', summary: '8-port 10/100 repeater. Nobody installs hubs any more, but they show very well what a switch does better.', ports: range(8, 1).map((i) => nic(`Port ${i}`, '10/100 Mbps, half duplex', `Port${i}`)), power: 'dc', specs: [['Ports', '8 x 10/100, half duplex'], ['Works on', 'Layer 1: repeats every signal'], ['Collision domains', '1 for all ports']] }),
+  host({ id: '3C16753', type: 'hub', name: '3Com OfficeConnect Hub 8', series: 'Dual speed hub', year: 1999, era: 'Legacy', body: 'hub', vendor: '3Com', summary: 'Small office hub from the time before cheap switches.', ports: range(8, 1).map((i) => nic(`Port ${i}`, '10/100 Mbps, half duplex', `Port${i}`)), power: 'dc', specs: [['Ports', '8 x 10/100, half duplex'], ['Works on', 'Layer 1: repeats every signal'], ['Collision domains', '1 for all ports']] }),
+  host({ id: 'CP-7960G', type: 'ipphone', name: 'Cisco IP Phone 7960G', series: 'IP Phone 7900', year: 2000, era: 'Legacy', body: 'deskphone', vendor: 'Cisco', summary: 'The classic desk phone of Cisco labs: 6 lines, one port to the switch, one port for a PC.', ports: [nic('10/100 SW', '10/100 Mbps', 'Switch'), nic('10/100 PC', '10/100 Mbps', 'PC')], power: 'poe', specs: [['Lines', '6'], ['Ports', '2 x 10/100 (SW and PC)'], ['Power', 'PoE from the switch or a power adapter']] }),
+  host({ id: 'CP-8841', type: 'ipphone', name: 'Cisco IP Phone 8841', series: 'IP Phone 8800', year: 2014, era: 'Current', body: 'deskphone', vendor: 'Cisco', summary: 'Desk phone with a colour display and two Gigabit ports.', ports: [nic('SW', '10/100/1000 Mbps', 'Switch'), nic('PC', '10/100/1000 Mbps', 'PC')], power: 'poe', specs: [['Lines', '5 line keys'], ['Ports', '2 x Gigabit Ethernet (SW and PC)'], ['Power', 'PoE from the switch or a power adapter']] }),
+  host({ id: 'GalaxyA55', type: 'smartphone', name: 'Samsung Galaxy A55', series: 'Android phone', year: 2024, era: 'Current', body: 'mobile', vendor: 'Samsung', summary: 'Android smartphone with Wi-Fi 6.', ports: [wifi('Wireless0', 'Wi-Fi 6 (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'Android'], ['Wireless', 'Wi-Fi 6, Bluetooth, 5G (only Wi-Fi is simulated)']] }),
+  host({ id: 'iPhone15', type: 'smartphone', name: 'Apple iPhone 15', series: 'iOS phone', year: 2023, era: 'Current', body: 'mobile', vendor: 'Apple', summary: 'iPhone with Wi-Fi 6.', ports: [wifi('Wireless0', 'Wi-Fi 6 (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'iOS'], ['Wireless', 'Wi-Fi 6, Bluetooth, 5G (only Wi-Fi is simulated)']] }),
+  host({ id: 'iPad10', type: 'tablet', name: 'Apple iPad (10th generation)', series: 'Tablet', year: 2022, era: 'Current', body: 'tablet', vendor: 'Apple', summary: 'Tablet with Wi-Fi 6.', ports: [wifi('Wireless0', 'Wi-Fi 6 (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'iPadOS'], ['Wireless', 'Wi-Fi 6, Bluetooth']] }),
+  host({ id: 'GalaxyTabS9', type: 'tablet', name: 'Samsung Galaxy Tab S9', series: 'Tablet', year: 2023, era: 'Current', body: 'tablet', vendor: 'Samsung', summary: 'Android tablet with Wi-Fi 6E.', ports: [wifi('Wireless0', 'Wi-Fi 6E (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'Android'], ['Wireless', 'Wi-Fi 6E, Bluetooth']] }),
   // logical WAN objects
   host({ id: 'CarrierCloud', type: 'cloud', name: 'Carrier Ethernet cloud', series: 'Logical WAN', year: 2024, era: 'Logical', body: 'cloud', power: 'none', summary: 'A provider network drawn as a cloud. It passes Ethernet frames between its 6 ports. Not a physical product.', ports: range(6).map((i) => ({ ...nic(`Port ${i}`, '1 Gbps', `Ethernet${i}`), bw: GE })) }),
   host({ id: 'InternetEdge', type: 'internet', name: 'Internet (ISP edge)', series: 'Logical Internet', year: 2024, era: 'Logical', body: 'globe', power: 'none', summary: 'Simulated Internet with public hosts (8.8.8.8, www.example.com ...). Two ISP hand-off ports. Not a physical product.', ports: range(2).map((i) => ({ ...nic(`ISP ${i + 1}`, '1 Gbps', `Ethernet${i}`), bw: GE })) }),
@@ -652,6 +661,10 @@ export const DEFAULT_MODEL: Record<HwType, string> = {
   wrouter: 'WRT300N',
   cloud: 'CarrierCloud',
   internet: 'InternetEdge',
+  hub: 'DS108',
+  ipphone: 'CP-7960G',
+  smartphone: 'GalaxyA55',
+  tablet: 'iPad10',
 };
 
 export const TYPE_LABEL: Record<HwType, string> = {
@@ -668,6 +681,10 @@ export const TYPE_LABEL: Record<HwType, string> = {
   ipcam: 'IP cameras',
   cloud: 'Cloud',
   internet: 'Internet',
+  hub: 'Hubs',
+  ipphone: 'IP phones',
+  smartphone: 'Smartphones',
+  tablet: 'Tablets',
 };
 
 /** Router / switch / firewall interfaces come from the model's ports and modules. */

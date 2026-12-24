@@ -54,11 +54,32 @@ export function portUp(st: DerivedState, dev: string, port: string): boolean {
 export function carry(st: DerivedState, dev: string, port: string, vlan: number): number | null | undefined {
   const o = st.oper.get(key(dev, port));
   if (!o) return undefined;
-  if (o.mode === 'access') return o.access === vlan ? null : undefined;
+  if (o.mode === 'access') return o.access === vlan ? null : o.voice === vlan ? vlan : undefined; // the voice VLAN is tagged on an access port
   if (o.allowed && !o.allowed.has(vlan)) return undefined;
   const active = st.vlansActive.get(dev);
   if (active && !active.has(vlan)) return undefined;
   return vlan === o.native ? null : vlan;
+}
+
+/** the ports at the other end of a cable; hubs and WAN clouds only make the cable longer */
+export function farEnds(topo: Topology, st: Pick<DerivedState, 'byEnd' | 'off'>, dev: string, port: string): { dev: Device; iface: Iface; link: Link; direct: boolean; wan: boolean }[] {
+  const out: { dev: Device; iface: Iface; link: Link; direct: boolean; wan: boolean }[] = [];
+  const seen = new Set<string>();
+  const go = (l: Link, d: string, p: string, direct: boolean, wan: boolean) => {
+    const e = otherEnd(l, d, p);
+    const x = topo.devices[e.device];
+    if (!x) return;
+    if (x.type !== 'hub' && x.type !== 'cloud') {
+      const i = findIface(x, e.iface);
+      if (i) out.push({ dev: x, iface: i, link: l, direct, wan });
+      return;
+    }
+    if (st.off.has(x.id) || seen.has(x.id)) return;
+    seen.add(x.id);
+    for (const i of x.interfaces) if (i.name !== e.iface) for (const n of st.byEnd.get(key(x.id, i.name)) || []) go(n, x.id, i.name, false, wan || x.type === 'cloud');
+  };
+  for (const l of st.byEnd.get(key(dev, port)) || []) if (l.cable !== 'wireless') go(l, dev, port, true, false);
+  return out;
 }
 
 function isBridge(d: Device) {
@@ -128,6 +149,12 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       const tag = carry(st, dev, port, vlan);
       if (tag === undefined) continue;
       if (st.blocked.has(`${dev}|${port}|${vlan}`)) continue;
+      // tagged voice frames on an access port are only for phones (a PC would not understand them)
+      if (tag !== null && st.oper.get(key(dev, port))?.mode === 'access') {
+        const l = linksAt(st, dev, port)[0];
+        const pd = l && topo.devices[otherEnd(l, dev, port).device];
+        if (pd && isHostType(pd.type) && pd.type !== 'ipphone') continue;
+      }
       // port-channel: send over first active member
       const ch = st.channels.get(key(dev, port));
       if (ch) {
@@ -165,11 +192,11 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       if (!o) return;
       let vlan: number;
       if (o.mode === 'access') {
-        if (tag !== null) {
+        if (tag !== null && tag !== o.voice) {
           drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: 802.1Q tagged frame (VLAN ${tag}) received on an access port - dropped (is the other side a trunk?)` });
           return;
         }
-        vlan = o.access;
+        vlan = tag ?? o.access;
       } else {
         vlan = tag === null ? o.native : tag;
         if (o.allowed && !o.allowed.has(vlan)) {
@@ -205,7 +232,18 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       return;
     }
     switch (d.type) {
+      case 'ipphone': {
+        // a small switch: untagged frames go between the switch and the PC, the voice VLAN ends in the phone
+        const voice = st.voice.get(d.id) ?? null;
+        if (tag === voice) endpoint(d.id, 'Voice', path);
+        if (tag === null) emit(d.id, port === 'PC' ? 'Switch' : 'PC', null, path);
+        return;
+      }
+      case 'hub':
       case 'cloud': {
+        const seen = `${d.id}|${tag}`;
+        if (visitedBridge.has(seen)) return; // a loop of hubs: the first copy is enough here
+        visitedBridge.add(seen);
         for (const i of d.interfaces) {
           if (i.name === port) continue;
           emit(d.id, i.name, tag, path);
@@ -271,7 +309,11 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
 
   // --- start ---
   const startPath: L2Hop[] = [{ device: devId, outPort: start.name }];
-  if (start.kind === 'vlan') {
+  if (startDev.type === 'ipphone' && start.kind === 'vlan') {
+    const voice = st.voice.get(devId) ?? null;
+    emit(devId, 'Switch', voice, startPath);
+    if (voice === null) emit(devId, 'PC', null, startPath);
+  } else if (start.kind === 'vlan') {
     bridge(devId, start.vlanId!, null, null, [{ device: devId, vlan: start.vlanId }]);
   } else if (start.kind === 'subif') {
     const parent = start.parent!;

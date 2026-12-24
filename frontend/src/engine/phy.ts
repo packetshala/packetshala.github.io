@@ -83,7 +83,8 @@ export function linkPhy(topo: Topology, l: Link): LinkPhy | null {
   }
 
   const [sa, sb] = [speedOf(ia), speedOf(ib)];
-  const [da0, db0] = [duplexOf(ia), duplexOf(ib)];
+  // a hub is a shared cable: half duplex only
+  const [da0, db0] = [da.type === 'hub' ? 'half' : duplexOf(ia), db.type === 'hub' ? 'half' : duplexOf(ib)] as ('full' | 'half' | undefined)[];
   const [ma, mb] = [portMax(ia), portMax(ib)];
   if (sa && sb && sa !== sb) return { down: `speed mismatch: ${na} is set to ${sa} Mb/s, ${nb} to ${sb} Mb/s` };
   const want = sa || sb;
@@ -121,6 +122,7 @@ export function isPoePort(d: Device, i: Iface): boolean {
 /** what a powered device asks for */
 export function pdClass(d: Device): { watts: number; cls: string; name: string } | undefined {
   if (d.type === 'ap') return { watts: 30, cls: '4', name: 'AIR-AP2802I' };
+  if (d.type === 'ipphone') return { watts: 6.3, cls: 'n/a', name: d.hw?.model === 'CP-8841' ? 'IP Phone 8841' : 'IP Phone 7960' };
   if (d.type === 'ipcam') return { watts: 15.4, cls: '3', name: 'IP Camera' };
   return undefined;
 }

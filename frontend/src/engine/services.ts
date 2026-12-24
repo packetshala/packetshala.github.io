@@ -24,6 +24,7 @@ interface Offer {
   gateway?: string;
   dns?: string;
   domain?: string;
+  tftp?: string;
   poolName: string;
   via: string;
   path: L2Hop[];
@@ -60,7 +61,7 @@ function offerFrom(topo: Topology, server: Device, giaddrOrIface: string, mac: s
     if (!pool) return { error: `${server.name} has DHCP pools but none matches subnet of ${giaddrOrIface}` };
     const ip = allocate(topo, server, mac, ciscoCandidates(server, pool.network!, pool.mask!), pool.name);
     if (!ip) return { error: `${server.name}: DHCP pool ${pool.name} has no free addresses (check excluded-address ranges)` };
-    return { server, ip, mask: pool.mask!, gateway: pool.defaultRouter, dns: pool.dns, domain: pool.domain, poolName: pool.name, via, path };
+    return { server, ip, mask: pool.mask!, gateway: pool.defaultRouter, dns: pool.dns, domain: pool.domain, tftp: pool.tftp, poolName: pool.name, via, path };
   }
   // server-style DHCP service
   if (server.services?.dhcp.enabled) {
@@ -73,7 +74,7 @@ function offerFrom(topo: Topology, server: Device, giaddrOrIface: string, mac: s
     for (let i = 0; i < pool.max; i++) cands.push(intToIp(ipToInt(pool.start) + i));
     const ip = allocate(topo, server, mac, cands, pool.name);
     if (!ip) return { error: `${server.name}: DHCP pool ${pool.name} is exhausted` };
-    return { server, ip, mask: pool.mask, gateway: pool.gateway && pool.gateway !== '0.0.0.0' ? pool.gateway : undefined, dns: pool.dns && pool.dns !== '0.0.0.0' ? pool.dns : undefined, poolName: pool.name, via, path };
+    return { server, ip, mask: pool.mask, gateway: pool.gateway && pool.gateway !== '0.0.0.0' ? pool.gateway : undefined, dns: pool.dns && pool.dns !== '0.0.0.0' ? pool.dns : undefined, tftp: pool.tftp || undefined, poolName: pool.name, via, path };
   }
   return { error: `${server.name} does not run a DHCP server` };
 }
@@ -92,7 +93,7 @@ function snoopingBlocks(topo: Topology, path: L2Hop[]): string | null {
 
 export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpResult {
   const d = topo.devices[devId];
-  const nic = ifName ? findIface(d, ifName) : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0];
+  const nic = ifName ? findIface(d, ifName) : d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0];
   const steps: SimStep[] = [];
   if (!nic) return { ok: false, message: 'No network interface', steps };
   const st = getState(topo);
@@ -103,6 +104,13 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
       nic.ip = undefined;
       nic.mask = undefined;
       delete nic.lease;
+      topo.rev++;
+      say(d, `DHCP failed: ${why}`, 'drop');
+      return { ok: false, message: `DHCP request failed: ${why}`, steps };
+    }
+    if (d.type === 'ipphone') {
+      // a phone shows "Configuring IP" and asks again
+      nic.ip = nic.mask = d.host!.gateway = d.host!.tftp = undefined;
       topo.rev++;
       say(d, `DHCP failed: ${why}`, 'drop');
       return { ok: false, message: `DHCP request failed: ${why}`, steps };
@@ -177,6 +185,7 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   if (d.host) {
     d.host.gateway = offer.gateway;
     d.host.dns = offer.dns;
+    if (d.type === 'ipphone') d.host.tftp = offer.tftp;
     d.host.apipa = false;
   } else if (d.ios) {
     nic.lease = { server: offer.server.interfaces.find((i) => i.ip)?.ip ?? offer.server.name, gateway: offer.gateway, dns: offer.dns, domain: offer.domain };

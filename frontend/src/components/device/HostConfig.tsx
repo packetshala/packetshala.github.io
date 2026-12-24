@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { useSim, useApp } from '../../lib/store';
 import { dhcpRelease, dhcpRenew } from '../../engine/services';
 import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
+import { isMobile } from '../../engine/devices';
 import type { Device, Iface } from '../../engine/types';
 import { Badge, Button, Callout, Field, Input, Select } from '../ui';
 import { fmt6, parse6, parseCidr6 } from '../../engine/ip6';
@@ -40,12 +41,14 @@ export function HostConfig({ dev }: { dev: Device }) {
     setDns(dev.host?.dns || '');
     bump();
   };
-  const nics = dev.interfaces;
+  const phone = dev.type === 'ipphone';
+  const nics = phone ? dev.interfaces.filter((i) => i.kind === 'vlan') : dev.interfaces; // the two ports of a phone are a switch
   const firstIp = nics.find((i) => i.ip);
   const gwWarn = gw && firstIp?.ip && firstIp.mask && isIp(gw) && !sameSubnet(gw, firstIp.ip, firstIp.mask);
 
   return (
     <div className="space-y-4 text-sm">
+      {isMobile(dev.type) && <WifiForm dev={dev} onApply={bump} />}
       <section className="space-y-2">
         <h4 className="font-semibold">IP configuration</h4>
         <div className="flex gap-4">
@@ -103,8 +106,8 @@ export function HostConfig({ dev }: { dev: Device }) {
           </Button>
         )}
       </section>
-      <Ipv6Form dev={dev} onApply={bump} />
-      <section className="space-y-1">
+      {!phone && <Ipv6Form dev={dev} onApply={bump} />}
+      {!phone && !isMobile(dev.type) && <section className="space-y-1">
         <h4 className="font-semibold">Operating system</h4>
         <Select
           value={h.os ?? 'windows'}
@@ -119,7 +122,7 @@ export function HostConfig({ dev }: { dev: Device }) {
           <option value="macos">macOS (ifconfig, networksetup, dig)</option>
         </Select>
         <p className="text-xs text-muted">Only the commands of the Command Prompt change; the network settings stay the same. Type help there to see the list.</p>
-      </section>
+      </section>}
       {dev.type === 'laptop' && <WifiForm dev={dev} onApply={bump} />}
     </div>
   );

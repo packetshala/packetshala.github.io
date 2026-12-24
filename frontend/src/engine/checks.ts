@@ -11,6 +11,8 @@ import { ping6 } from './sim6';
 import { getState6 } from './compute6';
 import { isIp6, parseCidr6 } from './ip6';
 import { dnsQuery, dnsResolve, httpGet } from './services';
+import { bootPhones, dial, phoneRegs } from './telephony';
+import { fetchMail, sendMail } from './mail';
 import { runningConfig } from './cli/runconfig';
 import { Session } from './cli/session';
 import { cloneTopology } from './scenario';
@@ -43,6 +45,11 @@ export type Check =
   | { kind: 'route6'; device: string; prefix: string; code?: string; label?: string }
   | { kind: 'lease'; device: string; iface: string; label?: string }
   | { kind: 'power'; device: string; label?: string }
+  /** an IP phone is registered (with this number) */
+  | { kind: 'phone'; device: string; number?: string; label?: string }
+  | { kind: 'call'; from: string; number: string; label?: string }
+  /** the e-mail account of a device can send to an address and the other device gets it */
+  | { kind: 'mail'; from: string; to: string; label?: string }
   | { kind: 'cables'; label?: string }
   | { kind: 'saved'; device: string; label?: string }
   | { kind: 'stpRoot'; device: string; vlan: number; label?: string }
@@ -107,6 +114,12 @@ export function checkLabel(t: Topology, c: Check): string {
       return `${devName(t, c.device)} ${c.expect === false ? 'has no address' : 'has an address'} from ${c.prefix}`;
     case 'route6':
       return `${devName(t, c.device)} IPv6 routing table has ${c.prefix}${c.code ? ` (${c.code})` : ''}`;
+    case 'phone':
+      return `${devName(t, c.device)} is registered${c.number ? ` with the number ${c.number}` : ''}`;
+    case 'call':
+      return `${devName(t, c.from)} can call ${c.number}`;
+    case 'mail':
+      return `An e-mail from ${devName(t, c.from)} arrives at ${devName(t, c.to)}`;
     case 'lease':
       return `${devName(t, c.device)} ${c.iface} got its address from DHCP`;
     case 'power':
@@ -297,6 +310,25 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
       const i = findIface(need(c.device), c.iface);
       return { pass: !!i?.lease && !!i.ip, detail: 'no address from a DHCP server' };
     }
+    case 'phone': {
+      const r = phoneRegs(t).get(need(c.device).id);
+      if (!r?.registered) return { pass: false, detail: r?.reason };
+      return { pass: c.number ? r.number === c.number : !!r.number, detail: r.number ? `its number is ${r.number}` : r.reason };
+    }
+    case 'call': {
+      const r = dial(t, need(c.from).id, c.number);
+      return { pass: r.ok && !r.audio, detail: r.reason ?? (r.audio ? `the call is set up, but the voice packets are lost: ${r.audio}` : undefined) };
+    }
+    case 'mail': {
+      const to = need(c.to);
+      if (!to.mail?.email) return { pass: false, detail: `${to.name} has no e-mail account` };
+      const subject = `check ${Math.random()}`;
+      const s = sendMail(t, need(c.from).id, { to: to.mail.email, subject, body: '' });
+      if (!s.ok) return { pass: false, detail: s.reason };
+      const f = fetchMail(t, to.id);
+      if (!f.ok) return { pass: false, detail: f.reason };
+      return { pass: to.mail.inbox.some((m) => m.subject === subject), detail: `the message is not in the mailbox of ${to.name}` };
+    }
     case 'power':
       return { pass: !st.off.has(need(c.device).id), detail: 'no power' };
     case 'cables': {
@@ -328,6 +360,7 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
 
 export function runChecks(topo: Topology, checks: Check[]): CheckResult[] {
   const t = cloneTopology(topo);
+  bootPhones(t);
   return checks.map((c) => {
     try {
       const r = evalOne(t, c);

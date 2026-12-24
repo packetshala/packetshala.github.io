@@ -3,14 +3,16 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useSim } from '../../lib/store';
 import { isIp, isValidMask } from '../../engine/ip';
 import { parse6 } from '../../engine/ip6';
+import { emptyMail } from '../../engine/mail';
 import type { Device, DnsType, FileEntry } from '../../engine/types';
 import { Button, Field, Input, Select, Tabs, Textarea, Toggle } from '../ui';
 
-type Svc = 'dhcp' | 'dns' | 'http' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
+type Svc = 'dhcp' | 'dns' | 'http' | 'mail' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
 const TABS: [Svc, string][] = [
   ['dhcp', 'DHCP'],
   ['dns', 'DNS'],
   ['http', 'HTTP'],
+  ['mail', 'Email'],
   ['aaa', 'AAA'],
   ['ssh', 'SFTP'],
   ['ftp', 'FTP'],
@@ -25,19 +27,20 @@ export function ServerServices({ dev }: { dev: Device }) {
   useSim((s) => s.version);
   const [tab, setTab] = useState<Svc>('dhcp');
   const sv = dev.services!;
-  // projects saved by an older version do not have these two
+  // projects saved by an older version do not have these
+  sv.mail ??= emptyMail();
   sv.ssh ??= { enabled: false, users: [{ name: 'admin', password: 'cisco' }], files: [] };
   sv.aaa ??= { enabled: false, clients: [], users: [] };
-  const [ssh, aaa] = [sv.ssh, sv.aaa];
+  const [ssh, aaa, mail] = [sv.ssh, sv.aaa, sv.mail];
   const bump = () => {
     topo.rev++;
     touch();
   };
-  const now = tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : sv[tab];
+  const now = tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : tab === 'mail' ? mail : sv[tab];
   const label = TABS.find((t) => t[0] === tab)![1];
   return (
     <div className="space-y-3 text-sm">
-      <Tabs value={tab} onChange={setTab} tabs={TABS.map(([id, text]) => ({ id, label: <span className={sv[id]?.enabled ? '' : 'opacity-60'}>{text}</span> }))} />
+      <Tabs value={tab} onChange={setTab} className="gap-0 overflow-x-auto [&>button]:mb-0 [&>button]:shrink-0 [&>button]:px-2" tabs={TABS.map(([id, text]) => ({ id, label: <span className={sv[id]?.enabled ? '' : 'opacity-60'}>{text}</span> }))} />
       <Toggle checked={now.enabled} onChange={(v) => ((now.enabled = v), bump())} label={`${label} service ${now.enabled ? 'ON' : 'OFF'}`} />
       {tab === 'dhcp' && <DhcpPools dev={dev} bump={bump} />}
       {tab === 'dns' && <DnsRecords dev={dev} bump={bump} />}
@@ -47,6 +50,20 @@ export function ServerServices({ dev }: { dev: Device }) {
           <Field label="index.html (shown in the PC web browser)">
             <Textarea rows={6} value={sv.http.page} onChange={(e) => ((sv.http.page = e.target.value), bump())} className="font-mono text-xs" />
           </Field>
+        </div>
+      )}
+      {tab === 'mail' && (
+        <div className="space-y-3">
+          <p className="text-muted">Mail server: SMTP (TCP 25) takes messages, POP3 (TCP 110) gives them to the user. Mail for another domain goes to the server in its MX record, so this server needs a DNS server (Config).</p>
+          <Field label="Domain (the part after @)">
+            <Input value={mail.domain} onChange={(e) => ((mail.domain = e.target.value.trim()), bump())} placeholder="office.local" />
+          </Field>
+          <Users title="Mailboxes" users={mail.users} bump={bump} />
+          {mail.users.length > 0 && mail.domain && (
+            <p className="text-xs text-muted">
+              {mail.users.map((u) => `${u.name}@${mail.domain}${mail.boxes[u.name]?.length ? ` (${mail.boxes[u.name].length} waiting)` : ''}`).join(', ')}
+            </p>
+          )}
         </div>
       )}
       {tab === 'aaa' && <AaaService dev={dev} bump={bump} />}
@@ -194,8 +211,8 @@ function AaaService({ dev, bump }: { dev: Device; bump: () => void }) {
 
 function DhcpPools({ dev, bump }: { dev: Device; bump: () => void }) {
   const pools = dev.services!.dhcp.pools;
-  const [p, setP] = useState({ name: 'LAN', gateway: '', dns: '', start: '', mask: '255.255.255.0', max: 50 });
-  const ok = isIp(p.start) && isValidMask(p.mask) && (!p.gateway || isIp(p.gateway)) && (!p.dns || isIp(p.dns)) && p.max > 0;
+  const [p, setP] = useState({ name: 'LAN', gateway: '', dns: '', start: '', mask: '255.255.255.0', max: 50, tftp: '' });
+  const ok = isIp(p.start) && isValidMask(p.mask) && (!p.gateway || isIp(p.gateway)) && (!p.dns || isIp(p.dns)) && (!p.tftp || isIp(p.tftp)) && p.max > 0;
   return (
     <div className="space-y-2">
       <p className="text-muted">Each pool hands out addresses from "Start IP" (max N users). For other subnets, routers forward requests with "ip helper-address &lt;server-ip&gt;".</p>
@@ -203,6 +220,7 @@ function DhcpPools({ dev, bump }: { dev: Device; bump: () => void }) {
         <div key={i} className="flex items-center justify-between rounded border border-line px-2 py-1 font-mono text-xs">
           <span>
             {x.name}: {x.start} / {x.mask} max {x.max} gw {x.gateway || '-'} dns {x.dns || '-'}
+            {x.tftp ? ` option 150 ${x.tftp}` : ''}
           </span>
           <button className="cursor-pointer text-bad" onClick={() => (pools.splice(i, 1), bump())} aria-label="Remove pool">
             <Trash2 size={14} />
@@ -228,8 +246,11 @@ function DhcpPools({ dev, bump }: { dev: Device; bump: () => void }) {
         <Field label="Max users">
           <Input type="number" value={p.max} onChange={(e) => setP({ ...p, max: +e.target.value })} />
         </Field>
+        <Field label="Call manager for IP phones (option 150)">
+          <Input value={p.tftp} onChange={(e) => setP({ ...p, tftp: e.target.value })} placeholder="only for phones" />
+        </Field>
       </div>
-      <Button size="sm" disabled={!ok} onClick={() => (pools.push({ ...p }), bump())}>
+      <Button size="sm" disabled={!ok} onClick={() => (pools.push({ ...p, tftp: p.tftp || undefined }), bump())}>
         <Plus size={14} /> Add pool
       </Button>
     </div>

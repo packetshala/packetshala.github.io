@@ -11,7 +11,7 @@ import type { IkeResult } from './ipsec';
 import type { TunnelInfo } from './tunnel';
 import { findIface, isHostType, isL3Iface, isSwitchType } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList } from './ip';
-import { carry, key, l2Flood, otherEnd } from './l2';
+import { carry, farEnds, key, l2Flood, otherEnd } from './l2';
 import type { EigrpDev } from './eigrp';
 import type { RipDev } from './rip';
 import { serialProtoProblem } from './ppp';
@@ -30,6 +30,7 @@ export interface PortOper {
   access: number;
   native: number;
   allowed: Set<number> | null;
+  voice?: number; // voice VLAN (switchport voice vlan)
 }
 export interface ChannelInfo {
   id: number;
@@ -42,7 +43,7 @@ export interface ChannelInfo {
 }
 export interface StpPortInfo {
   port: string;
-  role: 'Root' | 'Desg' | 'Altn';
+  role: 'Root' | 'Desg' | 'Altn' | 'Back';
   state: 'FWD' | 'BLK';
   cost: number;
   prio: number;
@@ -169,6 +170,7 @@ export interface DerivedState {
   rip?: Map<string, RipDev>;
   hsrp: Map<string, HsrpInfo[]>; // key dev|iface (HSRP and VRRP groups)
   phy: Map<string, PhyPort>; // key dev|iface: negotiated speed / duplex and cable problems
+  voice: Map<string, number>; // IP phone -> voice VLAN it learned from the switch (CDP / LLDP)
   off: Set<string>; // devices without power
   warnings: string[];
 }
@@ -403,6 +405,7 @@ export function computeState(topo: Topology): DerivedState {
     segs: new Map(),
     hsrp: new Map(),
     phy: new Map(),
+    voice: new Map(),
     off: unpowered(topo),
     warnings: [],
   };
@@ -428,8 +431,7 @@ export function computeState(topo: Topology): DerivedState {
     if (!isSwitchType(d.type)) continue;
     for (const i of d.interfaces) {
       if (!i.bpduguard || !i.switchport || i.bpdufilter) continue;
-      const p = peerOf(d.id, i.name);
-      if (p && isSwitchType(p.dev.type) && p.iface.switchport && !p.iface.shutdown && !p.iface.bpdufilter) bpduErr.add(key(d.id, i.name));
+      if (farEnds(topo, st, d.id, i.name).some((p) => isSwitchType(p.dev.type) && p.iface.switchport && !p.iface.shutdown && !p.iface.bpdufilter)) bpduErr.add(key(d.id, i.name));
     }
   }
   const errOf = (d: Device, i: Iface) => i.errDisabled || bpduErr.has(key(d.id, i.name));
@@ -513,6 +515,7 @@ export function computeState(topo: Topology): DerivedState {
     access: cfg.accessVlan ?? 1,
     native: cfg.nativeVlan ?? 1,
     allowed: parseVlanList(cfg.allowedVlans),
+    voice: cfg.voiceVlan,
   });
   const operModeFor = (d: Device, cfg: Iface, phys: Iface) => {
     const m = adminMode(d, cfg);
@@ -604,15 +607,34 @@ export function computeState(topo: Topology): DerivedState {
     }
   }
 
+  // ---- IP phones learn the voice VLAN from the switch with CDP or LLDP
+  for (const d of Object.values(topo.devices)) {
+    if (d.type !== 'ipphone') continue;
+    const p = farEnds(topo, st, d.id, 'Switch').find((x) => isSwitchType(x.dev.type));
+    const v = p && st.oper.get(key(p.dev.id, p.iface.name))?.voice;
+    if (v && p.dev.ios && ((p.dev.ios.cdpRun && p.iface.cdp !== false) || p.dev.ios.lldpRun)) st.voice.set(d.id, v);
+  }
+
+  // ---- hubs cannot stop loops
+  const root = new Map<string, string>();
+  const top = (x: string): string => (root.has(x) ? top(root.get(x)!) : x);
+  for (const l of st.links) {
+    if (topo.devices[l.a.device].type !== 'hub' || topo.devices[l.b.device].type !== 'hub') continue;
+    const [a, b] = [top(l.a.device), top(l.b.device)];
+    if (a === b) st.warnings.push(`Loop between hubs (${topo.devices[l.a.device].name} - ${topo.devices[l.b.device].name}): broadcast frames would circle for ever. Hubs have no spanning tree; remove a cable.`);
+    else root.set(a, b);
+  }
+
   // ---- spanning tree (PVST+) per VLAN
-  computeStp(topo, st, peerOf);
+  computeStp(topo, st);
 
   // ---- SVI status
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
       if (i.kind !== 'vlan') continue;
-      if (d.type === 'wrouter') {
-        st.up.set(key(d.id, i.name), { admin: true, line: true, proto: true });
+      if (d.type === 'wrouter' || d.type === 'ipphone') {
+        const line = d.type === 'wrouter' || !!st.up.get(key(d.id, 'Switch'))?.line;
+        st.up.set(key(d.id, i.name), { admin: true, line, proto: line });
         continue;
       }
       const v = i.vlanId!;
@@ -662,7 +684,7 @@ export function computeState(topo: Topology): DerivedState {
   return st;
 }
 
-function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn: string) => { dev: Device; iface: Iface; link: Link } | null) {
+function computeStp(topo: Topology, st: DerivedState) {
   const bridges = Object.values(topo.devices).filter((d) => isSwitchType(d.type));
   if (!bridges.length) return;
   const allVlans = new Set<number>();
@@ -694,16 +716,22 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
   };
 
   // PVID / native VLAN inconsistency detection (per link, once)
-  const linkPeers = new Map<string, { a: Device; ap: string; b: Device; bp: string }>();
+  const linkPeers = new Map<string, { b: Device; bp: string }[]>(); // switches on the same cable, or behind the same hub
   const cfgOf = (d: Device, port: string) => findIface(d, port);
   for (const d of bridges) {
     for (const port of st.l2Ports.get(d.id) || []) {
       const phys = physOf(d, port);
       if (!phys || !st.up.get(key(d.id, phys))?.line) continue;
-      const p = peerOf(d.id, phys);
-      if (!p || !isSwitchType(p.dev.type) || !p.iface.switchport) continue;
-      const pport = st.bundle.get(key(p.dev.id, p.iface.name)) || p.iface.name;
-      linkPeers.set(key(d.id, port), { a: d, ap: port, b: p.dev, bp: pport });
+      const peers: { b: Device; bp: string }[] = [];
+      let p: ReturnType<typeof farEnds>[number] | undefined;
+      for (const x of farEnds(topo, st, d.id, phys)) {
+        if (!isSwitchType(x.dev.type) || !x.iface.switchport || !st.up.get(key(x.dev.id, x.iface.name))?.line) continue;
+        peers.push({ b: x.dev, bp: st.bundle.get(key(x.dev.id, x.iface.name)) || x.iface.name });
+        if (x.direct) p = x;
+      }
+      linkPeers.set(key(d.id, port), peers);
+      if (!p) continue;
+      const pport = peers[0].bp;
       const ua = untaggedVlan(d, port);
       const ub = untaggedVlan(p.dev, pport);
       if (ua !== undefined && ub !== undefined && ua !== ub) {
@@ -733,8 +761,7 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
     let edges: Edge[] = [];
     for (const b of inV) {
       for (const p of info.get(b.id)!.ports) {
-        const lp = linkPeers.get(key(b.id, p));
-        if (!lp) continue;
+        for (const lp of linkPeers.get(key(b.id, p)) || []) {
         if (!info.get(lp.b.id)?.ports.includes(lp.bp)) continue;
         if (st.inconsistent.has(`${b.id}|${p}|${v}`)) continue;
         if (carry(st, b.id, p, v) !== carry(st, lp.b.id, lp.bp, v)) continue;
@@ -746,6 +773,7 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
           continue;
         }
         edges.push({ x: b.id, px: p, y: lp.b.id, py: lp.bp });
+        }
       }
     }
     // components + root election
@@ -817,7 +845,6 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
     }
     function isDesignated(e: Edge): boolean {
       if (rootPort.get(e.x) === e.px) return false;
-      if (rootPort.get(e.y) === e.py) return true;
       const a = { c: rootCost.get(e.x) ?? 0, bid: info.get(e.x)!, pid: portNum(topo.devices[e.x], e.px) };
       const b = { c: rootCost.get(e.y) ?? 0, bid: info.get(e.y)!, pid: portNum(topo.devices[e.y], e.py) };
       return a.c < b.c || (a.c === b.c && (cmpBid(a.bid, b.bid) < 0 || (cmpBid(a.bid, b.bid) === 0 && a.pid < b.pid)));
@@ -828,7 +855,8 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
       const ports: StpPortInfo[] = [];
       for (const p of bi.ports) {
         const ifc = findIface(b, p);
-        const e = edges.find((x) => x.x === b.id && x.px === p);
+        const mine = edges.filter((x) => x.x === b.id && x.px === p);
+        const lost = mine.filter((e) => !isDesignated(e));
         const g = guard.get(`${b.id}|${p}|${v}`);
         if (g) {
           st.blocked.add(`${b.id}|${p}|${v}`);
@@ -836,10 +864,10 @@ function computeStp(topo: Topology, st: DerivedState, peerOf: (dev: string, ifn:
           st.warnings.push(g === 'ROOT_Inc' ? `%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.` : `%SPANTREE-2-LOOPGUARD_BLOCK: Loop guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.`);
           continue;
         }
-        const role: StpPortInfo['role'] = rootPort.get(b.id) === p ? 'Root' : e && !isDesignated(e) ? 'Altn' : 'Desg';
-        const state = role === 'Altn' ? 'BLK' : 'FWD';
+        const role: StpPortInfo['role'] = rootPort.get(b.id) === p ? 'Root' : !lost.length ? 'Desg' : lost.every((e) => e.y === b.id) ? 'Back' : 'Altn';
+        const state = role === 'Altn' || role === 'Back' ? 'BLK' : 'FWD';
         if (state === 'BLK') st.blocked.add(`${b.id}|${p}|${v}`);
-        ports.push({ port: p, role, state, cost: costOf(b, p), prio: ifc?.stpPortPriority ?? 128, num: portNum(b, p), edge: !!ifc?.portfast && !e });
+        ports.push({ port: p, role, state, cost: costOf(b, p), prio: ifc?.stpPortPriority ?? 128, num: portNum(b, p), edge: !!ifc?.portfast && !mine.length });
       }
       // inconsistent ports (shown as blocked)
       for (const p of st.l2Ports.get(b.id) || []) {

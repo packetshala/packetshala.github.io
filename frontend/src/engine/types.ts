@@ -18,7 +18,11 @@ export type DeviceType =
   | 'wrouter'
   | 'ap'
   | 'cloud'
-  | 'internet';
+  | 'internet'
+  | 'hub'
+  | 'ipphone'
+  | 'smartphone'
+  | 'tablet';
 
 export type CableType = 'copper-straight' | 'copper-cross' | 'fiber' | 'fiber-sm' | 'fiber-mm' | 'serial' | 'serial-dce' | 'serial-dte' | 'console' | 'usb-console' | 'wireless';
 
@@ -351,6 +355,7 @@ export interface DhcpPool {
   dns?: string;
   domain?: string;
   lease?: number;
+  tftp?: string; // option 150: call manager of the IP phones
 }
 
 export interface NatConfig {
@@ -470,7 +475,8 @@ export interface IosConfig {
   vtpMode?: string;
   vtpDomain?: string;
   vtpRev?: number; // VTP configuration revision
-  extraLines: string[]; // accepted-but-not-simulated global commands (shown in running-config)
+  extraLines: string[];
+  tel?: TelCfg; // accepted-but-not-simulated global commands (shown in running-config)
   loginBlock?: { blockFor: number; attempts: number; within: number }; // login block-for (seconds)
   minPasswordLength?: number; // security passwords min-length
   noIpClassless?: boolean; // "no ip classless": classful route lookup (default route not used for unknown subnets of a known major network)
@@ -484,6 +490,8 @@ export interface HostConfig {
   ipv6Mode?: 'off' | 'static' | 'auto'; // auto = SLAAC
   ipv6Gateway?: string;
   apipa?: boolean;
+  tftp?: string; // IP phone: call manager address from DHCP option 150
+  vlan?: number; // IP phone: voice VLAN in which it got its address (0 = untagged)
   os?: 'windows' | 'linux' | 'macos'; // command prompt style (default Windows)
 }
 
@@ -506,7 +514,7 @@ export interface Ssid {
 }
 
 export interface ServerServices {
-  dhcp: { enabled: boolean; pools: { name: string; gateway: string; dns: string; start: string; mask: string; max: number }[] };
+  dhcp: { enabled: boolean; pools: { name: string; gateway: string; dns: string; start: string; mask: string; max: number; tftp?: string }[] };
   dns: { enabled: boolean; records: { name: string; type: DnsType; value: string }[] };
   http: { enabled: boolean; https: boolean; page: string };
   ftp: { enabled: boolean; users: { name: string; password: string }[]; files?: FileEntry[] };
@@ -521,6 +529,45 @@ export interface ServerServices {
     users: { name: string; password: string }[];
     log?: string[];
   };
+  mail?: MailService; // e-mail: SMTP (TCP 25) and POP3 (TCP 110)
+}
+
+export interface MailMsg {
+  from: string;
+  to: string;
+  subject: string;
+  body: string;
+}
+export interface MailService {
+  enabled: boolean;
+  domain: string;
+  users: { name: string; password: string }[];
+  boxes: Record<string, MailMsg[]>; // user name -> messages that wait on the server
+}
+/** e-mail program of a PC, laptop, phone or tablet */
+export interface MailClient {
+  name: string;
+  email: string;
+  incoming: string; // POP3 server
+  outgoing: string; // SMTP server
+  user: string;
+  password: string;
+  inbox: MailMsg[];
+  sent: MailMsg[];
+}
+
+/** voice on a router: telephony-service (Call Manager Express), phones and dial peers */
+export interface TelCfg {
+  on?: boolean;
+  maxPhones: number;
+  maxDn: number;
+  source?: string; // ip source-address
+  port?: number;
+  auto?: [number, number]; // auto assign <first> to <last>
+  msg?: string;
+  dns: { id: number; number?: string; name?: string; dual?: boolean }[];
+  phones: { id: number; mac?: string; type?: string; buttons: [number, number][] }[];
+  peers: { id: number; pattern?: string; target?: string }[];
 }
 
 export interface FirewallRule {
@@ -598,6 +645,7 @@ export interface Runtime {
   ctr?: Record<string, IfCounters>; // frames of simulated traffic per interface
   aaa?: Record<string, { req: number; ok: number; no: number; to: number }>; // AAA requests per server
   sa?: IpsecSa[]; // IPsec security associations that carried traffic
+  call?: { with: string; num: string; name?: string; state: 'calling' | 'ringing' | 'talking'; audio?: string }; // IP phone
 }
 
 export interface IpsecSa {
@@ -644,6 +692,7 @@ export interface Device {
   ssids?: Ssid[]; // access point / wireless router SSIDs
   apNativeVlan?: number;
   services?: ServerServices;
+  mail?: MailClient;
   firewall?: FirewallCfg;
   wrouter?: WRouterCfg;
   publicHosts?: PublicHost[];
@@ -680,10 +729,26 @@ export interface CanvasNote {
   text: string;
 }
 
+/** a drawing on the canvas, behind the devices */
+export interface Shape {
+  id: string;
+  kind: 'rect' | 'ellipse' | 'line';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  text?: string; // title of an area
+  fill?: boolean;
+  dash?: boolean;
+  up?: boolean; // line from the lower left to the upper right corner
+}
+
 export interface Topology {
   devices: Record<string, Device>;
   links: Link[];
   notes: CanvasNote[];
+  shapes?: Shape[];
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter
   mission?: boolean; // a lab, ticket or exam: "show interfaces" does not name the fault

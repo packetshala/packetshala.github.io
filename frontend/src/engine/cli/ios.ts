@@ -25,6 +25,7 @@ import { registerRip, ripProtocolsText } from './rip';
 import { bgpProtocolsText, registerRouting } from './routing';
 import { registerVpn } from './vpn';
 import { registerServices } from './services2';
+import { registerVoice } from './voice';
 import { vtpChanged, vtpMode } from '../vtp';
 import { isIp6 } from '../ip6';
 import { appRequest6 } from '../sim6';
@@ -32,7 +33,7 @@ import { dhcpClientRequest, duplexWarning, pingSource, plain7, registerCcna2, sh
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6';
+export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
 
 export interface CliCtx {
   s: Session;
@@ -51,7 +52,7 @@ function cmd(modes: string, pattern: string, handler: Handler, opts: { devs?: st
 }
 
 const EXEC = 'user,priv';
-const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip,radius,tacacs,aaagroup,raguard,bgp,routemap,isakmp,tset,cryptomap,ipsecprof,acl6,dhcp6';
+const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip,radius,tacacs,aaagroup,raguard,bgp,routemap,isakmp,tset,cryptomap,ipsecprof,acl6,dhcp6,telephony,ephonedn,ephone,dialpeer';
 const IFM = 'if,subif,ifrange';
 const SW = 'switch,l3switch';
 const RT = 'router,l3switch,firewall';
@@ -1053,7 +1054,8 @@ cmd(IFM, 'no switchport access vlan', (c) => swSet(c, (i) => (i.accessVlan = 1))
 cmd(IFM, 'switchport voice vlan <num:v:1-4094>', (c, a) => {
   ensureVlan(c, Number(a.v));
   swSet(c, (i) => (i.voiceVlan = Number(a.v)));
-}, { devs: SW, approx: true });
+}, { devs: SW });
+cmd(IFM, 'no switchport voice vlan', (c) => swSet(c, (i) => (i.voiceVlan = undefined)), { devs: SW });
 cmd(IFM, 'switchport trunk native vlan <num:v:1-4094>', (c, a) => swSet(c, (i) => (i.nativeVlan = Number(a.v))), { devs: SW });
 cmd(IFM, 'no switchport trunk native vlan', (c) => swSet(c, (i) => (i.nativeVlan = 1)), { devs: SW });
 cmd(IFM, 'switchport trunk encapsulation {dot1q|isl|negotiate}:e', (c, a) => {
@@ -1505,3 +1507,4 @@ registerFiles(cmd);
 registerRouting(cmd);
 registerVpn(cmd);
 registerServices(cmd);
+registerVoice(cmd);

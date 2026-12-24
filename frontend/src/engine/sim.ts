@@ -364,6 +364,12 @@ function arpResolve(ctx: SimCtx, d: Device, egress: Iface, nextHop: string, pkt:
   return { dev: td, iface: target.iface, path: target.path };
 }
 
+/** who else sees a frame that goes through a hub */
+function hubOthers(topo: Topology, d: Device, h: L2Hop): string {
+  const names = topo.links.flatMap((l) => (l.a.device === d.id && l.a.iface !== h.inPort && l.a.iface !== h.outPort ? [topo.devices[l.b.device]?.name] : l.b.device === d.id && l.b.iface !== h.inPort && l.b.iface !== h.outPort ? [topo.devices[l.a.device]?.name] : []));
+  return names.length ? ` (${names.join(', ')} can see it too)` : '';
+}
+
 export function describeL2(ctx: SimCtx, path: L2Hop[], pkt: Packet, srcMac: string, dstMac: string) {
   for (let i = 0; i < path.length; i++) {
     const h = path[i];
@@ -379,7 +385,12 @@ export function describeL2(ctx: SimCtx, path: L2Hop[], pkt: Packet, srcMac: stri
       device: d.id,
       deviceName: d.name,
       kind: 'l2',
-      text: `${d.type === 'cloud' ? 'WAN cloud passes frame' : d.type === 'ap' ? 'Access point bridges frame' : 'Switch forwards frame'} in VLAN ${h.vlan ?? '-'}: ${shortIfName(h.inPort || '')} -> ${shortIfName(h.outPort || '')}${h.tag ? ` (802.1Q tag ${h.tag})` : ''}`,
+      text:
+        d.type === 'hub'
+          ? `Hub repeats the frame out of ALL other ports${hubOthers(ctx.topo, d, h)}: ${h.inPort} -> ${h.outPort}`
+          : d.type === 'ipphone'
+            ? `IP phone passes the frame of the ${h.inPort === 'PC' ? 'PC to the switch' : 'switch to the PC'} (untagged): ${h.inPort} -> ${h.outPort}`
+            : `${d.type === 'cloud' ? 'WAN cloud passes frame' : d.type === 'ap' ? 'Access point bridges frame' : 'Switch forwards frame'} in VLAN ${h.vlan ?? '-'}: ${shortIfName(h.inPort || '')} -> ${shortIfName(h.outPort || '')}${h.tag ? ` (802.1Q tag ${h.tag})` : ''}`,
       inIface: h.inPort,
       outIface: h.outPort,
       linkId: h.linkId,
@@ -491,7 +502,10 @@ export function sendPacket(ctx: SimCtx, devId: string, pkt0: Packet, opts: { sou
     } else {
       // originating device
       const mine = ownedIps(d, ctx.st);
-      if (mine.includes(pkt.dst)) {
+      const loop = pkt.dst.startsWith('127.') && isHostType(d.type); // localhost of a PC
+      if (mine.includes(pkt.dst) || loop) {
+        if (!pkt.src) pkt.src = pkt.dst; // a device that talks to itself
+        ctx.cur = pkt;
         step(ctx, d, { kind: 'deliver', text: `${pkt.dst} is a local address of ${d.name}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
         return { ok: true, device: d, pkt, hops };
       }
@@ -812,7 +826,7 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
   }
   if (d.services) {
     const s = d.services;
-    const map: Record<number, boolean> = { 53: s.dns.enabled, 80: s.http.enabled, 443: s.http.enabled && s.http.https, 21: s.ftp.enabled, 69: s.tftp.enabled, 123: s.ntp.enabled, 514: s.syslog.enabled, 67: s.dhcp.enabled, 22: !!s.ssh?.enabled, 49: !!s.aaa?.enabled, 1645: !!s.aaa?.enabled, 1812: !!s.aaa?.enabled };
+    const map: Record<number, boolean> = { 53: s.dns.enabled, 80: s.http.enabled, 443: s.http.enabled && s.http.https, 21: s.ftp.enabled, 69: s.tftp.enabled, 123: s.ntp.enabled, 514: s.syslog.enabled, 67: s.dhcp.enabled, 22: !!s.ssh?.enabled, 49: !!s.aaa?.enabled, 1645: !!s.aaa?.enabled, 1812: !!s.aaa?.enabled, 25: !!s.mail?.enabled, 110: !!s.mail?.enabled };
     if (map[port]) return { ok: true };
     return no(`${d.name}: no service listening on ${proto.toUpperCase()} port ${port} (service disabled)`);
   }
@@ -826,9 +840,11 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
       return { ok: true };
     }
     if (port === 67 && d.ios.dhcpPools.length) return { ok: true };
+    if (d.ios.tel?.on && (port === 69 || port === (d.ios.tel.port ?? 2000) || port === 1720)) return { ok: true }; // call manager for IP phones
     if (port === 53 && d.ios.extraLines.includes('ip dns server')) return { ok: true };
     return no(`${d.name}: connection refused on port ${port}`);
   }
+  if (d.type === 'ipphone' && (port >= 16384 || port === 2000)) return { ok: true }; // voice (RTP) and its call manager
   return no(`${d.name}: connection refused`);
 }
 

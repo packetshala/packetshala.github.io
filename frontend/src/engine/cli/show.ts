@@ -7,7 +7,7 @@ import { getState, ospfCost, type DerivedState, type Route } from '../compute';
 import { findIface, isHostType, isL3Iface, isSwitchType, shortIfName, template } from '../devices';
 import { ipToInt, maskToPrefix, networkOf, vlanListToString } from '../ip';
 import { entryText } from '../acl';
-import { key } from '../l2';
+import { farEnds, key } from '../l2';
 import { ntpStatus } from '../services';
 import { isFiberCable } from '../cables';
 
@@ -175,7 +175,7 @@ export function showVlanBrief(topo: Topology, d: Device): string {
   const vlans = Object.entries(d.ios.vlans).map(([v, i]) => [Number(v), i] as const).sort((a, b) => a[0] - b[0]);
   for (const [v, info] of vlans) {
     const ports = d.interfaces
-      .filter((i) => i.switchport && i.kind !== 'vlan' && st.oper.get(key(d.id, i.name))?.mode === 'access' && (i.accessVlan ?? 1) === v && !st.bundle.has(key(d.id, i.name)))
+      .filter((i) => i.switchport && i.kind !== 'vlan' && st.oper.get(key(d.id, i.name))?.mode === 'access' && ((i.accessVlan ?? 1) === v || i.voiceVlan === v) && !st.bundle.has(key(d.id, i.name)))
       .map((i) => shortIfName(i.name));
     const chunks: string[] = [];
     for (let k = 0; k < ports.length; k += 4) chunks.push(ports.slice(k, k + 4).join(', '));
@@ -282,30 +282,32 @@ export function showArp(topo: Topology, d: Device): string {
 export function cdpNeighbors(topo: Topology, d: Device, lldp = false) {
   const st = getState(topo);
   const out: { dev: Device; local: string; remote: string; remoteIf: Iface }[] = [];
-  const speaks = (x: Device) => (lldp ? x.ios?.lldpRun : x.ios?.cdpRun ?? false) || (x.type === 'ap' && !lldp);
+  const speaks = (x: Device) => (lldp ? x.ios?.lldpRun : x.ios?.cdpRun ?? false) || (x.type === 'ap' && !lldp) || (x.type === 'ipphone' && (!lldp || x.hw?.model === 'CP-8841'));
   if (!speaks(d)) return null;
   for (const i of d.interfaces) {
     if (!st.up.get(key(d.id, i.name))?.line || i.cdp === false) continue;
-    for (const l of st.byEnd.get(key(d.id, i.name)) || []) {
-      if (l.cable === 'wireless') continue;
-      const e = l.a.device === d.id && l.a.iface === i.name ? l.b : l.a;
-      const pd = topo.devices[e.device];
-      const pi = findIface(pd, e.iface);
-      if (!pd || !pi || !speaks(pd) || pi.cdp === false) continue;
-      out.push({ dev: pd, local: i.name, remote: e.iface, remoteIf: pi });
+    // a hub repeats CDP frames too: every device behind it is a neighbor
+    for (const e of farEnds(topo, st, d.id, i.name)) {
+      if (e.wan || !speaks(e.dev) || e.iface.cdp === false || (e.dev.type === 'ipphone' && e.iface.name === 'PC')) continue;
+      out.push({ dev: e.dev, local: i.name, remote: e.iface.name, remoteIf: e.iface });
     }
   }
   return out;
 }
 
 function capCode(x: Device) {
-  return x.type === 'router' || x.type === 'firewall' ? 'R' : x.type === 'l3switch' ? 'R S' : x.type === 'ap' ? 'T' : 'S';
+  return x.type === 'router' || x.type === 'firewall' ? 'R' : x.type === 'l3switch' ? 'R S' : x.type === 'ap' ? 'T' : x.type === 'ipphone' ? 'H P' : 'S';
 }
 function cdpIf(n: string) {
   return shortIfName(n).replace(/^Gi/, 'Gig ').replace(/^Fa/, 'Fas ').replace(/^Se/, 'Ser ');
 }
 
+/** IP phones announce themselves with SEP + MAC address and "Port 1" */
+const cdpName = (x: Device) => (x.type === 'ipphone' ? `SEP${x.interfaces[0].mac.replace(/\./g, '').toUpperCase()}` : x.name);
+const cdpPort = (x: Device, n: string) => (x.type === 'ipphone' ? (n === 'PC' ? 'Port 2' : 'Port 1') : n);
+
 export function showCdp(topo: Topology, d: Device, detail: boolean, lldp = false): string {
+  const st = getState(topo);
   const n = cdpNeighbors(topo, d, lldp);
   if (!n) return lldp ? '% LLDP is not enabled' : '% CDP is not enabled';
   if (detail) {
@@ -314,17 +316,17 @@ export function showCdp(topo: Topology, d: Device, detail: boolean, lldp = false
         const ip = x.dev.interfaces.find((i) => i.ip && i.name === x.remote)?.ip || x.dev.interfaces.find((i) => i.ip)?.ip;
         return [
           '-------------------------',
-          `Device ID: ${x.dev.name}`,
+          `Device ID: ${cdpName(x.dev)}`,
           'Entry address(es):',
           ip ? `  IP address: ${ip}` : '',
-          `Platform: ${x.dev.model},  Capabilities: ${x.dev.type === 'router' ? 'Router' : 'Switch'}`,
-          `Interface: ${x.local},  Port ID (outgoing port): ${x.remote}`,
+          `Platform: ${x.dev.model},  Capabilities: ${x.dev.type === 'router' ? 'Router' : x.dev.type === 'ipphone' ? 'Host Phone' : 'Switch'}`,
+          `Interface: ${x.local},  Port ID (outgoing port): ${cdpPort(x.dev, x.remote)}`,
           'Holdtime: 171 sec',
           '',
           'Version :',
           'PacketShala simulated IOS-style software',
           '',
-          `Native VLAN: ${x.remoteIf.nativeVlan ?? 1}`,
+          x.dev.type === 'ipphone' ? (st.voice.has(x.dev.id) ? `Voice VLAN: ${st.voice.get(x.dev.id)}` : '') : `Native VLAN: ${x.remoteIf.nativeVlan ?? 1}`,
           'Duplex: full',
         ]
           .filter((l) => l !== '')
@@ -334,12 +336,12 @@ export function showCdp(topo: Topology, d: Device, detail: boolean, lldp = false
   }
   if (lldp) {
     const L = ['Capability codes:', '    (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device', '    (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other', '', `${pad('Device ID', 21)}${pad('Local Intf', 15)}${pad('Hold-time', 11)}${pad('Capability', 15)}Port ID`];
-    for (const x of n) L.push(`${pad(x.dev.name, 21)}${pad(shortIfName(x.local), 15)}${pad(120, 11)}${pad(x.dev.type === 'router' ? 'R' : 'B', 15)}${shortIfName(x.remote)}`);
+    for (const x of n) L.push(`${pad(cdpName(x.dev), 21)}${pad(shortIfName(x.local), 15)}${pad(120, 11)}${pad(x.dev.type === 'router' ? 'R' : x.dev.type === 'ipphone' ? 'B,T' : 'B', 15)}${shortIfName(cdpPort(x.dev, x.remote))}`);
     L.push('', `Total entries displayed: ${n.length}`);
     return L.join('\n');
   }
   const L = ['Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge', '                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone', `${pad('Device ID', 13)}${pad('Local Intrfce', 16)}${pad('Holdtme', 11)}${pad('Capability', 13)}${pad('Platform', 12)}Port ID`];
-  for (const x of n) L.push(`${pad(x.dev.name, 13)}${pad(cdpIf(x.local), 16)}${pad(165, 11)}${pad(capCode(x.dev), 13)}${pad(x.dev.type === 'router' ? 'ISR4300' : x.dev.type === 'l3switch' ? '3650' : x.dev.type === 'ap' ? 'AIR-AP' : '2960', 12)}${cdpIf(x.remote)}`);
+  for (const x of n) L.push(`${pad(cdpName(x.dev), x.dev.type === 'ipphone' ? 17 : 13)}${pad(cdpIf(x.local), x.dev.type === 'ipphone' ? 12 : 16)}${pad(165, 11)}${pad(capCode(x.dev), 13)}${pad(x.dev.type === 'router' ? 'ISR4300' : x.dev.type === 'l3switch' ? '3650' : x.dev.type === 'ap' ? 'AIR-AP' : x.dev.type === 'ipphone' ? 'IP Phone' : '2960', 12)}${cdpIf(cdpPort(x.dev, x.remote))}`);
   return L.join('\n');
 }
 

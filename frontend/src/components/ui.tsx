@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { X, CheckCircle2, XCircle, AlertTriangle, Info } from 'lucide-react';
 import { useApp } from '../lib/store';
@@ -126,8 +127,9 @@ export function Modal({ open, onClose, title, children, wide, full }: { open: bo
     return () => window.removeEventListener('keydown', h);
   }, [open, onClose]);
   if (!open) return null;
-  return (
-    <div className="nl-fade fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
+  // in the body: the page animation (a transform) would make "fixed" relative to the scrolled page
+  return createPortal(
+    <div className="nl-fade fixed inset-0 z-50 text-fg flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div role="dialog" aria-modal="true" className={cx('nl-pop max-h-[90vh] w-full overflow-auto rounded-xl border border-line bg-panel shadow-2xl', full ? 'max-w-[96vw]' : wide ? 'max-w-4xl' : 'max-w-lg')} onMouseDown={(e) => e.stopPropagation()}>
         <header className="sticky top-0 flex items-center justify-between border-b border-line bg-panel px-4 py-3">
           <h2 className="font-semibold">{title}</h2>
@@ -137,7 +139,8 @@ export function Modal({ open, onClose, title, children, wide, full }: { open: bo
         </header>
         <div className="p-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

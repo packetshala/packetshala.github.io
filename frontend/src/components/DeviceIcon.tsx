@@ -15,6 +15,10 @@ const C = {
   ap: '#3a9e4f',
   cloud: '#7d8ea3',
   internet: '#3e6fb0',
+  hub: '#b0752a',
+  ipphone: '#3f6f8f',
+  smartphone: '#4b7f6a',
+  tablet: '#4b7f6a',
 } as const;
 
 export function deviceColor(t: DeviceType) {
@@ -148,6 +152,52 @@ export function DeviceIcon({ type, size = 44 }: { type: DeviceType; size?: numbe
           <text x="15" y="31" fontSize="8" fontWeight="700" fill={W} fontFamily="sans-serif">
             WAN
           </text>
+        </svg>
+      );
+    case 'hub':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <path d="M4 20h34l6-6H10z" fill={c} opacity=".75" />
+          <rect x="4" y="20" width="34" height="14" fill={c} />
+          <path d="M38 20l6-6v14l-6 6z" fill={c} opacity=".55" />
+          <g stroke={W} strokeWidth="2" fill="none" strokeLinecap="round">
+            <path d="M12 27h18" />
+          </g>
+          <g fill={W}>
+            <path d="M29 23.8l5 3.2-5 3.2z" />
+            <path d="M13 23.8l-5 3.2 5 3.2z" />
+          </g>
+        </svg>
+      );
+    case 'ipphone':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="15" y="9" width="27" height="31" rx="3" fill={c} />
+          <rect x="19" y="13" width="19" height="9" rx="1" fill="#cfe6ff" />
+          <g fill={W}>
+            {[26, 30.5, 35].map((y) => [21, 27, 33].map((x) => <rect key={`${x}${y}`} x={x} y={y} width="3.4" height="2.6" rx=".6" />))}
+          </g>
+          <path d="M7 12a3 3 0 0 1 6 0v3.5c-1.4 1-2 2.6-2 5v8c0 2.4.6 4 2 5V37a3 3 0 0 1-6 0z" fill={c} stroke={W} strokeWidth="1" />
+        </svg>
+      );
+    case 'smartphone':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="14" y="4" width="20" height="40" rx="4" fill={c} />
+          <rect x="16.5" y="9" width="15" height="28" fill="#d6f0e4" />
+          <circle cx="24" cy="40.5" r="1.6" fill={W} />
+          <path d="M20 25a5.6 5.6 0 0 1 8 0M17.8 22a9 9 0 0 1 12.4 0" stroke={c} strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          <circle cx="24" cy="28.2" r="1.4" fill={c} />
+        </svg>
+      );
+    case 'tablet':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="8" y="5" width="32" height="38" rx="3.5" fill={c} />
+          <rect x="11" y="9" width="26" height="28" fill="#d6f0e4" />
+          <circle cx="24" cy="40" r="1.5" fill={W} />
+          <path d="M18.5 23.5a8 8 0 0 1 11 0M15.5 19.5a12.4 12.4 0 0 1 17 0" stroke={c} strokeWidth="2" fill="none" strokeLinecap="round" />
+          <circle cx="24" cy="28" r="1.8" fill={c} />
         </svg>
       );
     case 'internet':

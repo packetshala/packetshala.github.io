@@ -1,0 +1,136 @@
+// Screen and keypad of an IP phone: registration, number, calls.
+import { useState } from 'react';
+import { Delete, Phone, PhoneCall, PhoneOff, RotateCw } from 'lucide-react';
+import { useSim } from '../../lib/store';
+import { getState } from '../../engine/compute';
+import { answerCall, bootPhones, endCall, phoneRegs, placeCall, voiceIf } from '../../engine/telephony';
+import type { Device } from '../../engine/types';
+import { Badge, Button, Callout, cx } from '../ui';
+
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+
+export function PhoneTab({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const mutate = useSim((s) => s.mutate);
+  const setSim = useSim((s) => s.setSim);
+  useSim((s) => s.version);
+  const [num, setNum] = useState('');
+  const [err, setErr] = useState('');
+  const reg = phoneRegs(topo).get(dev.id);
+  const st = getState(topo);
+  const v = voiceIf(dev);
+  const call = dev.runtime.call;
+  const off = st.off.has(dev.id);
+  const vlan = st.voice.get(dev.id);
+  const dial = () => {
+    if (!num) return;
+    let r: ReturnType<typeof placeCall> | undefined;
+    mutate((t) => (r = placeCall(t, dev.id, num)));
+    if (!r) return;
+    setErr(r.ok ? '' : r.reason!);
+    setSim({ title: `Call ${dev.name} → ${num}`, steps: r.steps, ok: r.ok && !r.audio });
+  };
+  const hangUp = () => {
+    mutate((t) => endCall(t, dev.id));
+    setErr('');
+    setNum('');
+  };
+  const restart = () => {
+    setErr('');
+    mutate((t) => {
+      endCall(t, dev.id);
+      const d = t.devices[dev.id];
+      Object.assign(voiceIf(d), { ip: undefined, mask: undefined });
+      d.host!.tftp = undefined;
+      t.rev++;
+      bootPhones(t);
+    });
+  };
+  const line = off
+    ? ''
+    : call
+      ? call.state === 'ringing'
+        ? `Call from ${call.name ? `${call.name} (${call.num})` : call.num}`
+        : call.state === 'calling'
+          ? `Calling ${call.num} …`
+          : `Connected with ${call.num}`
+      : num || (reg?.registered ? (topo.devices[reg.router!.id].ios?.tel?.msg ?? 'Your current options') : v.ip ? 'Registering …' : 'Configuring IP …');
+  return (
+    <div className="grid gap-4 text-sm md:grid-cols-[250px_1fr]">
+      <div className="mx-auto w-[240px] rounded-2xl border border-line bg-[#2b333d] p-3 text-white shadow-md">
+        <div className={cx('h-[104px] rounded-md p-2 font-mono text-[12px]', off ? 'bg-[#10151b]' : 'bg-[#cfe6ff] text-[#0b2440]')} data-testid="phone-screen">
+          {!off && (
+            <>
+              <div className="flex justify-between font-semibold">
+                <span className="truncate">{reg?.name ?? dev.name}</span>
+                <span data-testid="phone-number">{reg?.number ?? '—'}</span>
+              </div>
+              <div className="mt-3 truncate text-[13px]">{line}</div>
+              {call?.audio && call.state === 'talking' && <div className="text-[#a3131a]">no sound (see below)</div>}
+              <div className="mt-2 text-[10px] opacity-70">{reg?.registered ? 'registered' : 'not registered'}</div>
+            </>
+          )}
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {KEYS.map((k) => (
+            <button key={k} disabled={off || !!call} onClick={() => setNum(num + k)} className="cursor-pointer rounded-md bg-[#4a5665] py-1.5 font-semibold hover:bg-[#5b6979] disabled:opacity-50" aria-label={`Key ${k}`}>
+              {k}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex justify-between gap-2">
+          {call?.state === 'ringing' ? (
+            <Button size="sm" variant="ok" onClick={() => mutate((t) => answerCall(t, dev.id))}>
+              <PhoneCall size={14} /> Answer
+            </Button>
+          ) : (
+            <Button size="sm" variant="ok" disabled={off || !num || !!call} onClick={dial}>
+              <Phone size={14} /> Call
+            </Button>
+          )}
+          {!call && num && (
+            <Button size="sm" onClick={() => (setNum(num.slice(0, -1)), setErr(''))} aria-label="Delete one digit">
+              <Delete size={14} />
+            </Button>
+          )}
+          <Button size="sm" variant="danger" disabled={!call} onClick={hangUp}>
+            <PhoneOff size={14} /> End
+          </Button>
+        </div>
+      </div>
+      <div className="min-w-0 space-y-2">
+        <table className="w-full text-xs">
+          <tbody>
+            {(
+              [
+                ['Status', reg?.registered ? <Badge tone="ok">registered</Badge> : <Badge tone="warn">not registered</Badge>],
+                ['Number', reg?.number ?? '—'],
+                ['IP address', v.ip ? `${v.ip} ${v.mask}` : 'none (DHCP)'],
+                ['VLAN', vlan ? `voice VLAN ${vlan} (tagged, learned from the switch with CDP)` : 'untagged (access VLAN of the port)'],
+                ['Call manager', dev.host?.tftp ? `${dev.host.tftp} (DHCP option 150)` : 'unknown'],
+                ['MAC address', v.mac],
+              ] as const
+            ).map(([a, b]) => (
+              <tr key={a} className="border-b border-line">
+                <td className="py-1 pr-3 text-muted">{a}</td>
+                <td className="py-1 font-mono">{b}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {err && <Callout tone="bad">{err}</Callout>}
+        {call?.audio && <Callout tone="warn">The call is set up, but the voice packets (RTP, UDP 16384 and higher) are lost: {call.audio}</Callout>}
+        {reg?.reason && (
+          <Callout tone="warn">
+            <p>{reg.reason}</p>
+            {reg.hint && <p className="mt-1 font-mono text-xs">{reg.hint}</p>}
+          </Callout>
+        )}
+        <Button size="sm" onClick={restart} disabled={off}>
+          <RotateCw size={13} /> Restart phone
+        </Button>
+        <p className="text-xs text-muted">Click the keys and Call, then open the other phone and click Answer. PacketShala simulates registration, numbers and the way of the voice packets, not the sound.</p>
+      </div>
+    </div>
+  );
+}

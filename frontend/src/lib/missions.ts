@@ -9,6 +9,8 @@ import { officeById } from '../data/office';
 import { PRACTICAL_EXAMS } from '../data/quiz';
 import { useSim, useApp, type Mission } from './store';
 import { api } from './api';
+import { solutionText, type OwnLab } from '../engine/ownlab';
+import { cloneTopology } from '../engine/scenario';
 
 export interface MissionInfo {
   title: string;
@@ -29,6 +31,17 @@ export function missionInfo(m: Mission): MissionInfo | null {
       checks: l.checks,
       hints: l.errors.map((e) => `Common error: ${e}`),
       solution: l.config.map((c) => `**${c.device}**\n\`\`\`\n${c.commands}\n\`\`\``).join('\n\n') + (l.solveHosts ? '\n\nAlso renew DHCP / set the host settings described in the steps.' : ''),
+    };
+  }
+  if (m.kind === 'own') {
+    const l = m.own;
+    if (!l) return null;
+    return {
+      title: l.title,
+      brief: `${l.objective ? `**Objective:** ${l.objective}\n\n` : ''}${l.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`,
+      checks: l.checks,
+      hints: l.hints,
+      solution: l.solution,
     };
   }
   if (m.kind === 'trouble') {
@@ -76,6 +89,7 @@ export function missionInfo(m: Mission): MissionInfo | null {
 
 function startTopo(m: Mission): Topology | null {
   let spec;
+  if (m.kind === 'own' || m.kind === 'make') return m.own ? cloneTopology(m.own.start) : null;
   if (m.kind === 'lab') spec = labById(m.id)?.start;
   else if (m.kind === 'trouble') spec = troubleById(m.id)?.spec;
   else if (m.kind === 'office') {
@@ -116,6 +130,19 @@ export function startMission(kind: Mission['kind'], id: string, opts: { timeLimi
     if (app.labs[id]?.status !== 'completed') app.setLab(id, 'in_progress', info.title);
   } else if (kind === 'trouble') app.setTrouble(id, { attempt: true });
   api.event('start', `${kind}:${id}`, info.title);
+  return true;
+}
+
+/** Start a lab that the user made (or got as a file). id = number of the saved lab. */
+export function startOwnLab(id: number | string, l: OwnLab): boolean {
+  const own: OwnLab = { ...l, solution: l.solution || (l.finish ? solutionText(l.start, l.finish) : undefined), finish: undefined };
+  const topo = cloneTopology(l.start);
+  topo.mission = true;
+  const m: Mission = { kind: 'own', id: `own-${id}`, title: l.title, startedAt: Date.now(), hintsUsed: 0, own };
+  useSim.getState().load(topo, { projectId: null, projectName: l.title, mission: m });
+  const app = useApp.getState();
+  if (app.labs[m.id]?.status !== 'completed') void app.setLab(m.id, 'in_progress', l.title);
+  api.event('start', `own:${id}`, l.title);
   return true;
 }
 

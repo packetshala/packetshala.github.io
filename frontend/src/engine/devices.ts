@@ -16,9 +16,13 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'l3switch', label: 'L3 Switch', model: 'Catalyst 3650-24PS (default) - 5 models', prefix: 'MLS', ios: true, description: 'Default 3650-24PS: 24x GigabitEthernet + 4x SFP uplinks. Also 3560 and Catalyst 9300. SVIs, routed ports, ip routing.' },
   { type: 'pc', label: 'PC', model: 'PC', prefix: 'PC', ios: false, description: 'Desktop with one Ethernet NIC.' },
   { type: 'laptop', label: 'Laptop', model: 'Laptop', prefix: 'Laptop', ios: false, description: 'Ethernet NIC + wireless NIC.' },
-  { type: 'server', label: 'Server', model: 'Server', prefix: 'Server', ios: false, description: 'DHCP, DNS, HTTP, FTP, TFTP, SCP/SFTP, NTP, Syslog and AAA (RADIUS, TACACS+) services.' },
+  { type: 'server', label: 'Server', model: 'Server', prefix: 'Server', ios: false, description: 'DHCP, DNS, HTTP, e-mail, FTP, TFTP, SCP/SFTP, NTP, Syslog and AAA (RADIUS, TACACS+) services.' },
   { type: 'printer', label: 'Printer', model: 'Network Printer', prefix: 'Printer', ios: false, description: 'Network printer (end host).' },
   { type: 'ipcam', label: 'IP Camera', model: 'CCTV IP Camera', prefix: 'Camera', ios: false, description: 'CCTV camera (end host).' },
+  { type: 'ipphone', label: 'IP Phone', model: 'IP Phone', prefix: 'Phone', ios: false, description: 'Desk phone with a port to the switch and a port for a PC. Learns its voice VLAN from the switch and its number from a router with telephony-service.' },
+  { type: 'smartphone', label: 'Smartphone', model: 'Smartphone', prefix: 'Mobile', ios: false, description: 'Wi-Fi only. Web browser, e-mail and ping.' },
+  { type: 'tablet', label: 'Tablet', model: 'Tablet', prefix: 'Tablet', ios: false, description: 'Wi-Fi only. Web browser, e-mail and ping.' },
+  { type: 'hub', label: 'Hub', model: 'Hub', prefix: 'Hub', ios: false, description: 'Old 8-port repeater: sends every frame out of all other ports. One collision domain, half duplex, no MAC table.' },
   { type: 'firewall', label: 'Firewall', model: 'NL-FW (simplified zone firewall)', prefix: 'Firewall', ios: true, description: 'IOS-style CLI + zone/security-level rule table, stateful.' },
   { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
   { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
@@ -37,8 +41,16 @@ export function isIosDevice(d: Device | DeviceType): boolean {
 export function isSwitchType(t: DeviceType) {
   return t === 'switch' || t === 'l3switch';
 }
+/** devices that only have Wi-Fi */
+export function isMobile(t: DeviceType) {
+  return t === 'smartphone' || t === 'tablet';
+}
+/** devices with an e-mail program */
+export function hasMail(t: DeviceType) {
+  return t === 'pc' || t === 'laptop' || isMobile(t);
+}
 export function isHostType(t: DeviceType) {
-  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam';
+  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || isMobile(t);
 }
 export function isRouterLike(t: DeviceType) {
   return t === 'router' || t === 'firewall' || t === 'wrouter';
@@ -96,6 +108,7 @@ export function defaultServices(): ServerServices {
     syslog: { enabled: false, logs: [] },
     ssh: { enabled: false, users: [{ name: 'admin', password: 'cisco' }], files: [] },
     aaa: { enabled: false, clients: [], users: [] },
+    mail: { enabled: false, domain: '', users: [], boxes: {} },
   };
 }
 
@@ -151,6 +164,17 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
     case 'laptop':
       list.push(mkIface(topo, 'FastEthernet0', 'eth', 100000));
       list.push(mkIface(topo, 'Wireless0', 'wireless', 54000));
+      break;
+    case 'smartphone':
+    case 'tablet':
+      list.push(mkIface(topo, 'Wireless0', 'wireless', 54000));
+      break;
+    case 'ipphone':
+      list.push(mkIface(topo, 'Voice', 'vlan', 100000)); // the phone itself; the two ports are a small switch
+      list.push(mkIface(topo, 'Switch', 'eth', 100000), mkIface(topo, 'PC', 'eth', 100000));
+      break;
+    case 'hub':
+      for (let i = 1; i <= 8; i++) list.push(mkIface(topo, `Port${i}`, 'eth', 100000));
       break;
     case 'wrouter':
       list.push(mkIface(topo, 'Internet', 'eth', 100000));
@@ -212,8 +236,8 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
     d.ios = defaultIos(type);
     d.startup = null;
   }
-  if (isHostType(type)) d.host = { dhcp: false };
-  if (type === 'laptop') d.wifi = {};
+  if (isHostType(type)) d.host = { dhcp: type === 'ipphone' };
+  if (type === 'laptop' || isMobile(type)) d.wifi = {};
   if (type === 'server') d.services = defaultServices();
   if (type === 'firewall') {
     d.firewall = { rules: [] };

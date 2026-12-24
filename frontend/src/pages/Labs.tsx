@@ -8,6 +8,9 @@ import { startMission } from '../lib/missions';
 import { api } from '../lib/api';
 import { Badge, Button, Card, Code, Md, PageHeader, Progress, Tabs, Input, Callout } from '../components/ui';
 import type { Level } from '../data/types';
+import { buildScenario } from '../engine/scenario';
+import { checkLabel } from '../engine/checks';
+import { LabTabs } from './MyLabs';
 
 const levelTone = (l: Level) => (l === 'Beginner' ? 'ok' : l === 'Intermediate' ? 'warn' : 'bad');
 
@@ -27,6 +30,7 @@ export function LabsPage() {
   return (
     <div className="mx-auto max-w-6xl p-6">
       <PageHeader title="Practical Labs" subtitle={`${done} of ${ALL_LABS.length} completed. Each lab loads a starting network into the simulator and is graded automatically with "Check my work".`} />
+      <LabTabs value="all" />
       <Progress value={(100 * done) / ALL_LABS.length} className="mb-4" />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Tabs
@@ -100,6 +104,7 @@ export function LabDetail() {
   if (!lab) return <div className="p-6">Lab not found.</div>;
   const st = labs[lab.id]?.status;
   const topic = topicById(lab.topic);
+  const names = buildScenario(lab.start).topo;
   const saveConfigNote = async () => {
     try {
       await api.createNote({ title: `Lab ${lab.num} config - ${lab.title}`, kind: 'config', content: lab.config.map((c) => `! ${c.device}\n${c.commands}`).join('\n\n'), tags: 'lab', topic_id: lab.topic });
@@ -242,58 +247,10 @@ export function LabDetail() {
         <Callout>These checks run when you press "Check my work" in the simulator. When all pass, the lab is marked completed automatically.</Callout>
         <ul className="mt-2 list-disc pl-5 text-sm">
           {lab.checks.map((c, i) => (
-            <li key={i}>{c.label || describeCheck(c)}</li>
+            <li key={i}>{checkLabel(names, c)}</li>
           ))}
         </ul>
       </Card>
     </div>
   );
-}
-
-function describeCheck(c: { kind: string } & Record<string, unknown>): string {
-  switch (c.kind) {
-    case 'ping':
-      return `${c.expect === false ? 'Ping must fail' : 'Ping succeeds'}: ${c.from} → ${c.to}`;
-    case 'iface':
-      return `${c.device} ${c.iface}${c.ip ? ' has ' + c.ip : ''}${c.up !== undefined ? (c.up ? ' is up' : ' is down') : ''}`;
-    case 'hostname':
-      return `Hostname is ${c.name}`;
-    case 'vlan':
-      return `${c.device} has VLAN ${c.vlan}${c.name ? ' named ' + c.name : ''}`;
-    case 'access':
-      return `${c.device} ${c.iface} is an access port in VLAN ${c.vlan}`;
-    case 'trunk':
-      return `${c.device} ${c.iface} is trunking${c.native ? ', native VLAN ' + c.native : ''}`;
-    case 'route':
-      return `${c.device} ${c.expect === false ? 'must not have' : 'has'} a route to ${c.prefix}${c.code ? ' (' + c.code + ')' : ''}`;
-    case 'bgpNbr':
-      return `${c.device} has ${c.count} BGP neighbor(s)`;
-    case 'vpn':
-      return `${c.from} → ${c.to} goes through the ${c.proto === 'ESP' ? 'IPsec VPN' : 'GRE tunnel'}`;
-    case 'ospfNbr':
-      return `${c.device} has ${c.count} OSPF neighbor(s)`;
-    case 'dhcp':
-      return `${c.device} gets an address from DHCP`;
-    case 'dns':
-      return `${c.from} resolves ${c.name}`;
-    case 'http':
-      return `${c.from} opens ${c.url}`;
-    case 'ssh':
-      return `${c.from} can SSH to ${c.to}`;
-    case 'saved':
-      return `${c.device} configuration saved`;
-    case 'stpRoot':
-      return `${c.device} is STP root for VLAN ${c.vlan}`;
-    case 'channel':
-      return `${c.device} Port-channel${c.po} is up`;
-    case 'mac':
-      return `${c.device} has learned at least ${c.min} MAC addresses`;
-    case 'arp':
-      return `${c.device} has an ARP entry for ${c.ip}`;
-    case 'hostip':
-      return `${c.device} IP settings${c.ip ? ' ' + c.ip : ''}`;
-    case 'config':
-      return `${c.device} running-config ${c.not ? 'does not contain' : 'contains'} the required setting`;
-  }
-  return c.kind;
 }

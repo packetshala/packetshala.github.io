@@ -1,4 +1,5 @@
 // running-config / startup-config text generation + password encodings
+import { voiceLines } from './voice';
 import type { Device, Iface, IosConfig } from '../types';
 import { entryText } from '../acl';
 import { isSwitchType } from '../devices';
@@ -114,6 +115,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (p.dns) L.push(` dns-server ${p.dns}`);
     if (p.domain) L.push(` domain-name ${p.domain}`);
     if (p.lease) L.push(` lease ${p.lease}`);
+    if (p.tftp) L.push(` option 150 ip ${p.tftp}`);
     L.push('!');
   }
   if (ios.dhcpSnooping) {
@@ -193,6 +195,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     }
   }
   if (Object.keys(ios.acls).length) L.push('!');
+  L.push(...voiceLines(ios));
   if (aaa.servers.length) L.push(...aaa.servers, '!');
   for (const x of ios.extraLines) if (!x.startsWith('__') && !/^(no )?service timestamps /.test(x)) L.push(x);
   for (const s of ios.snmpCommunities) L.push(`snmp-server community ${s.name} ${s.mode}`);
