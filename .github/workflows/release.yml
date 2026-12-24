@@ -45,7 +45,7 @@ jobs:
           import os, re
           v = re.search(r'APP_VERSION = "([^"]+)"', open("backend/app/main.py", encoding="utf-8").read()).group(1)
           checks = {
-              "frontend/src/App.tsx": f"VERSION = '{v}'",
+              "frontend/src/lib/version.ts": f"VERSION = '{v}'",
               "frontend/package.json": f'"version": "{v}"',
               "backend/packaging/version_info.txt": f"'{v}'",
           }
