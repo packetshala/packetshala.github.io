@@ -232,8 +232,11 @@ voice VLAN 20`,
     objective: 'Both offices have their own call manager. Inside the office the phones work. Now HQ (numbers 1xx) and Branch (numbers 2xx) want to call each other over the WAN link.',
     devices: ['2 x Router', '2 x Switch', '3 x IP phone'],
     diagram: `Phone1 101 --+
-            [SW1]--[HQ]=== 10.0.0.0/30 ===[Branch]--[SW2]-- Phone3 201
-Phone2 102 --+   192.168.20.1            192.168.30.1`,
+             [SW1]--[HQ]      192.168.20.0/24
+Phone2 102 --+       |
+                     |  10.0.0.0/30
+                     |
+Phone3 201 --[SW2]--[Branch]  192.168.30.0/24`,
     ipTable: [
       { device: 'HQ', iface: 'G0/0', ip: '192.168.20.1', mask: M24, note: 'phones 1xx' },
       { device: 'HQ', iface: 'G0/1', ip: '10.0.0.1', mask: M30, note: 'WAN' },
@@ -276,10 +279,15 @@ TAG    TYPE  MIN  OPER DEST-PATTERN      PREF SESS-TARGET
     topic: 'm8-mail',
     objective: 'The school shala.local and the cafe cafe.local each get an e-mail server. Asha and Ravi write to each other, and Asha writes to Sam in the cafe. The DNS server must say which server takes the mail of each domain.',
     devices: ['2 x Server', '1 x Router', '2 x Switch', '3 x PC'],
-    diagram: `PC1 Asha .11 --+                                   +-- PC3 Sam .11
-PC2 Ravi .12 --[SW1]--- .1 [R1] .1 ---[SW2]--------+
-Shala-Server .10 (mail + DNS)          Cafe-Server .10 (mail)
-     192.168.1.0/24                  192.168.2.0/24`,
+    diagram: `shala.local  192.168.1.0/24
+  PC1 Asha .11, PC2 Ravi .12
+  Shala-Server .10 (mail + DNS) --[SW1]--+
+                                         |
+                                       [R1]
+                                         |
+cafe.local  192.168.2.0/24               |
+  PC3 Sam .11                            |
+  Cafe-Server .10 (mail) ---------[SW2]--+`,
     ipTable: [
       { device: 'Shala-Server', iface: 'Fa0', ip: '192.168.1.10', mask: M24, note: 'mail.shala.local, DNS server for all' },
       { device: 'Cafe-Server', iface: 'Fa0', ip: '192.168.2.10', mask: M24, note: 'mail.cafe.local' },
@@ -332,11 +340,13 @@ Connecting To 192.168.1.10...
     topic: 'm2-wlan-config',
     objective: 'One access point, two Wi-Fi networks: the smartphone of the staff joins "Office" (VLAN 10), the tablet of a visitor joins "Guest" (VLAN 30). Guests may use the Internet, but they must not reach the office.',
     devices: ['2 x Router', '1 x Switch', '1 x Access point', '1 x Server', '1 x Smartphone', '1 x Tablet'],
-    diagram: `Office-Server .10 --Fa0/1--[SW1]--G0/1--[R1]--G0/1--[ISP] 8.8.8.8
-                             | Fa0/2 (trunk)
-                           [AP1]   Office = VLAN 10, Guest = VLAN 30
-                          /     \\
-                   Smartphone   Tablet`,
+    diagram: `Office-Server .10 --Fa0/1--[SW1]--G0/1--[R1]
+                             |            | G0/1
+              Fa0/2 (trunk)  |          [ISP] 8.8.8.8
+                             |
+                           [AP1]
+      Office = VLAN 10    /     \\   Guest = VLAN 30
+                Smartphone       Tablet`,
     ipTable: [
       { device: 'R1', iface: 'G0/0.10', ip: '192.168.10.1', mask: M24, note: 'Office' },
       { device: 'R1', iface: 'G0/0.30', ip: '192.168.30.1', mask: M24, note: 'Guest' },
