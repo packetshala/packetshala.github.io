@@ -7,6 +7,8 @@ import { completeLine, helpFor, matchLine } from './parser';
 import { findIface, isHostType, isIosDevice, normalizeIfName, matchIfaceType } from '../devices';
 import { isIp } from '../ip';
 import { dnsResolve, dnsResolve6 } from '../services';
+import { appRequest } from '../sim';
+import { appRequest6 } from '../sim6';
 import { isIp6 } from '../ip6';
 import { asksUser, authenticate, lineMethods } from '../aaa';
 import { pwOk } from '../md5crypt';
@@ -448,6 +450,35 @@ export class Session {
   }
 
   /** open an SSH / Telnet session to another device */
+  /** "telnet <host> <port>": is the service on this TCP port reachable? */
+  telnetPort(host: string, port: number, look: 'ios' | 'win' | 'unix'): string {
+    let ip = host;
+    if (!isIp(host) && !isIp6(host)) {
+      const r = dnsResolve(this.topo, this.deviceId, host);
+      const six = r.ok ? undefined : dnsResolve6(this.topo, this.deviceId, host);
+      if (!r.ok && !six) throw new CliError(`% Unknown host ${host} (${r.reason})`);
+      ip = r.ip ?? six!;
+    }
+    const r = (isIp6(ip) ? appRequest6 : appRequest)(this.topo, this.deviceId, ip, 'tcp', port, `TCP ${port}`);
+    this.lastSim = { title: `TCP port ${port} on ${ip}`, steps: r.steps, ok: r.ok };
+    if (!r.ok || !r.device) {
+      const why = r.device && !/reply was lost/.test(r.reason ?? '') ? 'refused' : 'timed out';
+      const text =
+        look === 'win'
+          ? `Connecting To ${ip}...Could not open connection to the host, on port ${port}: Connect failed`
+          : look === 'unix'
+            ? `Trying ${ip}...\ntelnet: Unable to connect to remote host: Connection ${why}`
+            : `Trying ${ip}, ${port} ...\n% Connection ${why === 'refused' ? 'refused by remote host' : 'timed out; remote host not responding'}`;
+      throw new CliError(`${text}\n! PacketShala hint: ${r.reason}`);
+    }
+    const hello: Record<number, string> = { 25: `220 ${r.device.name} SMTP server ready`, 110: `+OK ${r.device.name} POP3 server ready`, 21: `220 ${r.device.name} FTP server ready`, 22: 'SSH-2.0-PacketShala' };
+    return [
+      look === 'win' ? `Connecting To ${ip}...` : look === 'unix' ? `Trying ${ip}...\nConnected to ${ip}.` : `Trying ${ip}, ${port} ... Open`,
+      ...(hello[port] ? [hello[port]] : []),
+      ...(look === 'ios' ? [`[Connection to ${ip} closed by foreign host]`] : []),
+      `! PacketShala: TCP port ${port} on ${r.device.name} is open. Typing the commands of the protocol is not simulated.`,
+    ].join('\n');
+  }
   openVty(host: string, proto: 'ssh' | 'telnet', user?: string) {
     let ip = host;
     if (!isIp(host) && !isIp6(host)) {

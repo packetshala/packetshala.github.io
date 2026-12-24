@@ -93,14 +93,25 @@ How a switch works:
 3. **Flood**: if the destination is unknown, or a broadcast (FF:FF:FF:FF:FF:FF), the frame goes out all ports in the VLAN except the incoming one.
 4. **Filter**: it never sends a frame back out the port it came in on.
 
-Each switch port is its own **collision domain**; all ports in one VLAN are one **broadcast domain**. A **Layer 2 switch** does not route; a **Layer 3 switch** can also route between VLANs.`,
+Each switch port is its own **collision domain**; all ports in one VLAN are one **broadcast domain**. A **Layer 2 switch** does not route; a **Layer 3 switch** can also route between VLANs.
+
+**Hub**: the old way before switches. A hub has no MAC table. It repeats every bit out of **all** other ports, so all devices share the bandwidth and **one collision domain**, and everybody can read every frame. It works only with **half duplex**. You still meet hubs in the exam and sometimes under an old desk.
+
+| | Hub | Switch |
+|---|---|---|
+| Looks at | nothing (Layer 1) | MAC address (Layer 2) |
+| Sends a known frame to | all other ports | one port |
+| Collision domains | 1 for all ports | 1 for each port |
+| Duplex | half | full |`,
       hi: `**Switch** ek hi LAN ke devices ko jodta hai aur **MAC address** dekh ke frame forward karta hai.
 
 1. **Learn** - source MAC aur port ko MAC table mein likhta hai.
 2. **Forward** - destination MAC table mein ho to sirf us port par bhejta hai.
 3. **Flood** - unknown ya broadcast ho to VLAN ke sab ports par bhejta hai (aane wale port ko chhod ke).
 
-Har port alag collision domain hai. Ek VLAN = ek broadcast domain. L2 switch routing nahi karta, L3 switch kar sakta hai.`,
+Har port alag collision domain hai. Ek VLAN = ek broadcast domain. L2 switch routing nahi karta, L3 switch kar sakta hai.
+
+**Hub** purana device hai: MAC table nahi hoti, har frame **sab ports** par bhej deta hai. Sab devices ek hi collision domain mein hote hain aur sirf **half duplex** chalta hai. Isliye aaj switch use hota hai.`,
       example: 'PC1 (MAC A) pings PC2 (MAC B). The first ARP broadcast is flooded; the switch learns A on Fa0/1. PC2 replies; the switch learns B on Fa0/2 and forwards the reply only to Fa0/1.',
       diagram: `  PC1 (MAC A)      PC2 (MAC B)
      Fa0/1 \\       / Fa0/2
@@ -115,9 +126,10 @@ Har port alag collision domain hai. Ek VLAN = ek broadcast domain. L2 switch rou
       quiz: [
         { q: 'What does a switch do with a frame whose destination MAC is not in the MAC table?', o: ['Drops it', 'Floods it out all ports in the VLAN except the incoming port', 'Sends it to the default gateway', 'Returns it to the sender'], a: 1, e: 'Unknown unicast frames are flooded.' },
         { q: 'Which address does a switch learn to build its MAC table?', o: ['Destination MAC', 'Source MAC', 'Source IP', 'Destination IP'], a: 1, e: 'Switches learn the source MAC address of incoming frames.' },
+        { q: 'Eight PCs are connected to one hub. How many collision domains are there?', o: ['0', '1', '8', '16'], a: 1, e: 'A hub repeats every signal, so all its ports are one collision domain. On a switch it would be eight.' },
       ],
       exercise: 'Connect 3 PCs to a switch, ping between them, then run "show mac address-table" on the switch and match each MAC to a PC (use ipconfig /all on the PCs).',
-      labs: ['lab-06', 'lab-09'],
+      labs: ['lab-06', 'lab-09', 'lab-59'],
     },
     {
       id: 'm1-firewalls',

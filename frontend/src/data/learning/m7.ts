@@ -329,7 +329,7 @@ PC par sirf FE80 dikhe to: router par \`ipv6 unicast-routing\` hai? Prefix **/64
         { q: 'What is the EUI-64 interface ID of the MAC address 0011.2233.4455?', o: ['0011:22FF:FE33:4455', '0211:22FF:FE33:4455', '0011:2233:4455:FFFE', '0211:FFFE:2233:4455'], a: 1, e: 'FFFE goes in the middle, and the 7th bit of the first byte is flipped: 00 → 02.' },
         { q: 'Which is a correct short form of 2001:0DB8:0000:0020:0000:0000:0000:0001?', o: ['2001:DB8::20::1', '2001:DB8:0:2::1', '2001:DB8:0:20::1', '2001:DB8:20::1'], a: 2, e: '0020 becomes 20, and :: may stand only once.' },
       ],
-      exercise: 'Solve the four IPv6 tickets on the Troubleshooting page (they are at the end of the list).',
+      exercise: 'Solve the four IPv6 tickets on the Troubleshooting page (tickets 21 to 24).',
       labs: ['lab-34', 'lab-40'],
     },
     {

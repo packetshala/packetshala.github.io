@@ -412,7 +412,8 @@ export function runUnix(s: Session, raw: string[], out: string[]): string | void
     case 'exit':
       return;
     case 'telnet':
-      if (!args[1]) return void out.push('usage: telnet host');
+      if (!args[1] || (args[2] && !(Number(args[2]) > 0 && Number(args[2]) < 65536))) return void out.push('usage: telnet host [port]');
+      if (args[2] && args[2] !== '23') return void out.push(s.telnetPort(args[1], Number(args[2]), 'unix'));
       s.openVty(args[1], 'telnet');
       return;
     case 'ls':

@@ -1,12 +1,12 @@
 import type { Module } from '../types';
 
-// Advanced routing and VPN. These topics go further than CCNA and are not part of the mock exams.
+// Advanced routing, VPN, IP phones, e-mail. These topics go further than CCNA and are not part of the mock exams.
 export const m8: Module = {
   id: 'm8',
   num: 8,
-  title: 'Advanced routing and VPN (beyond CCNA)',
+  title: 'Beyond CCNA: advanced routing, VPN, phones and e-mail',
   weight: 'extra',
-  intro: 'For everybody who wants more than the exam: OSPF with several areas, redistribution, BGP, GRE and IPsec tunnels, IPv6 access lists, DHCPv6, root guard, VTP and port forwarding. You can build all of it in PacketShala. The questions of this module are not part of the CCNA mock exams.',
+  intro: 'For everybody who wants more than the exam: OSPF with several areas, redistribution, BGP, GRE and IPsec tunnels, IPv6 access lists, DHCPv6, root guard, VTP, port forwarding, IP phones and e-mail servers. You can build all of it in PacketShala. The questions of this module are not part of the CCNA mock exams.',
   topics: [
     {
       id: 'm8-areas',
@@ -690,6 +690,138 @@ VTP sirf VLAN **list** bhejta hai. Port ko VLAN mein daalna har switch par khud 
       ],
       exercise: 'Do Lab 58. Then give SW2 another password, create VLAN 50 on SW1 and see who gets it.',
       labs: ['lab-58'],
+    },
+    {
+      id: 'm8-voice',
+      title: 'IP phones and a router as call manager',
+      en: `An **IP phone** is a small computer with a network cable. It has two ports: one to the switch, one for the PC on the desk. So one cable to the desk is enough.
+
+**From the cable to the number**
+1. **Power**: from the switch (PoE) or from an adapter.
+2. **VLAN**: the switch tells the phone its **voice VLAN** with CDP. The phone tags its frames; the PC behind it stays in the data VLAN.
+3. **Address**: DHCP. The pool also sends **option 150** = the address of the call manager.
+4. **File**: the phone loads its settings from there with TFTP (UDP 69).
+5. **Registration**: with SCCP ("skinny", TCP 2000) or SIP (5060). Now the display shows the number.
+
+**A router can be the call manager** for a small office. Cisco calls it Call Manager Express:
+
+\`\`\`
+telephony-service
+ max-ephones 5
+ max-dn 5
+ ip source-address 192.168.20.1 port 2000
+ auto assign 1 to 5
+!
+ephone-dn 1
+ number 101
+ name Asha
+\`\`\`
+
+- **ephone** = a phone, known by its MAC address.
+- **ephone-dn** = a line with a number. \`button 1:3\` puts ephone-dn 3 on the first button.
+- **auto assign** gives new phones the next free ephone-dn and writes the ephone into the configuration.
+
+**Another office**: a **dial-peer** is a route for numbers.
+
+\`\`\`
+dial-peer voice 2 voip
+ destination-pattern 2..
+ session target ipv4:192.168.30.1
+\`\`\`
+
+**The call and the voice go different ways.** The call manager only makes the connection. The voice itself (RTP, UDP 16384 and higher) runs **directly from phone to phone**. If the phone rings but one side hears nothing, look for a missing route or an access list between the two **phones**.
+
+Voice needs little bandwidth (about 80 kbit/s with G.711), but it needs it at once: under 150 ms delay, under 30 ms jitter, under 1 % loss. That is why switches trust the marking of phones (**EF**, see QoS).
+
+PacketShala simulates registration, numbers and the way of the packets. There is no sound.`,
+      hi: `**IP phone** ek chhota computer hai. Isme do port hote hain: ek switch ke liye, ek desk ke PC ke liye.
+
+**Number tak ka raasta:**
+1. **Power** switch se (PoE) ya adapter se.
+2. Switch CDP se **voice VLAN** batata hai.
+3. **DHCP** se IP aur **option 150** (call manager ka address).
+4. TFTP se settings file.
+5. **Registration** (SCCP, TCP 2000), tab screen par number aata hai.
+
+Chhote office mein **router hi call manager** ban jaata hai: \`telephony-service\`.
+- **ephone** = phone (MAC address se pehchan).
+- **ephone-dn** = number wali line.
+- **dial-peer** = doosre office ke numbers ka route, jaise \`destination-pattern 2..\`.
+
+**Dhyan do**: awaaz (RTP) call manager se nahi, **seedhe phone se phone** jaati hai. Ghanti bajti hai par awaaz nahi aati, to dono phones ke beech route ya ACL check karo.`,
+      example: 'Phone1 has an address, but no number. "show ip dhcp binding" shows the address, so VLAN and DHCP are fine. The pool VOICE has no option 150, so the phone does not know its call manager. One line repairs it: option 150 ip 192.168.20.1.',
+      diagram: `  [R1] call manager 192.168.20.1
+    |   1. DHCP + option 150   2. TFTP   3. SCCP: register
+  [SW1]  voice VLAN 20
+   |    \\
+ [101]==[102]   voice (RTP): directly from phone to phone`,
+      commands: [
+        ['option 150 ip 192.168.20.1', 'DHCP pool: where the phones find the call manager'],
+        ['telephony-service', 'Make the router a call manager'],
+        ['ephone-dn 1', 'A line; then "number 101" and "name Asha"'],
+        ['dial-peer voice 2 voip', 'Numbers behind another router'],
+        ['show ephone', 'Phones with MAC, IP address and number'],
+        ['show dial-peer voice summary', 'Patterns and targets'],
+      ],
+      mistakes: ['option 150 in the pool of the data VLAN instead of the voice VLAN.', 'max-ephones and max-dn are 0 by default.', 'A trunk port to the phone: the port stays an access port with a voice VLAN.', 'Looking for the voice problem on the call manager: RTP does not pass it.'],
+      quiz: [
+        { q: 'What does DHCP option 150 tell an IP phone?', o: ['Its number', 'The address of the call manager (TFTP server)', 'Its voice VLAN', 'The DNS server'], a: 1, e: 'Option 150 is the TFTP / call manager address. The voice VLAN comes from the switch by CDP.' },
+        { q: 'How does a phone learn its voice VLAN?', o: ['From DHCP', 'From the switch, with CDP or LLDP-MED', 'From the call manager', 'It is always VLAN 1'], a: 1, e: 'The switch announces the VLAN of "switchport voice vlan" in CDP/LLDP.' },
+        { q: 'Phones in two offices ring, but the branch hears nothing. What is the most likely reason?', o: ['max-dn is too small', 'The phone network of HQ has no route back for the voice packets', 'The dial-peer has a wrong pattern', 'TCP 2000 is blocked'], a: 1, e: 'The call is set up between the routers, but RTP runs directly between the phones and needs routes in both directions.' },
+        { q: 'Which numbers match "destination-pattern 2.."?', o: ['Only 2', '2, 20 and 201', '200 to 299', 'All numbers with a 2 in it'], a: 2, e: 'A dot is exactly one digit: a 2 and two more digits.' },
+      ],
+      exercise: 'Do Lab 60, then Lab 61. After that take "option 150" away, press Restart phone and read what the display says. Tickets 25 and 26 are about phones too.',
+      labs: ['lab-60', 'lab-61'],
+    },
+    {
+      id: 'm8-mail',
+      title: 'E-mail: SMTP, POP3, IMAP and the MX record',
+      en: `Two protocols move every e-mail, and they do different jobs.
+
+| Protocol | Port | Job |
+|---|---|---|
+| **SMTP** | TCP 25 (server to server), 587 (from the program) | **send** and pass on |
+| **POP3** | TCP 110 (995 encrypted) | **fetch**: the mail moves to your PC |
+| **IMAP** | TCP 143 (993 encrypted) | **read on the server**: all your devices show the same |
+
+**The way of a message** from asha@shala.local to sam@cafe.local:
+1. Asha's program sends it with **SMTP** to the server of the school.
+2. That server asks DNS: "Who takes the mail for **cafe.local**?" The answer is the **MX record**.
+3. It asks for the address (A record) of that name and sends the message with **SMTP** to the server of the cafe.
+4. The server puts it into the mailbox of Sam. It waits there.
+5. Sam's program fetches it with **POP3** (or reads it with IMAP).
+
+**MX record**: \`cafe.local  MX  10 mail.cafe.local\`. The number is the preference: the **lowest** one is tried first, a second server with 20 is the reserve. An MX record points to a **name**, never to an address.
+
+**Test without a mail program**: \`telnet mail.shala.local 25\`. If it opens, network, firewall and service are fine.
+
+Today everything is encrypted (TLS), and DNS has more records against spam: SPF, DKIM and DMARC. PacketShala shows the basic way with SMTP and POP3, without encryption. No message ever leaves the simulator.`,
+      hi: `Email mein do alag kaam hain:
+
+- **SMTP (TCP 25)**: mail **bhejna** aur ek server se doosre server tak pahunchana.
+- **POP3 (TCP 110)**: mail apne PC par **laana**.
+- **IMAP (TCP 143)**: mail server par hi rehta hai, sab devices par same dikhta hai.
+
+**Raasta**: Asha ka PC -> school ka server -> DNS se poochta hai "cafe.local ka mail kaun leta hai?" (**MX record**) -> cafe ka server -> Sam ka mailbox -> Sam POP3 se leta hai.
+
+**MX record** hamesha **naam** ki taraf point karta hai, IP ki taraf nahi. Us naam ka A record bhi chahiye. Number jitna **chhota**, utna pehle try hota hai.`,
+      example: 'Mail inside the company works, mail to a partner comes back. So SMTP and POP3 are fine. "nslookup -type=mx partner.local" finds nothing: the MX record is missing.',
+      diagram: ` PC1 --SMTP--> [server shala.local] --SMTP--> [server cafe.local] <--POP3-- PC3
+                      |  "MX of cafe.local?"
+                    [DNS]`,
+      commands: [
+        ['nslookup -type=mx cafe.local', 'Which server takes the mail of this domain'],
+        ['telnet 192.168.1.10 25', 'Is the SMTP service reachable'],
+        ['telnet 192.168.1.10 110', 'Is the POP3 service reachable'],
+      ],
+      mistakes: ['Thinking that POP3 sends mail. It only fetches.', 'An MX record without an A record for its name.', 'Opening TCP 110 in the firewall and forgetting TCP 25, or the other way round.', 'Believing that the highest MX number wins. The lowest wins.'],
+      quiz: [
+        { q: 'Which protocol sends an e-mail from one server to another?', o: ['POP3', 'IMAP', 'SMTP', 'SNMP'], a: 2, e: 'SMTP (TCP 25) sends and passes on. POP3 and IMAP are only for reading.' },
+        { q: 'A domain has the records "MX 10 mail1" and "MX 20 mail2". Which server is tried first?', o: ['mail1', 'mail2', 'Both at the same time', 'The one that answers DNS'], a: 0, e: 'The lowest preference is tried first.' },
+        { q: 'You want to see the same mailbox on the phone and on the PC. Which protocol fits?', o: ['POP3', 'IMAP', 'SMTP', 'TFTP'], a: 1, e: 'With IMAP the mail stays on the server and all devices show the same.' },
+      ],
+      exercise: 'Do Lab 62. Then add a second MX record for cafe.local with the preference 5 that points to a wrong server name, and see what happens. Ticket 27 is about e-mail too.',
+      labs: ['lab-62'],
     },
   ],
 };

@@ -20,6 +20,38 @@ const cli = (t: ReturnType<typeof build>, id: string) => {
 };
 const at = (id: string, type: ScenarioSpec['devices'][number]['type'], x = 0, y = 0) => ({ id, type, x, y });
 
+describe('telnet to a port, "no" with the old value', () => {
+  const net = () =>
+    build({
+      devices: [at('R1', 'router'), at('PC1', 'pc'), at('S1', 'server'), at('SW1', 'switch')],
+      links: [
+        ['R1', 'Gi0/0', 'SW1', 'Gi0/1'],
+        ['PC1', 'Fa0', 'SW1', 'Fa0/1'],
+        ['S1', 'Fa0', 'SW1', 'Fa0/2'],
+      ],
+      config: { R1: 'interface g0/0\nip address 10.0.0.1 255.255.255.0\nno shutdown' },
+      hosts: { PC1: { ip: '10.0.0.5' }, S1: { ip: '10.0.0.9' } },
+      servers: { S1: { mail: { enabled: true, domain: 'a.com', users: [], boxes: {} } } },
+    });
+  it('tests one TCP port', () => {
+    const t = net();
+    expect(cli(t, 'PC1')('telnet 10.0.0.9 25')).toMatch(/220 S1 SMTP server ready/);
+    expect(cli(t, 'PC1')('telnet 10.0.0.9 21')).toMatch(/on port 21: Connect failed/);
+    expect(cli(t, 'PC1')('telnet 10.0.0.9 99999')).toMatch(/Usage/);
+    expect(cli(t, 'R1')('telnet 10.0.0.9 25')).toMatch(/Trying 10\.0\.0\.9, 25 \.\.\. Open/);
+    expect(cli(t, 'R1')('telnet 10.0.0.9 5060')).toMatch(/refused/);
+    expect(cli(t, 'R1')('telnet 10.0.0.77 80')).toMatch(/timed out/);
+    t.devices.PC1.host!.os = 'linux';
+    expect(cli(t, 'PC1')('telnet 10.0.0.9 110')).toMatch(/Connected to 10\.0\.0\.9\.\n\+OK/);
+  });
+  it('takes the old value after "no"', () => {
+    const t = net();
+    expect(applyConfig(t, 'SW1', 'interface fa0/1\nswitchport voice vlan 20\nno switchport voice vlan 20')).toEqual([]);
+    expect(applyConfig(t, 'R1', 'ip dhcp pool V\noption 150 ip 10.0.0.1\nno option 150 ip 10.0.0.1\nexit\ntelephony-service\nmax-dn 5\nmax-ephones 5\nip source-address 10.0.0.1 port 2000\nno ip source-address 10.0.0.1 port 2000\nexit\nephone-dn 1\nnumber 101\nno number 101\nexit\ndial-peer voice 2 voip\ndestination-pattern 2..\nno destination-pattern 2..')).toEqual([]);
+    expect(runningConfig(t.devices.R1)).not.toMatch(/option 150|source-address|number 101|destination-pattern/);
+  });
+});
+
 describe('hub', () => {
   const base = (extra: Partial<ScenarioSpec> = {}): ScenarioSpec => ({
     devices: [at('HUB', 'hub'), at('PC1', 'pc'), at('PC2', 'pc'), at('PC3', 'pc'), at('SW1', 'switch')],

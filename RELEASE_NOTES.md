@@ -1,4 +1,17 @@
-**What is new in 2.2.0: advanced routing and VPN**
+**What is new in 2.3.0: phones, e-mail and your own labs**
+
+- **Make your own labs:** *Practical Labs > My labs*. Build the network, write the task and solve it once. PacketShala compares both networks and suggests the checks. Give your students the file without the solution. They import it here or in the [browser version](https://packetshala.github.io/app/#/labs/my), and *Check my work* tests their network.
+- **IP phones:** connect the phone to the switch and the PC to the phone. Voice VLAN, PoE, DHCP option 150, `telephony-service`, `ephone-dn` and `dial-peer` work. Dial in the window of the phone, and the other phone rings. When a phone has no number, its display says why.
+- **E-mail:** a server can be a mail server with its own domain and users. PCs, laptops, smartphones and tablets have an Email tab. Mail to another company needs the right MX record, as in real life.
+- **Hub, smartphone and tablet** are new devices. A hub repeats every frame and works with half duplex; smartphones and tablets use only Wi-Fi.
+- **Draw on the canvas:** coloured areas, circles and lines with a title, for example one area for each VLAN. **Picture** saves the whole network as a PNG image.
+- **5 new labs** (now 63): hub and switch, IP phones, calls between two offices, e-mail between two companies, guest Wi-Fi. **4 new tickets** (now 28), 2 new lessons in English and Hinglish and 20 new commands in the Command Reference.
+- **`telnet <address> <port>`** on a PC or router tests one TCP port, for example 25 or 80. Before, the port was ignored.
+- **Fix:** a ping to the own address of a device and to 127.0.0.1 failed.
+- **Fix:** dialogs opened in the wrong place on a page that was scrolled down.
+- **Honest limits:** phones have no sound, only registration, numbers and the way of the voice packets are simulated. E-mail has no encryption and never leaves the simulator. The checks inside a lab file for students can be read with a text editor.
+
+**Also in 2.2.0: advanced routing and VPN**
 
 Everything in this version really works in the simulator, and the commands tell you why something does not come up.
 

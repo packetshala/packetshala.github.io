@@ -41,6 +41,10 @@ it('every reference example runs in PacketShala', () => {
       cryptomap: ['enable', 'configure terminal', 'crypto map CMAP 10 ipsec-isakmp'],
       acl6: ['enable', 'configure terminal', 'ipv6 access-list T'],
       dhcp6: ['enable', 'configure terminal', 'ipv6 dhcp pool T'],
+      telephony: ['enable', 'configure terminal', 'telephony-service'],
+      ephonedn: ['enable', 'configure terminal', 'telephony-service', 'max-dn 5', 'ephone-dn 1'],
+      ephone: ['enable', 'configure terminal', 'telephony-service', 'max-dn 5', 'max-ephones 5', 'ephone-dn 1', 'number 101', 'ephone 1'],
+      dialpeer: ['enable', 'configure terminal', 'dial-peer voice 2 voip'],
     };
     if (r.cmd === 'clock rate' || r.cmd === 'encapsulation ppp') pre.if = ['enable', 'configure terminal', 'interface s0/1/0'];
     if (r.cmd === 'ppp authentication') pre.if = ['enable', 'configure terminal', 'interface s0/1/0', 'encapsulation ppp'];

@@ -636,13 +636,246 @@ export const FAULTS6: Fault[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// Office tickets: IP phones, e-mail and a hub
+// ---------------------------------------------------------------------------
+const M24 = '255.255.255.0';
+export const OFFICE_DIAGRAM = `PC1--Phone1 (101)---Fa0/1--+
+PC2--Phone2 (102)---Fa0/2--+
+PC3, PC4--[Hub1]----Fa0/3--[SW1]
+Mail-Server---------Fa0/10-+  | G0/1
+                              | G0/0
+Partner-Server--[SW2]--G0/1--[R1]
+Partner-PC--------+
+
+VLAN 10  PCs and server  192.168.10.0/24
+VLAN 20  phones          192.168.20.0/24
+Partner company          192.168.30.0/24`;
+export const OFFICE_IPS = [
+  { device: 'R1', iface: 'G0/0.10', ip: '192.168.10.1', mask: M24, note: 'gateway of the PCs, DHCP' },
+  { device: 'R1', iface: 'G0/0.20', ip: '192.168.20.1', mask: M24, note: 'call manager, DHCP with option 150' },
+  { device: 'R1', iface: 'G0/1', ip: '192.168.30.1', mask: M24, note: 'gateway of the partner company' },
+  { device: 'Mail-Server', iface: 'Fa0', ip: '192.168.10.10', mask: M24, gw: '192.168.10.1', note: 'mail.shop.local, DNS server for all' },
+  { device: 'Partner-Server', iface: 'Fa0', ip: '192.168.30.10', mask: M24, gw: '192.168.30.1', note: 'mail.partner.local' },
+  { device: 'PC1, PC2', iface: 'Fa0', ip: 'DHCP', mask: M24, note: 'asha@shop.local, ravi@shop.local' },
+  { device: 'PC3, PC4', iface: 'Fa0', ip: '192.168.10.13, .14', mask: M24, gw: '192.168.10.1' },
+  { device: 'Partner-PC', iface: 'Fa0', ip: '192.168.30.11', mask: M24, gw: '192.168.30.1', note: 'sam@partner.local' },
+];
+const OFFICE_DNS: { name: string; type: DnsType; value: string }[] = [
+  { name: 'mail.shop.local', type: 'A', value: '192.168.10.10' },
+  { name: 'mail.partner.local', type: 'A', value: '192.168.30.10' },
+  { name: 'shop.local', type: 'MX', value: '10 mail.shop.local' },
+  { name: 'partner.local', type: 'MX', value: '10 mail.partner.local' },
+];
+const person = (name: string, domain: string) => {
+  const user = name.toLowerCase();
+  return { name, email: `${user}@${domain}`, incoming: `mail.${domain}`, outgoing: `mail.${domain}`, user, password: `${user}123` };
+};
+export function officeSpec(faults: Fault[] = []): ScenarioSpec {
+  const config: Record<string, string> = {
+    R1: `hostname R1
+interface g0/0
+ no shutdown
+interface g0/0.10
+ encapsulation dot1q 10
+ ip address 192.168.10.1 ${M24}
+interface g0/0.20
+ encapsulation dot1q 20
+ ip address 192.168.20.1 ${M24}
+interface g0/1
+ ip address 192.168.30.1 ${M24}
+ no shutdown
+exit
+ip dhcp excluded-address 192.168.10.1 192.168.10.20
+ip dhcp excluded-address 192.168.20.1 192.168.20.9
+ip dhcp pool DATA
+ network 192.168.10.0 ${M24}
+ default-router 192.168.10.1
+ dns-server 192.168.10.10
+ip dhcp pool VOICE
+ network 192.168.20.0 ${M24}
+ default-router 192.168.20.1
+ option 150 ip 192.168.20.1
+exit
+telephony-service
+ max-ephones 5
+ max-dn 5
+ ip source-address 192.168.20.1 port 2000
+ auto assign 1 to 5
+exit
+ephone-dn 1
+ number 101
+ name Asha
+ephone-dn 2
+ number 102
+ name Ravi
+exit`,
+    SW1: `hostname SW1
+vlan 10
+ name DATA
+vlan 20
+ name VOICE
+exit
+interface range fa0/1 - 3
+ switchport mode access
+ switchport access vlan 10
+interface range fa0/1 - 2
+ switchport voice vlan 20
+interface fa0/10
+ switchport mode access
+ switchport access vlan 10
+interface g0/1
+ switchport mode trunk
+exit`,
+    SW2: 'hostname SW2',
+  };
+  for (const f of faults) for (const [d, c] of Object.entries(f.config || {})) config[d] += '\n' + c;
+  return {
+    devices: [
+      at('Phone1', 'ipphone', 0, 2.7),
+      at('Phone2', 'ipphone', 1.2, 2.7),
+      at('PC1', 'pc', 0, 4),
+      at('PC2', 'pc', 1.2, 4),
+      at('Hub1', 'hub', 2.8, 2.7),
+      at('PC3', 'pc', 2.3, 4),
+      at('PC4', 'pc', 3.5, 4),
+      at('SW1', 'switch', 1.8, 1.5),
+      at('SRV1', 'server', 3.8, 1.5, 'Mail-Server'),
+      at('R1', 'router', 1.8, 0),
+      at('SW2', 'switch', 3.8, 0),
+      at('SRV2', 'server', 5.4, 0, 'Partner-Server'),
+      at('PC5', 'pc', 5.4, 1.4, 'Partner-PC'),
+    ],
+    links: [
+      ['Phone1', 'Switch', 'SW1', 'fa0/1'],
+      ['Phone2', 'Switch', 'SW1', 'fa0/2'],
+      ['PC1', 'fa0', 'Phone1', 'PC'],
+      ['PC2', 'fa0', 'Phone2', 'PC'],
+      ['Hub1', 'Port8', 'SW1', 'fa0/3'],
+      ['PC3', 'fa0', 'Hub1', 'Port1'],
+      ['PC4', 'fa0', 'Hub1', 'Port2'],
+      ['SRV1', 'fa0', 'SW1', 'fa0/10'],
+      ['SW1', 'g0/1', 'R1', 'g0/0'],
+      ['R1', 'g0/1', 'SW2', 'g0/1'],
+      ['SRV2', 'fa0', 'SW2', 'fa0/1'],
+      ['PC5', 'fa0', 'SW2', 'fa0/2'],
+    ],
+    config,
+    hosts: {
+      PC1: { dhcp: true },
+      PC2: { dhcp: true },
+      PC3: { ip: '192.168.10.13', gw: '192.168.10.1', dns: '192.168.10.10' },
+      PC4: { ip: '192.168.10.14', gw: '192.168.10.1', dns: '192.168.10.10' },
+      PC5: { ip: '192.168.30.11', gw: '192.168.30.1', dns: '192.168.10.10' },
+      SRV1: { ip: '192.168.10.10', gw: '192.168.10.1', dns: '192.168.10.10' },
+      SRV2: { ip: '192.168.30.10', gw: '192.168.30.1', dns: '192.168.10.10' },
+    },
+    servers: {
+      SRV1: {
+        dns: { enabled: true, records: (faults.find((f) => f.records)?.records ?? OFFICE_DNS).map((r) => ({ ...r })) },
+        mail: { enabled: true, domain: 'shop.local', users: [{ name: 'asha', password: 'asha123' }, { name: 'ravi', password: 'ravi123' }], boxes: {} },
+      },
+      SRV2: { mail: { enabled: true, domain: 'partner.local', users: [{ name: 'sam', password: 'sam123' }], boxes: {} } },
+    },
+    mail: { PC1: person('Asha', 'shop.local'), PC2: person('Ravi', 'shop.local'), PC5: person('Sam', 'partner.local') },
+    dhcp: ['PC1', 'PC2'],
+  };
+}
+export const OFFICE_CHECKS: Check[] = [
+  { kind: 'dhcp', device: 'PC1', label: 'PC1 gets an address from DHCP' },
+  { kind: 'dhcp', device: 'PC2', label: 'PC2 gets an address from DHCP' },
+  { kind: 'phone', device: 'Phone1' },
+  { kind: 'phone', device: 'Phone2' },
+  { kind: 'call', from: 'Phone1', number: '102', label: 'Asha (101) calls Ravi (102)' },
+  { kind: 'mail', from: 'PC1', to: 'PC2', label: 'Asha writes an e-mail to Ravi' },
+  { kind: 'mail', from: 'PC1', to: 'PC5', label: 'Asha writes an e-mail to Sam at the partner company' },
+  { kind: 'mail', from: 'PC5', to: 'PC1', label: 'Sam answers Asha' },
+  { kind: 'ping', from: 'PC3', to: '192.168.10.10', label: 'PC3 reaches the Mail-Server' },
+  { kind: 'ping', from: 'PC4', to: '192.168.10.1', label: 'PC4 reaches its gateway' },
+  { kind: 'cables', label: 'Every link runs without errors' },
+];
+
+export const FAULTS_OFFICE: Fault[] = [
+  {
+    id: 'voice-option150',
+    title: 'IP phones without a number',
+    category: 'IP phones',
+    level: 'Intermediate',
+    target: 'R1-voice-pool',
+    symptom: 'After a change on the DHCP server no phone shows a number. The PCs work, and the phones have an IP address.',
+    config: { R1: 'ip dhcp pool VOICE\n no option 150\nexit' },
+    hints: ['The phones have power, the right VLAN and an address. What is the next thing a phone needs to know? Click a phone and read its display.', 'Compare the two pools: `show running-config | section dhcp` on R1. Which line tells a phone where its call manager is?'],
+    wrong: 'The pool VOICE on R1 has no `option 150`.',
+    why: 'With DHCP option 150 a phone learns the address of the call manager. Without it the phone has an address and a gateway, but it does not know where to load its file and where to register. PCs do not need this option, so they work.',
+    fix: 'R1: `ip dhcp pool VOICE` → `option 150 ip 192.168.20.1`.',
+    verify: ['show running-config | section dhcp (R1)', 'show ephone (R1)', 'show telephony-service (R1)'],
+    solution: [{ device: 'R1', commands: 'ip dhcp pool VOICE\n option 150 ip 192.168.20.1' }],
+  },
+  {
+    id: 'voice-vlan',
+    title: 'Only one of two phones works',
+    category: 'IP phones',
+    level: 'Beginner',
+    target: 'SW1-fa0/2',
+    symptom: 'Asha has a new phone with the number 101. The phone of Ravi on the next port has no number, but the PC behind it works.',
+    config: { SW1: 'interface fa0/2\n no switchport voice vlan\nexit' },
+    hints: ['One phone works, so the call manager and its pool are fine. What is different between the two switch ports?', '`show interfaces fa0/1 switchport` and `show interfaces fa0/2 switchport` on SW1. Which address does the phone have? (`show ip dhcp binding` on R1)'],
+    wrong: 'SW1 Fa0/2 has no `switchport voice vlan 20`.',
+    why: 'The switch tells a phone its voice VLAN with CDP. Without the line the phone sends its frames untagged, so it lands in the data VLAN 10 and gets an address from the pool DATA. This pool has no option 150. The PC uses VLAN 10 anyway, so it works.',
+    fix: 'SW1: `interface fa0/2` → `switchport voice vlan 20`.',
+    verify: ['show interfaces fa0/2 switchport (SW1)', 'show ip dhcp binding (R1)', 'show ephone (R1)'],
+    solution: [{ device: 'SW1', commands: 'interface fa0/2\n switchport voice vlan 20' }],
+  },
+  {
+    id: 'mail-mx',
+    title: 'E-mails to the partner company come back',
+    category: 'E-mail',
+    level: 'Intermediate',
+    target: 'DNS-mx',
+    symptom: 'Asha and Ravi can write to each other. Every e-mail to sam@partner.local comes back with error 550. The Partner-Server answers to ping.',
+    records: OFFICE_DNS.map((r) => (r.name === 'partner.local' ? { ...r, value: '10 mail.shop.local' } : r)),
+    hints: ['Read the whole error message in the e-mail program of PC1: which server refuses the mail?', 'How does a mail server find the server of another domain? `nslookup -type=mx partner.local` and `nslookup -type=mx shop.local` on PC1.'],
+    wrong: 'The MX record of partner.local points to `mail.shop.local`, the own server.',
+    why: 'The MX record says which server takes the mail for a domain. The Mail-Server asks for the MX of partner.local, gets its own name and delivers the mail to itself. It only knows users of shop.local and refuses the mail with 550. Ping cannot show this, because the network is fine.',
+    fix: 'Mail-Server → Services → DNS: delete the wrong MX record and add **MX** partner.local → `10 mail.partner.local`.',
+    verify: ['nslookup -type=mx partner.local (PC1)', 'nslookup mail.partner.local (PC1)', 'telnet mail.partner.local 25 (PC1)'],
+    solution: [],
+    solveHosts: (t) => {
+      t.devices.SRV1.services!.dns.records = OFFICE_DNS.map((r) => ({ ...r }));
+      t.rev++;
+    },
+  },
+  {
+    id: 'hub-duplex',
+    title: 'The slow corner of the office',
+    category: 'Switching',
+    level: 'Intermediate',
+    target: 'SW1-fa0/3',
+    symptom: 'PC3 and PC4 are connected to an old hub. Ping works, but copying a file takes for ever. All other PCs are fast.',
+    config: { SW1: 'interface fa0/3\n speed 100\n duplex full\nexit' },
+    hints: ['Ping is small and sends one packet at a time, so it hides this fault. Look at the counters: `show interfaces fa0/3` on SW1.', 'A hub cannot use full duplex. What does the switch port use? (`show interfaces status`: "full" without "a-" was set by hand)'],
+    wrong: 'SW1 Fa0/3 is set to `duplex full`, but a hub works only with half duplex.',
+    why: 'The switch sends whenever it wants, because in full duplex there are no collisions. The hub side still has collisions, so frames are destroyed: CRC errors on one side, late collisions on the other side. TCP sends everything again, and big files become very slow.',
+    fix: 'SW1: `interface fa0/3` → `speed auto`, `duplex auto`. Better: replace the hub by a switch.',
+    verify: ['show interfaces fa0/3 (SW1)', 'show interfaces status (SW1)'],
+    solution: [{ device: 'SW1', commands: 'interface fa0/3\n speed auto\n duplex auto' }],
+  },
+];
+
+/** the networks of the tickets: the first one is also used for random tickets */
+const FAMILIES: { list: Fault[]; spec: (f?: Fault[]) => ScenarioSpec; checks: Check[]; task: string; diagram?: string; ips?: TroubleProblem['ips'] }[] = [
+  { list: FAULTS, spec: branchSpec, checks: BRANCH_CHECKS, task: 'All branch services must work again.' },
+  { list: FAULTS6, spec: v6Spec, checks: V6_CHECKS, task: 'IPv6 must work between both LANs.', diagram: V6_DIAGRAM, ips: V6_IPS },
+  { list: FAULTS_OFFICE, spec: officeSpec, checks: OFFICE_CHECKS, task: 'Phones, e-mail and all PCs must work.', diagram: OFFICE_DIAGRAM, ips: OFFICE_IPS },
+];
+
 const faultById = (id: string) => FAULTS.find((f) => f.id === id);
 
 function makeProblem(id: string, num: number, faults: Fault[]): TroubleProblem & { faults: Fault[]; solution: Fault['solution']; solveHosts: (t: Topology) => void } {
   const one = faults.length === 1;
   const f0 = faults[0];
   const lvl: Level = one ? f0.level : 'Advanced';
-  const v6 = FAULTS6.includes(f0);
+  const net = FAMILIES.find((x) => x.list.includes(f0))!;
   return {
     id,
     num,
@@ -651,11 +884,11 @@ function makeProblem(id: string, num: number, faults: Fault[]): TroubleProblem &
     level: lvl,
     symptom: one ? f0.symptom : faults.map((f) => `• ${f.symptom}`).join('\n'),
     task: one
-      ? `Find the fault using show commands and the Packet Flow, fix it, then press "Check my work". ${v6 ? 'IPv6 must work between both LANs.' : 'All branch services must work again.'}`
+      ? `Find the fault using show commands and the Packet Flow, fix it, then press "Check my work". ${net.task}`
       : `This network has ${faults.length} unrelated faults. Find and fix all of them, then press "Check my work".`,
-    spec: v6 ? v6Spec(faults) : branchSpec(faults),
-    checks: v6 ? V6_CHECKS : BRANCH_CHECKS,
-    ...(v6 ? { diagram: V6_DIAGRAM, ips: V6_IPS } : {}),
+    spec: net.spec(faults),
+    checks: net.checks,
+    ...(net.diagram ? { diagram: net.diagram, ips: net.ips } : {}),
     hints: faults.flatMap((f) => f.hints),
     wrong: faults.map((f) => f.wrong).join('\n\n'),
     why: faults.map((f) => f.why).join('\n\n'),
@@ -669,7 +902,7 @@ function makeProblem(id: string, num: number, faults: Fault[]): TroubleProblem &
 
 export type TroubleItem = ReturnType<typeof makeProblem>;
 
-export const TROUBLE: TroubleItem[] = [...FAULTS, ...FAULTS6].map((f, i) => makeProblem(`tr-${f.id}`, i + 1, [f]));
+export const TROUBLE: TroubleItem[] = FAMILIES.flatMap((x) => x.list).map((f, i) => makeProblem(`tr-${f.id}`, i + 1, [f]));
 
 /** Random ticket with 1-3 faults that touch different things. id encodes the faults so it can be reopened. */
 export function randomTrouble(count = 2): TroubleItem {

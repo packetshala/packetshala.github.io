@@ -22,7 +22,7 @@ export function registerVoice(cmd: Reg) {
     pool(c).tftp = str(a, 'a');
     bump(c);
   });
-  cmd('dhcp', 'no option 150', (c) => {
+  cmd('dhcp', 'no option 150 [ip] [<ip:a>] [<ip:b>]', (c) => {
     delete pool(c).tftp;
     bump(c);
   });
@@ -45,14 +45,14 @@ export function registerVoice(cmd: Reg) {
     }, { approx });
   T('max-ephones <num:n:1-144>', (t, a) => (t.maxPhones = Number(a.n)));
   T('max-dn <num:n:1-500>', (t, a) => (t.maxDn = Number(a.n)));
-  T('no max-ephones', (t) => (t.maxPhones = 0));
-  T('no max-dn', (t) => (t.maxDn = 0));
+  T('no max-ephones [<num:n:1-262>]', (t) => (t.maxPhones = 0));
+  T('no max-dn [<num:n:1-500>]', (t) => (t.maxDn = 0));
   T('ip source-address <ip:ip> [port] [<num:p:2000-9999>]', (t, a, c) => {
     t.source = str(a, 'ip');
     t.port = a.p !== undefined ? Number(a.p) : 2000;
     if (!c.d.interfaces.some((i) => i.ip === t.source)) c.out.push(`% Warning: ${t.source} is not an address of an interface of ${c.d.name}`);
   });
-  T('no ip source-address', (t) => {
+  T('no ip source-address [<ip:ip>] [port] [<num:p:2000-9999>]', (t) => {
     delete t.source;
     delete t.port;
   });
@@ -103,9 +103,9 @@ export function registerVoice(cmd: Reg) {
     if (other) return void c.out.push(`% Number ${n} is already used by ephone-dn ${other.id}`);
     d.number = n;
   });
-  D('no number', (d) => delete d.number);
+  D('no number [<word:n>]', (d) => delete d.number);
   D('name <rest:n>', (d, a) => (d.name = str(a, 'n')));
-  D('no name', (d) => delete d.name);
+  D('no name [<rest:n>]', (d) => delete d.name);
   D('label <rest:n>', () => {}, true);
   D('description <rest:n>', () => {}, true);
   D('preference <num:n:0-10>', () => {}, true);
@@ -137,9 +137,9 @@ export function registerVoice(cmd: Reg) {
     if (other) return void c.out.push(`% This MAC address is already used by ephone ${other.id}`);
     p.mac = str(a, 'm');
   });
-  E('no mac-address', (p) => delete p.mac);
+  E('no mac-address [<word:m>]', (p) => delete p.mac);
   E('type <word:t>', (p, a) => (p.type = str(a, 't').toUpperCase()));
-  E('no type', (p) => delete p.type);
+  E('no type [<word:t>]', (p) => delete p.type);
   E('button <rest:b>', (p, a, c) => {
     const list: [number, number][] = [];
     for (const x of str(a, 'b').split(/\s+/)) {
@@ -179,13 +179,13 @@ export function registerVoice(cmd: Reg) {
       bump(c);
     }, { approx });
   P('destination-pattern <word:p>', (p, a) => (p.pattern = str(a, 'p')));
-  P('no destination-pattern', (p) => delete p.pattern);
+  P('no destination-pattern [<word:p>]', (p) => delete p.pattern);
   P('session target <word:t>', (p, a, c) => {
     const m = /^ipv4:(\d+\.\d+\.\d+\.\d+)$/i.exec(str(a, 't'));
     if (!m) return void c.out.push('% Use the address of the other router: session target ipv4:10.0.0.2');
     p.target = m[1];
   });
-  P('no session target', (p) => delete p.target);
+  P('no session target [<word:t>]', (p) => delete p.target);
   P('session protocol {sipv2|cisco}:s', () => {}, true);
   P('codec <word:x>', () => {}, true);
   P('description <rest:n>', () => {}, true);

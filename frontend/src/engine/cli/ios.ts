@@ -117,7 +117,10 @@ cmd(EXEC, 'traceroute ipv6 <word:host>', (c, a) => doTrace(c, str(a, 'host')));
 cmd(EXEC, 'traceroute <word:host>', (c, a) => doTrace(c, str(a, 'host')));
 cmd(EXEC, 'ssh -l <word:user> <word:host>', (c, a) => c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')));
 cmd(EXEC, 'ssh -v 2 -l <word:user> <word:host>', (c, a) => c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')));
-cmd(EXEC, 'telnet <word:host>', (c, a) => c.s.openVty(str(a, 'host'), 'telnet'));
+cmd(EXEC, 'telnet <word:host> [<num:port:1-65535>]', (c, a) => {
+  if (a.port === undefined || Number(a.port) === 23) return c.s.openVty(str(a, 'host'), 'telnet');
+  c.out.push(c.s.telnetPort(str(a, 'host'), Number(a.port), 'ios'));
+});
 
 cmd('priv', '{copy} running-config startup-config', (c) => {
   c.s.ask('Destination filename [startup-config]? ', false, () => {
@@ -1055,7 +1058,7 @@ cmd(IFM, 'switchport voice vlan <num:v:1-4094>', (c, a) => {
   ensureVlan(c, Number(a.v));
   swSet(c, (i) => (i.voiceVlan = Number(a.v)));
 }, { devs: SW });
-cmd(IFM, 'no switchport voice vlan', (c) => swSet(c, (i) => (i.voiceVlan = undefined)), { devs: SW });
+cmd(IFM, 'no switchport voice vlan [<num:v:1-4094>]', (c) => swSet(c, (i) => (i.voiceVlan = undefined)), { devs: SW });
 cmd(IFM, 'switchport trunk native vlan <num:v:1-4094>', (c, a) => swSet(c, (i) => (i.nativeVlan = Number(a.v))), { devs: SW });
 cmd(IFM, 'no switchport trunk native vlan', (c) => swSet(c, (i) => (i.nativeVlan = 1)), { devs: SW });
 cmd(IFM, 'switchport trunk encapsulation {dot1q|isl|negotiate}:e', (c, a) => {

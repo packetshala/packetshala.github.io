@@ -27,6 +27,10 @@ export const MODES = {
   cryptomap: 'Crypto map config (config-crypto-map)#',
   acl6: 'IPv6 ACL config (config-ipv6-acl)#',
   dhcp6: 'DHCPv6 pool config (config-dhcpv6)#',
+  telephony: 'Telephony-service config (config-telephony)#',
+  ephonedn: 'Ephone-dn config (config-ephone-dn)#',
+  ephone: 'Ephone config (config-ephone)#',
+  dialpeer: 'Dial-peer config (config-dial-peer)#',
 } as const;
 
 type M = keyof typeof MODES;
@@ -43,7 +47,7 @@ const c = (category: string, cmd: string, mode: M, purpose: string, syntax: stri
   approx,
 });
 
-export const CATEGORIES = ['Basics', 'Interfaces', 'Switching', 'STP & EtherChannel', 'Routing', 'OSPF', 'EIGRP', 'RIP', 'BGP', 'VPN', 'IPv6', 'IP Services', 'NAT', 'Security', 'ACL', 'Verification', 'Management'];
+export const CATEGORIES = ['Basics', 'Interfaces', 'Switching', 'STP & EtherChannel', 'Routing', 'OSPF', 'EIGRP', 'RIP', 'BGP', 'VPN', 'IP phones', 'IPv6', 'IP Services', 'NAT', 'Security', 'ACL', 'Verification', 'Management'];
 
 export const COMMAND_REF = [
   // ---------------- Basics
@@ -187,6 +191,28 @@ export const COMMAND_REF = [
   c('VPN', 'show crypto isakmp sa', 'priv', 'Phase 1. QM_IDLE is good. PacketShala adds the reason when the VPN does not come up.', 'show crypto isakmp sa', 'show crypto isakmp sa', ['show crypto ipsec sa']),
   c('VPN', 'show crypto ipsec sa', 'priv', 'Phase 2 with counters for encrypted and decrypted packets.', 'show crypto ipsec sa', 'show crypto ipsec sa', ['show crypto isakmp sa', 'clear crypto sa']),
   c('VPN', 'clear crypto sa', 'priv', 'Delete the IPsec connections, so that the next packet builds them again.', 'clear crypto sa', 'clear crypto sa', ['show crypto ipsec sa']),
+
+  // ---- IP phones (router as call manager)
+  c('IP phones', 'switchport voice vlan', 'if', 'VLAN for the frames of an IP phone. The PC behind the phone stays in the access VLAN.', 'switchport voice vlan <vlan>', 'switchport voice vlan 20', ['switchport access vlan', 'option 150 ip']),
+  c('IP phones', 'option 150 ip', 'dhcp', 'Tells IP phones the address of the call manager (TFTP server).', 'option 150 ip <ip>', 'option 150 ip 192.168.20.1', ['ip dhcp pool', 'telephony-service']),
+  c('IP phones', 'telephony-service', 'config', 'Makes the router a call manager for IP phones (Call Manager Express).', 'telephony-service', 'telephony-service', ['ip source-address', 'ephone-dn']),
+  c('IP phones', 'max-ephones', 'telephony', 'How many phones may register. The default is 0.', 'max-ephones <number>', 'max-ephones 5', ['max-dn']),
+  c('IP phones', 'max-dn', 'telephony', 'How many lines (ephone-dn) can be created. The default is 0.', 'max-dn <number>', 'max-dn 5', ['max-ephones', 'ephone-dn']),
+  c('IP phones', 'ip source-address', 'telephony', 'Address and port at which the router accepts phones. It must be an own address.', 'ip source-address <ip> [port <port>]', 'ip source-address 192.168.20.1 port 2000', ['telephony-service', 'option 150 ip']),
+  c('IP phones', 'auto assign', 'telephony', 'New phones get the next free ephone-dn by themselves.', 'auto assign <first> to <last>', 'auto assign 1 to 5', ['ephone-dn', 'ephone']),
+  c('IP phones', 'ephone-dn', 'config', 'A telephone line. Needs a big enough max-dn.', 'ephone-dn <number> [dual-line]', 'telephony-service\n max-dn 5\nephone-dn 1\n number 101\n name Asha', ['number', 'button']),
+  c('IP phones', 'number', 'ephonedn', 'Telephone number of the line.', 'number <digits>', 'number 101', ['ephone-dn', 'name (ephone-dn)']),
+  c('IP phones', 'name (ephone-dn)', 'ephonedn', 'Name on the display of the other phone.', 'name <text>', 'name Asha', ['number']),
+  c('IP phones', 'ephone', 'config', 'Settings of one phone. Auto assign writes them by itself.', 'ephone <number>', 'telephony-service\n max-ephones 5\nephone 1', ['mac-address (ephone)', 'button']),
+  c('IP phones', 'mac-address (ephone)', 'ephone', 'Which phone it is. The address is on the back of the phone and in its window.', 'mac-address <H.H.H>', 'mac-address 0011.2233.4455', ['ephone', 'button']),
+  c('IP phones', 'button', 'ephone', 'Puts a line (ephone-dn) on a button of the phone.', 'button <button>:<ephone-dn>', 'button 1:1', ['ephone-dn', 'mac-address (ephone)']),
+  c('IP phones', 'dial-peer voice', 'config', 'Route for telephone numbers behind another router.', 'dial-peer voice <number> voip', 'dial-peer voice 2 voip\n destination-pattern 2..\n session target ipv4:192.168.30.1', ['destination-pattern', 'session target']),
+  c('IP phones', 'destination-pattern', 'dialpeer', 'Which numbers. A dot is one digit, T is any number of digits.', 'destination-pattern <pattern>', 'destination-pattern 2..', ['session target', 'dial-peer voice']),
+  c('IP phones', 'session target', 'dialpeer', 'Address of the other call manager.', 'session target ipv4:<ip>', 'session target ipv4:192.168.30.1', ['destination-pattern']),
+  c('IP phones', 'show ephone', 'priv', 'Registered phones with MAC address, IP address and number.', 'show ephone [registered]', 'show ephone', ['show telephony-service', 'show ephone-dn']),
+  c('IP phones', 'show telephony-service', 'priv', 'Settings of the call manager.', 'show telephony-service', 'show telephony-service', ['show ephone']),
+  c('IP phones', 'show ephone-dn', 'priv', 'Lines and their state.', 'show ephone-dn', 'show ephone-dn', ['show ephone']),
+  c('IP phones', 'show dial-peer voice summary', 'priv', 'Number patterns and their targets.', 'show dial-peer voice summary', 'show dial-peer voice summary', ['dial-peer voice']),
   c('BGP', 'router bgp', 'config', 'Start BGP with the own AS number.', 'router bgp <as-number>', 'router bgp 65001', ['neighbor remote-as']),
   c('BGP', 'neighbor remote-as', 'bgp', 'A BGP neighbour and its AS. The same AS = iBGP, another AS = eBGP.', 'neighbor <ip> remote-as <as>', 'neighbor 203.0.113.1 remote-as 100', ['show ip bgp summary']),
   c('BGP', 'network (BGP)', 'bgp', 'Advertise a network. Exactly this network and mask must be in the routing table.', 'network <network> mask <mask>', 'network 198.51.100.0 mask 255.255.255.0', ['show ip bgp']),
@@ -316,7 +342,7 @@ export const COMMAND_REF = [
   c('Verification', 'show logging', 'priv', 'Messages of the device: links, neighbours, errors.', 'show logging', 'show logging', ['logging host']),
   // ---------------- Management
   c('Management', 'ssh -l', 'priv', 'Open an SSH session to another device.', 'ssh -l <user> <ip>', 'ssh -l admin 192.168.1.1', ['crypto key generate rsa']),
-  c('Management', 'telnet', 'priv', 'Open an (insecure) Telnet session.', 'telnet <ip>', 'telnet 192.168.1.1', ['ssh -l']),
+  c('Management', 'telnet', 'priv', 'Open an (insecure) Telnet session. With a port number it tests if a TCP service answers, for example 80 or 25.', 'telnet <ip> [port]', 'telnet 192.168.1.1', ['ssh -l']),
   c('Management', 'copy running-config scp:', 'priv', 'Copy the configuration to a server over SSH (login and encryption). Also works with sftp:, ftp: and tftp:.', 'copy running-config {scp:|sftp:|ftp:|tftp:}[//<user>@<ip>/<file>]', 'copy running-config scp:', ['ip scp server enable', 'configure replace']),
   c('Management', 'ip scp server enable', 'config', 'Let an admin copy files from and to this router with SCP (needs SSH and a privilege 15 user).', 'ip scp server enable', 'ip scp server enable', ['copy running-config scp:', 'crypto key generate rsa']),
   c('Management', 'dir', 'priv', 'Files in flash memory.', 'dir [flash:]', 'dir', ['more', 'copy running-config flash:']),

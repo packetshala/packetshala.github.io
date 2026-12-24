@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildScenario, applyConfig, cloneTopology } from '../../engine/scenario';
 import { runChecks } from '../../engine/checks';
-import { branchSpec, BRANCH_CHECKS, FAULTS, TROUBLE, troubleById } from '../trouble';
+import { branchSpec, BRANCH_CHECKS, FAULTS, OFFICE_CHECKS, officeSpec, TROUBLE, troubleById, V6_CHECKS, v6Spec } from '../trouble';
 import type { TroubleItem } from '../trouble';
 
 function solveAndCheck(p: TroubleItem) {
@@ -19,12 +19,17 @@ function solveAndCheck(p: TroubleItem) {
 }
 
 describe('troubleshooting', () => {
-  it('base branch network works', () => {
-    const { topo, errors } = buildScenario(branchSpec());
-    expect(errors).toEqual([]);
-    const failed = runChecks(topo, BRANCH_CHECKS).filter((r) => !r.pass);
-    expect(failed, JSON.stringify(failed)).toEqual([]);
-  });
+  for (const [name, spec, checks] of [
+    ['branch', branchSpec(), BRANCH_CHECKS],
+    ['IPv6', v6Spec(), V6_CHECKS],
+    ['office', officeSpec(), OFFICE_CHECKS],
+  ] as const)
+    it(`the ${name} network works without a fault`, () => {
+      const { topo, errors } = buildScenario(spec);
+      expect(errors).toEqual([]);
+      const failed = runChecks(topo, checks).filter((r) => !r.pass);
+      expect(failed, JSON.stringify(failed)).toEqual([]);
+    });
   for (const p of TROUBLE) it(p.id, () => solveAndCheck(p));
   it('every pair of compatible faults is solvable', () => {
     for (let i = 0; i < FAULTS.length; i++)

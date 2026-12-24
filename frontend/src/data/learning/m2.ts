@@ -58,14 +58,14 @@ interface fa0/5
  switchport access vlan 10
 \`\`\`
 - \`switchport mode access\` disables DTP trunk negotiation (more secure).
-- A **voice VLAN** lets an IP phone tag voice traffic while the PC behind it uses the access VLAN: \`switchport voice vlan 150\`.
+- A **voice VLAN** lets an IP phone tag voice traffic while the PC behind it uses the access VLAN: \`switchport voice vlan 150\`. The port stays an access port. The phone learns the VLAN from the switch with **CDP** (or LLDP-MED) and tags only its own frames. \`show interfaces fa0/5 switchport\` shows both VLANs.
 - Use \`interface range fa0/1 - 12\` to configure many ports at once.`,
       hi: `**Access port** sirf **ek VLAN** ka hota hai aur **untagged** frames bhejta hai. PC, printer, server isi par lagte hain.
 
 Commands: \`switchport mode access\` aur \`switchport access vlan 10\`.
 
 - Mode access likhne se DTP band ho jaata hai (secure).
-- IP phone ke liye \`switchport voice vlan\`.
+- IP phone ke liye \`switchport voice vlan\`: phone apna traffic tag karta hai, uske peeche laga PC untagged rehta hai. Port access port hi rehta hai.
 - Kai ports ek saath: \`interface range fa0/1 - 12\`.`,
       example: 'Fa0/1-10 for Sales: interface range fa0/1 - 10 / switchport mode access / switchport access vlan 10.',
       commands: [
@@ -80,7 +80,7 @@ Commands: \`switchport mode access\` aur \`switchport access vlan 10\`.
         { q: 'Which command shows the operational mode and access VLAN of Fa0/3?', o: ['show vlan', 'show interfaces fa0/3 switchport', 'show ip interface brief', 'show cdp neighbors'], a: 1, e: '"show interfaces x switchport" shows both.' },
       ],
       exercise: 'Use interface range to put Fa0/1-12 in VLAN 10 and Fa0/13-24 in VLAN 20, then check "show vlan brief".',
-      labs: ['lab-12'],
+      labs: ['lab-12', 'lab-60'],
     },
     {
       id: 'm2-trunk',
@@ -461,7 +461,8 @@ AP ka switch port us VLAN ko carry kare (multiple SSID = trunk), aur har VLAN me
       quiz: [
         { q: 'Which security mode uses a RADIUS server for per-user authentication?', o: ['WPA2-Personal', 'WPA2-Enterprise', 'Open', 'WEP'], a: 1, e: 'Enterprise uses 802.1X/EAP with RADIUS.' },
       ],
-      exercise: 'Build the Guest Wi-Fi scenario from Office Network Labs and connect one laptop to each SSID.',
+      exercise: 'Do Lab 63: staff and guests on one access point. Then build the Guest Wi-Fi scenario from Office Network Labs and connect one laptop to each SSID.',
+      labs: ['lab-63'],
     },
   ],
 };

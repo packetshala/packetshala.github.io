@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Play, Shuffle, CheckCircle2, Circle } from 'lucide-react';
-import { TROUBLE, BRANCH_DIAGRAM, FAULTS, TROUBLE_HELP, V6_DIAGRAM } from '../data/trouble';
+import { TROUBLE, BRANCH_DIAGRAM, FAULTS, FAULTS6, OFFICE_DIAGRAM, TROUBLE_HELP, V6_DIAGRAM } from '../data/trouble';
 import { useApp } from '../lib/store';
 import { startMission } from '../lib/missions';
 import { Badge, Button, Card, Code, Md, PageHeader } from '../components/ui';
@@ -58,9 +58,13 @@ export function TroublePage() {
             <Code>{BRANCH_DIAGRAM}</Code>
             <p className="mt-2 text-xs text-muted">The working design: VLAN 10/20 with router-on-a-stick and DHCP on R1, OSPF to R2, server LAN, PAT to the Internet. Each ticket breaks something different.</p>
           </Card>
-          <Card title={`The IPv6 network (tickets ${FAULTS.length + 1} to ${TROUBLE.length})`}>
+          <Card title={`The IPv6 network (tickets ${FAULTS.length + 1} to ${FAULTS.length + FAULTS6.length})`}>
             <Code>{V6_DIAGRAM}</Code>
             <p className="mt-2 text-xs text-muted">The working design: IPv6 only, SLAAC on LAN 1 and one static route on each router.</p>
+          </Card>
+          <Card title={`The office network (tickets ${FAULTS.length + FAULTS6.length + 1} to ${TROUBLE.length})`}>
+            <Code>{OFFICE_DIAGRAM}</Code>
+            <p className="mt-2 text-xs text-muted">The working design: PCs behind IP phones, R1 as call manager, two companies with an e-mail server each, and an old hub.</p>
           </Card>
         </div>
       </div>

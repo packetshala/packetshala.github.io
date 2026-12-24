@@ -122,7 +122,7 @@ Fun fact: the PacketShala Windows app itself has a REST API - its window uses GE
 Status codes: 200 OK, 201 Created, 400 galat request, 401 login nahi, 403 permission nahi, 404 nahi mila, 500 server error.
 
 PacketShala ka Windows app khud REST API use karta hai (/api/notes, /api/projects).`,
-      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.2.0", ...} - open it in your browser while the PacketShala Windows app runs (the browser version has no server).',
+      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.3.0", ...} - open it in your browser while the PacketShala Windows app runs (the browser version has no server).',
       mistakes: ['Using GET to change data.', 'Confusing 401 (not authenticated) and 403 (not allowed).'],
       quiz: [
         { q: 'Which HTTP method creates a new resource?', o: ['GET', 'POST', 'DELETE', 'HEAD'], a: 1, e: 'POST = Create.' },

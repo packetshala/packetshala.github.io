@@ -22,6 +22,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useSim, useApp } from '../../lib/store';
 import { getState } from '../../engine/compute';
+import { phoneRegs } from '../../engine/telephony';
 import { shortIfName, isIosDevice } from '../../engine/devices';
 import type { CableType, CanvasNote, Device, DeviceType, Link, Topology } from '../../engine/types';
 import { DeviceIcon } from '../DeviceIcon';
@@ -49,7 +50,7 @@ const NO_OFF = { dx: 0, dy: 0 };
 const MAP_MIN = 100;
 const MAP_MAX = 420;
 
-export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean; off?: boolean }, 'device'>;
+export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean; off?: boolean; tel?: { num?: string; call?: 'calling' | 'ringing' | 'talking' } }, 'device'>;
 export type NoteNode = Node<{ note: CanvasNote }, 'note'>;
 type AnyNode = DevNode | NoteNode | ShapeNode;
 export type LinkEdge = Edge<
@@ -78,7 +79,7 @@ export type LinkEdge = Edge<
 // ---------------------------------------------------------------------------
 const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<DevNode>) {
   const portLit = usePortHover((st) => !!st.k && st.k.startsWith(`${id}|`));
-  const { dev, ips, showIps, connecting, off } = data;
+  const { dev, ips, showIps, connecting, off, tel } = data;
   const [hover, setHover] = useState<DOMRect | null>(null);
   const [editing, setEditing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -135,6 +136,11 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
           <DeviceIcon type={dev.type} size={46} />
         </div>
         {off && <span className="absolute top-0 right-0 rounded bg-bad px-1 text-[9px] font-bold whitespace-nowrap text-white">{dev.hw?.off ? 'OFF' : 'NO POWER'}</span>}
+        {!off && tel?.call && (
+          <span className={cx('absolute -top-1 right-0 rounded px-1 text-[9px] font-bold whitespace-nowrap text-white', tel.call === 'talking' ? 'bg-ok' : 'animate-pulse bg-[#b45309]')}>
+            {tel.call === 'ringing' ? 'RINGING' : tel.call === 'calling' ? 'CALLING' : 'IN CALL'}
+          </span>
+        )}
       </div>
       {editing ? (
         <RenameBox dev={dev} onDone={() => setEditing(false)} />
@@ -151,8 +157,9 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
           {dev.name}
         </div>
       )}
-      {showIps && ips.length > 0 && (
+      {showIps && (ips.length > 0 || tel?.num) && (
         <div className="mt-px flex flex-col items-center rounded bg-panel px-1">
+          {tel?.num && <div className="font-mono text-[10.5px] leading-tight font-bold whitespace-nowrap text-accent">Tel. {tel.num}</div>}
           {ips.slice(0, 3).map((ip) => (
             <div key={ip} className="font-mono text-[10.5px] leading-tight whitespace-nowrap text-muted">
               {ip}
@@ -688,12 +695,13 @@ export function buildFlow(
       addr.set(l.id, v);
     }
   }
+  const regs = Object.values(topo.devices).some((d) => d.type === 'ipphone') ? phoneRegs(topo) : undefined;
   const nodes: AnyNode[] = Object.values(topo.devices).map((d) => ({
     id: d.id,
     type: 'device',
     position: { x: d.x, y: d.y },
     selected: d.id === opts.selected,
-    data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting, off: st.off.has(d.id) },
+    data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting, off: st.off.has(d.id), ...(d.type === 'ipphone' ? { tel: { num: regs?.get(d.id)?.number, call: d.runtime.call?.state } } : {}) },
   }));
   // drawings lie behind everything; only their outline and text take the mouse
   nodes.unshift(...(topo.shapes || []).map((s): ShapeNode => ({ id: s.id, type: 'shape', position: { x: s.x, y: s.y }, width: s.w, height: s.h, zIndex: -2, connectable: false, style: { pointerEvents: 'none' }, data: { shape: s, locked: opts.exam } })));

@@ -23,7 +23,7 @@ const HELP = `Available commands (PacketShala simulated host):
   arp -a                   Show the ARP cache
   arp -d                   Clear the ARP cache
   ssh -l <user> <host>     Open an SSH session to a router/switch
-  telnet <host>            Open a Telnet session
+  telnet <host> [port]     Open a Telnet session, or test a TCP port
   hostname                 Show this computer's name
   cls                      Clear the screen`;
 
@@ -244,7 +244,11 @@ function run(s: Session, line: string, out: string[]): string | void {
       return;
     }
     case 'telnet': {
-      if (!args[1]) return void out.push('Usage: telnet <ip-address>');
+      if (!args[1]) return void out.push('Usage: telnet <ip-address> [port]');
+      if (args[2] && args[2] !== '23') {
+        if (!(Number(args[2]) > 0 && Number(args[2]) < 65536)) return void out.push('Usage: telnet <ip-address> [port]');
+        return void out.push(s.telnetPort(args[1], Number(args[2]), 'win'));
+      }
       s.openVty(args[1], 'telnet');
       return;
     }
