@@ -38,14 +38,14 @@ export function MailTab({ dev }: { dev: Device }) {
   const send = () => {
     const r = sendMail(topo, dev.id, draft);
     touch();
-    setSim({ title: `E-mail from ${dev.name} to ${draft.to}`, steps: r.steps, ok: r.ok });
+    setSim({ title: `E-mail from ${dev.name} to ${draft.to}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The mail server has it.' : r.reason });
     setMsg({ ok: r.ok, text: r.ok ? `Sent${r.via && r.via.length > 1 ? ` (${r.via.join(' → ')})` : ''}. It waits on the server until the other person receives it.` : r.reason! });
     if (r.ok) setDraft({ to: '', subject: '', body: '' });
   };
   const receive = () => {
     const r = fetchMail(topo, dev.id);
     touch();
-    setSim({ title: `Receive e-mail on ${dev.name}`, steps: r.steps, ok: r.ok });
+    setSim({ title: `Receive e-mail on ${dev.name}`, steps: r.steps, ok: r.ok, note: r.reason });
     setMsg({ ok: r.ok, text: r.ok ? (r.count ? `${r.count} new ${r.count === 1 ? 'message' : 'messages'}` : 'No new messages') : r.reason! });
   };
   const reply = (m: MailMsg) => {

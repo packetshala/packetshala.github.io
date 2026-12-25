@@ -35,7 +35,7 @@ export function HostConfig({ dev }: { dev: Device }) {
   };
   const renew = () => {
     const r = dhcpRenew(topo, dev.id);
-    setSim({ title: `DHCP on ${dev.name}`, steps: r.steps, ok: r.ok });
+    setSim({ title: `DHCP on ${dev.name}`, steps: r.steps, ok: r.ok, note: r.message.split('\n')[r.ok ? 1 : 0] });
     setMsg({ ok: r.ok, text: r.message });
     setGw(dev.host?.gateway || '');
     setDns(dev.host?.dns || '');

@@ -365,7 +365,7 @@ Frame mein: Destination MAC, Source MAC, (VLAN tag), Type (0x0800 = IPv4), Data 
 - Pehle 24 bit = **OUI** (company), baaki 24 = device ka.
 - Broadcast MAC = \`FFFF.FFFF.FFFF\`.
 - MAC sirf **local LAN** mein kaam aata hai. Router packet aage bhejte waqt **MAC badal deta hai**, lekin IP same rehta hai.`,
-      example: 'PC1 -> R1 -> PC2: on the first LAN the frame is PC1-MAC -> R1-G0/0-MAC; on the second LAN it is R1-G0/1-MAC -> PC2-MAC. Source/destination IPs never change. See this in the Packet Flow panel.',
+      example: 'PC1 -> R1 -> PC2: on the first LAN the frame is PC1-MAC -> R1-G0/0-MAC; on the second LAN it is R1-G0/1-MAC -> PC2-MAC. Source/destination IPs never change. See this in the **Packet flow** panel: every value that a device changes is shown as old → new.',
       commands: [
         ['show interfaces g0/0 | include address', 'Show an interface MAC (BIA)'],
         ['show mac address-table', 'MACs learned by a switch'],

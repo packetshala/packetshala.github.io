@@ -1,6 +1,8 @@
 // Windows-style command prompt for simulated end hosts.
+import type { SimStep } from '../types';
 import type { Session } from './session';
 import { CliError } from './session';
+import { pingView, traceView } from '../flow';
 import { ping, traceroute } from '../sim';
 import { dhcpRelease, dhcpRenew, dnsResolve, dnsResolve6 } from '../services';
 import { isIp, isValidMask, macToWindows, sameSubnet } from '../ip';
@@ -97,7 +99,7 @@ function run(s: Session, line: string, out: string[]): string | void {
         }
         const r = dhcpRenew(s.topo, d.id);
         out.push(r.message);
-        s.lastSim = { title: `DHCP on ${d.name}`, steps: r.steps, ok: r.ok };
+        s.lastSim = { title: `DHCP on ${d.name}`, steps: r.steps, ok: r.ok, note: r.message.split('\n')[r.ok ? 1 : 0] };
         nicLines(false);
         return;
       }
@@ -169,18 +171,20 @@ function run(s: Session, line: string, out: string[]): string | void {
         const okN = r.results.filter((x) => x === '!').length;
         out.push('', `Ping statistics for ${ip6}:`, `    Packets: Sent = ${count}, Received = ${okN}, Lost = ${count - okN} (${Math.round(((count - okN) / count) * 100)}% loss),`);
         if (!r.ok && r.reason) out.push('', `! PacketShala hint: ${r.reason}`);
-        s.lastSim = { title: `ping ${ip6} from ${d.name} (IPv6)`, steps: r.steps, ok: r.ok };
+        s.lastSim = pingView(d, r);
         return;
       }
       let ip = host;
+      let before: SimStep[] = [];
       if (!isIp(host)) {
         const r = dnsResolve(s.topo, d.id, host);
         if (!r.ok) {
           out.push(`Ping request could not find host ${host}. Please check the name and try again.`, `! PacketShala hint: ${r.reason}`);
-          s.lastSim = { title: `DNS lookup ${host}`, steps: r.steps, ok: false };
+          s.lastSim = { title: `DNS lookup of ${host} from ${d.name}`, steps: r.steps, ok: false, note: r.reason, test: { type: 'dns', from: d.id, to: host } };
           return;
         }
         ip = r.ip!;
+        before = r.steps;
       }
       const r = ping(s.topo, d.id, ip, count, o.size !== 32 || o.df ? { size: o.size + 28, df: o.df } : {});
       out.push('', `Pinging ${host !== ip ? `${host} [${ip}]` : ip} with ${o.size} bytes of data:`, '');
@@ -196,7 +200,7 @@ function run(s: Session, line: string, out: string[]): string | void {
       if (ok) out.push('Approximate round trip times in milli-seconds:', '    Minimum = 0ms, Maximum = 1ms, Average = 0ms');
       if (!r.ok && r.reason) out.push('', `! PacketShala hint: ${r.reason}`);
       else if (r.lossy) out.push('', '! PacketShala hint: a link on the way damages packets (duplex mismatch or a bad cable). Check "show interfaces" on the switches and routers.');
-      s.lastSim = { title: `ping ${ip} from ${d.name}`, steps: r.steps, ok: r.ok };
+      s.lastSim = pingView(d, r, { name: host, before });
       return;
     }
     case 'tracert':
@@ -208,7 +212,7 @@ function run(s: Session, line: string, out: string[]): string | void {
         out.push('', `Tracing route to ${host.toLowerCase()} over a maximum of 30 hops:`, '');
         for (const h of r.hops) out.push(`  ${String(h.ttl).padStart(2)}   ${h.ip ? '0 ms      0 ms      1 ms      ' + h.ip.toLowerCase() : '*         *         *         Request timed out.'}`);
         out.push('', 'Trace complete.');
-        s.lastSim = { title: `tracert ${host} from ${d.name} (IPv6)`, steps: r.steps, ok: r.reached };
+        s.lastSim = traceView(d, host, r);
         return;
       }
       let ip = host;
@@ -221,7 +225,7 @@ function run(s: Session, line: string, out: string[]): string | void {
       out.push('', `Tracing route to ${ip} over a maximum of 30 hops:`, '');
       for (const h of r.hops) out.push(`  ${String(h.ttl).padStart(2)}   ${h.ip ? '0 ms      0 ms      1 ms      ' + h.ip : '*         *         *         Request timed out.'}`);
       out.push('', 'Trace complete.');
-      s.lastSim = { title: `tracert ${ip} from ${d.name}`, steps: r.steps, ok: r.reached };
+      s.lastSim = traceView(d, ip, r);
       return;
     }
     case 'arp': {

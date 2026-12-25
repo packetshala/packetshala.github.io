@@ -29,9 +29,22 @@ export interface FloodOpts {
   enforce?: boolean; // apply port-security violations / logging
 }
 
+/** one frame on one cable. wave 1 leaves the sender, wave 2 the devices that got wave 1, and so on */
+export interface SentFrame {
+  linkId: string;
+  from: string;
+  port: string;
+  to: string;
+  toPort: string;
+  tag: number | null;
+  vlan?: number;
+  wave: number;
+}
+
 export interface FloodResult {
   endpoints: L2Endpoint[];
-  drops: { device: string; reason: string }[];
+  drops: { device: string; reason: string; wave: number }[];
+  sent: SentFrame[];
 }
 
 export const key = (d: string, i: string) => `${d}|${i}`;
@@ -89,9 +102,10 @@ function isBridge(d: Device) {
 export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName: string, opts: FloodOpts): FloodResult {
   const endpoints: L2Endpoint[] = [];
   const drops: FloodResult['drops'] = [];
+  const sent: SentFrame[] = [];
   const startDev = topo.devices[devId];
   const start = startDev && findIface(startDev, ifName);
-  if (!startDev || !start) return { endpoints, drops };
+  if (!startDev || !start) return { endpoints, drops, sent };
 
   const visitedBridge = new Set<string>();
   const seenEndpoint = new Set<string>([key(devId, start.name)]);
@@ -107,6 +121,8 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       const last = p[p.length - 1];
       p[p.length - 1] = { ...last, outPort: port, linkId: link.id, tag };
       queue.push({ dev, port, tag, link, path: p });
+      const far = otherEnd(link, dev, port);
+      sent.push({ linkId: link.id, from: dev, port, to: far.device, toPort: far.iface, tag, vlan: last.vlan, wave: p.length });
     }
   };
 
@@ -137,7 +153,7 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     const d = topo.devices[dev];
     const active = st.vlansActive.get(dev);
     if (active && !active.has(vlan)) {
-      drops.push({ device: dev, reason: `VLAN ${vlan} does not exist (or is shut down) on ${d.name}` });
+      drops.push({ device: dev, reason: `VLAN ${vlan} does not exist (or is shut down) on ${d.name}`, wave: path.length - 1 });
       return;
     }
     // SVIs on this device
@@ -181,8 +197,9 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     const path = item.path.concat([{ device: d.id, inPort: port }]);
     const ifc = findIface(d, port);
     if (!ifc) return;
+    const drop = (reason: string) => drops.push({ device: d.id, reason, wave: item.path.length });
     if (!portUp(st, d.id, port)) {
-      drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)} is down` });
+      drop(`${d.name} ${shortIfName(port)} is down`);
       return;
     }
     const tag = item.tag;
@@ -193,28 +210,28 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       let vlan: number;
       if (o.mode === 'access') {
         if (tag !== null && tag !== o.voice) {
-          drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: 802.1Q tagged frame (VLAN ${tag}) received on an access port - dropped (is the other side a trunk?)` });
+          drop(`${d.name} ${shortIfName(port)}: 802.1Q tagged frame (VLAN ${tag}) received on an access port - dropped (is the other side a trunk?)`);
           return;
         }
         vlan = tag ?? o.access;
       } else {
         vlan = tag === null ? o.native : tag;
         if (o.allowed && !o.allowed.has(vlan)) {
-          drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: VLAN ${vlan} not allowed on trunk` });
+          drop(`${d.name} ${shortIfName(port)}: VLAN ${vlan} not allowed on trunk`);
           return;
         }
       }
       if (st.inconsistent.has(`${d.id}|${logical}|${vlan}`)) {
-        drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: port blocked by STP (PVID / native VLAN inconsistent) for VLAN ${vlan}` });
+        drop(`${d.name} ${shortIfName(port)}: port blocked by STP (PVID / native VLAN inconsistent) for VLAN ${vlan}`);
         return;
       }
       if (st.blocked.has(`${d.id}|${logical}|${vlan}`)) {
-        drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)} is in STP blocking state for VLAN ${vlan}` });
+        drop(`${d.name} ${shortIfName(port)} is in STP blocking state for VLAN ${vlan}`);
         return;
       }
       // port security
       if (!portSecurityOk(topo, d, ifc, opts)) {
-        drops.push({ device: d.id, reason: `${d.name} ${shortIfName(port)}: port-security violation (MAC ${opts.srcMac})` });
+        drop(`${d.name} ${shortIfName(port)}: port-security violation (MAC ${opts.srcMac})`);
         return;
       }
       // Dynamic ARP inspection
@@ -222,7 +239,7 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         const ok = d.runtime.snoopBindings.some((b) => b.mac === opts.srcMac && b.ip === opts.srcIp);
         if (!ok) {
           if (opts.enforce) d.runtime.log.push(`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Req) on ${shortIfName(port)}, vlan ${vlan}.([${opts.srcMac}/${opts.srcIp}])`);
-          drops.push({ device: d.id, reason: `${d.name}: Dynamic ARP Inspection dropped ARP from ${opts.srcIp} on untrusted port ${shortIfName(port)} (no DHCP snooping binding)` });
+          drop(`${d.name}: Dynamic ARP Inspection dropped ARP from ${opts.srcIp} on untrusted port ${shortIfName(port)} (no DHCP snooping binding)`);
           return;
         }
       }
@@ -284,14 +301,14 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         } else {
           const sub = d.interfaces.find((i) => i.parent === port && i.encapVlan === tag && !i.encapNative);
           if (sub) endpoint(d.id, sub.name, path);
-          else drops.push({ device: d.id, reason: `${d.name}: received frame tagged VLAN ${tag} on ${shortIfName(port)} but no sub-interface uses "encapsulation dot1Q ${tag}"` });
+          else drop(`${d.name}: received frame tagged VLAN ${tag} on ${shortIfName(port)} but no sub-interface uses "encapsulation dot1Q ${tag}"`);
         }
         return;
       }
       default:
         if (isHostType(d.type) || d.type === 'internet') {
           if (tag === null) endpoint(d.id, port, path);
-          else drops.push({ device: d.id, reason: `${d.name}: received an 802.1Q tagged frame (VLAN ${tag}); end hosts cannot read VLAN tags` });
+          else drop(`${d.name}: received an 802.1Q tagged frame (VLAN ${tag}); end hosts cannot read VLAN tags`);
         }
     }
   };
@@ -326,7 +343,23 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
 
   let guard = 0;
   while (queue.length && guard++ < 5000) ingress(queue.shift()!);
-  return { endpoints, drops };
+  return { endpoints, drops, sent };
+}
+
+/** the same way in the other direction (the answer to a broadcast is sent straight back) */
+export function backPath(st: DerivedState, path: L2Hop[]): L2Hop[] {
+  const out: L2Hop[] = [];
+  for (let i = path.length - 1; i >= 0; i--) {
+    const h = path[i];
+    const before = path[i - 1]; // the cable between this device and the one before it
+    let tag = before?.tag;
+    if (before && h.inPort && h.vlan !== undefined) {
+      const t = carry(st, h.device, st.bundle.get(key(h.device, h.inPort)) || h.inPort, h.vlan);
+      if (t !== undefined) tag = t;
+    }
+    out.push({ device: h.device, inPort: h.outPort, outPort: h.inPort, vlan: h.vlan, linkId: before?.linkId, tag });
+  }
+  return out;
 }
 
 function portSecurityOk(topo: Topology, d: Device, ifc: Iface, opts: FloodOpts): boolean {

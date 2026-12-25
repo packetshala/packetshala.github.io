@@ -227,7 +227,7 @@ function Browser({ dev }: { dev: Device }) {
   const go = () => {
     const r = httpGet(topo, dev.id, url);
     setRes(r);
-    setSim({ title: `HTTP ${url} from ${dev.name}`, steps: r.steps, ok: r.ok });
+    setSim({ title: `Web page ${url} for ${dev.name}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The page is loaded.' : r.reason, test: { type: 'http', from: dev.id, to: url } });
     touch();
   };
   return (

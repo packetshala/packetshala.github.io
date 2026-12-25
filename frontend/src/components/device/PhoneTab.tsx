@@ -28,7 +28,7 @@ export function PhoneTab({ dev }: { dev: Device }) {
     mutate((t) => (r = placeCall(t, dev.id, num)));
     if (!r) return;
     setErr(r.ok ? '' : r.reason!);
-    setSim({ title: `Call ${dev.name} → ${num}`, steps: r.steps, ok: r.ok && !r.audio });
+    setSim({ title: `Call ${dev.name} → ${num}`, steps: r.steps, ok: r.ok && !r.audio, note: r.audio ?? r.reason });
   };
   const hangUp = () => {
     mutate((t) => endCall(t, dev.id));

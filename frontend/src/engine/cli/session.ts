@@ -1,7 +1,8 @@
 // A terminal session attached to one device (console, or a VTY session
 // opened with ssh/telnet). Handles modes, prompts, password prompts, "?" help,
 // Tab completion, history and nested remote sessions.
-import type { Device, SimStep, Topology } from '../types';
+import type { Device, Topology } from '../types';
+import type { SimView } from '../flow';
 import { COMMANDS, vtyCheck, type CliCtx, type Cmd, type Mode } from './ios';
 import { completeLine, helpFor, matchLine } from './parser';
 import { findIface, isHostType, isIosDevice, normalizeIfName, matchIfaceType } from '../devices';
@@ -67,7 +68,7 @@ export class Session {
   vty: boolean;
   closed = false;
   needLogin = false;
-  lastSim: { title: string; steps: SimStep[]; ok: boolean } | null = null;
+  lastSim: SimView | null = null;
   privilege = 1;
 
   constructor(topo: Topology, deviceId: string, opts: { vty?: boolean } = {}) {
@@ -460,7 +461,7 @@ export class Session {
       ip = r.ip ?? six!;
     }
     const r = (isIp6(ip) ? appRequest6 : appRequest)(this.topo, this.deviceId, ip, 'tcp', port, `TCP ${port}`);
-    this.lastSim = { title: `TCP port ${port} on ${ip}`, steps: r.steps, ok: r.ok };
+    this.lastSim = { title: `TCP port ${port} on ${ip}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The port is open.' : r.reason };
     if (!r.ok || !r.device) {
       const why = r.device && !/reply was lost/.test(r.reason ?? '') ? 'refused' : 'timed out';
       const text =

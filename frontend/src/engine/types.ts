@@ -769,17 +769,42 @@ export interface Packet {
   dport?: number;
   ttl: number;
   app?: string; // DNS, HTTP, SSH...
+  flags?: string; // TCP flags: "SYN", "SYN, ACK", "RST, ACK"
   reply?: boolean; // reply direction (used by stateful firewall)
   size?: number; // bytes of the IP packet (extended ping); undefined = small
   df?: boolean; // don't fragment
   inner?: Packet; // the packet inside a GRE or ESP packet
+  about?: Pick<Packet, 'proto' | 'src' | 'sport'>; // an ICMP error carries the first bytes of the packet it is about
   key?: number; // GRE tunnel key
+}
+
+/** a frame on one cable: from and to are device ids */
+export interface SimWire {
+  linkId: string;
+  from: string;
+  to: string;
+  tag?: number; // 802.1Q tag on this cable
+}
+
+/** one message of a test (echo request, ARP question, TCP SYN ...): all its steps share this object */
+export interface SimMsg {
+  id: number;
+  title: string;
+  proto: string; // ARP, ICMP, TCP, DNS, HTTP, DHCP ... (colour and filter in the packet flow)
+  from: string; // names of the devices
+  to: string;
+  note?: string; // what is inside: "www.shala.local?", "GET /"
 }
 
 export interface SimStep {
   device: string;
   deviceName: string;
-  linkId?: string;
+  linkId?: string; // the frame leaves over this cable
+  to?: string; // device at the other end of that cable
+  tag?: number; // 802.1Q tag the frame carries on that cable (undefined = untagged)
+  wires?: SimWire[]; // a flooded frame: all the cables it leaves over in this step
+  others?: { device: string; why: string; bad?: boolean }[]; // devices that also get it and throw it away
+  msg?: SimMsg;
   kind: 'l2' | 'l3' | 'arp' | 'nat' | 'acl' | 'fw' | 'deliver' | 'drop' | 'info' | 'ndp' | 'vpn';
   text: string;
   inIface?: string;
@@ -799,4 +824,10 @@ export interface SimStep {
   l4?: string; // icmp | tcp | udp | ospf | icmpv6 | arp | ndp
   app?: string;
   v6?: boolean;
+  op?: string; // ARP: request or reply; DHCP: DISCOVER, OFFER, REQUEST, ACK
+  flags?: string; // TCP flags
+  enc?: 'hdlc' | 'ppp' | 'wifi'; // frame type of the cable when it is not Ethernet
+  size?: number;
+  df?: boolean;
+  inner?: { what: string; srcIp: string; dstIp: string }; // the packet inside a GRE or ESP packet
 }

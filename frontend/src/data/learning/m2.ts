@@ -140,13 +140,13 @@ The switch adds the tag when sending on a trunk and removes it before sending ou
       hi: `**802.1Q** frame mein **4 byte ka tag** daalta hai (source MAC ke baad): TPID 0x8100, priority (CoS) 3 bit, aur **VLAN ID 12 bit** (1-4094).
 
 Trunk par bhejte waqt tag lagta hai, access port par bhejne se pehle hata diya jaata hai. **Native VLAN** ke frames **bina tag** ke jaate hain.`,
-      example: 'In the Packet Flow panel, a frame crossing a trunk shows "VLAN 20 (tagged)" while on the access port to the PC it is untagged.',
+      example: 'Ping a PC of the same VLAN on another switch and step through the **Packet flow**. On the trunk the frame has a yellow "VLAN 20" label, and the details say "802.1Q tag: none → VLAN 20". On the access port to the PC the tag is gone again.',
       mistakes: ['Thinking the tag is added at the PC.', 'Forgetting the 12-bit VLAN ID limit (4094).', 'Assuming native VLAN frames carry a tag.'],
       quiz: [
         { q: 'How many bits are used for the VLAN ID in an 802.1Q tag?', o: ['8', '10', '12', '16'], a: 2, e: '12 bits give 4096 values.' },
         { q: 'Which frames are not tagged on an 802.1Q trunk?', o: ['VLAN 1 frames always', 'Frames of the native VLAN', 'Broadcast frames', 'CDP frames'], a: 1, e: 'The native VLAN is untagged (VLAN 1 by default).' },
       ],
-      exercise: 'Ping across a trunk and use the Packet Flow stepper to find the step where the VLAN tag is added and the step where it is removed.',
+      exercise: 'Ping across a trunk and use the Packet flow panel to find the step where the VLAN tag is added and the step where it is removed.',
     },
     {
       id: 'm2-native',

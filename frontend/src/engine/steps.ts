@@ -1,0 +1,251 @@
+// What the packet flow shows: every function that writes a step of a simulation.
+// The decisions are made in sim.ts, sim6.ts and services.ts; here they become steps
+// with the cable, the direction, the 802.1Q tag and the message they belong to.
+import type { Device, NatEntry, Packet, SimMsg, SimStep, SimWire, Topology } from './types';
+import type { DerivedState } from './compute';
+import { findIface, shortIfName } from './devices';
+import { linksAt, portUp, type FloodResult, type L2Hop, type SentFrame } from './l2';
+
+export interface SimCtx {
+  /** port forwarding translations used by the request of this simulation */
+  pf?: NatEntry[];
+  topo: Topology;
+  st: DerivedState;
+  steps: SimStep[];
+  commit: boolean;
+  arpMiss: boolean;
+  lastIngress: Map<string, { iface: string; prevHop: string }>;
+  cur?: Packet; // packet being processed (fills the PDU details of each step)
+  weight?: number; // this walk stands for so many equal packets (ping with a repeat count)
+  lossEvery?: number; // a link on the way damages frames (duplex mismatch, bad cable): one packet in N is lost
+  msg?: SimMsg; // message the next steps belong to
+  quiet?: boolean; // nobody looks at the steps (control plane)
+}
+
+/** the steps of one packet: from the first to before the last index, and its message */
+export interface Walk {
+  msg?: SimMsg;
+  range: [number, number];
+}
+
+let msgNo = 0;
+export const newMsg = (m: Omit<SimMsg, 'id'>): SimMsg => ({ id: ++msgNo, ...m });
+
+export function pduOf(p: Packet | undefined): Partial<SimStep> {
+  if (!p) return {};
+  return { ttl: p.ttl, sport: p.sport, dport: p.dport, icmpType: p.icmpType, l4: p.proto === 'icmp' && p.v6 ? 'icmpv6' : p.proto, app: p.app, v6: p.v6, flags: p.flags, size: p.size, df: p.df, inner: p.inner && { what: packetMsg(p.inner, '', '').title, srcIp: p.inner.src, dstIp: p.inner.dst } };
+}
+
+export function protoLabel(p: Packet): string {
+  if (p.proto === 'icmp') return `${p.v6 ? 'ICMPv6' : 'ICMP'} ${p.icmpType}`;
+  if (p.proto === 'gre' || p.proto === 'esp') return `${p.proto === 'gre' ? 'GRE' : 'ESP'} tunnel packet`;
+  if (p.app) return `${p.proto.toUpperCase()} ${p.app}`;
+  return `${p.proto.toUpperCase()} ${p.dport ?? ''}`;
+}
+
+export function step(ctx: SimCtx, d: Device, s: Partial<SimStep> & { kind: SimStep['kind']; text: string }) {
+  if (ctx.quiet) return;
+  const pdu = s.l4 ? {} : s.kind === 'arp' ? { l4: 'arp' } : s.kind === 'ndp' ? { l4: 'ndp', v6: true } : pduOf(ctx.cur);
+  ctx.steps.push({ device: d.id, deviceName: d.name, status: s.kind === 'drop' ? 'drop' : 'ok', msg: ctx.msg, ...pdu, ...s } as SimStep);
+}
+
+const ICMP_TITLE: Record<string, string> = { echo: 'echo request', 'echo-reply': 'echo reply', unreachable: 'destination unreachable', 'time-exceeded': 'time exceeded' };
+
+/** the name of a packet in the list: "ICMP echo request", "TCP SYN", "DNS answer" */
+export function packetMsg(p: Packet, from: string, to: string): SimMsg {
+  if (p.proto === 'icmp') {
+    const proto = p.v6 ? 'ICMPv6' : 'ICMP';
+    return newMsg({ proto, title: `${proto} ${ICMP_TITLE[p.icmpType ?? 'echo'] ?? p.icmpType}`, from, to });
+  }
+  if (p.proto === 'gre' || p.proto === 'esp') {
+    const proto = p.proto.toUpperCase();
+    return newMsg({ proto, title: `${proto} tunnel packet`, from, to, note: p.inner ? `the ${packetMsg(p.inner, '', '').title} is inside` : undefined });
+  }
+  if (p.proto === 'tcp' && p.flags) return newMsg({ proto: 'TCP', title: `TCP ${p.flags}`, from, to, note: `port ${p.reply ? p.sport : p.dport}${p.app && !p.app.startsWith('TCP') ? ` (${p.app})` : ''}` });
+  const proto = p.app ?? p.proto.toUpperCase();
+  return newMsg({ proto, title: `${proto} ${proto === 'RTP' ? 'voice' : p.reply ? 'answer' : 'request'}`, from, to });
+}
+
+const some = (names: string[], max = 4): string =>
+  names.length > max ? `${names.slice(0, max - 1).join(', ')} and ${names.length - max + 1} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '';
+
+/** frame type of the cable a port is connected to (undefined = Ethernet) */
+function encOf(ctx: SimCtx, d: Device, port: string | undefined, linkId: string | undefined): SimStep['enc'] {
+  const i = port ? findIface(d, port) : undefined;
+  if (!i) return undefined;
+  if (i.kind === 'serial') return i.encap ?? 'hdlc';
+  return linksAt(ctx.st, d.id, i.name).some((l) => l.id === linkId && l.cable === 'wireless') ? 'wifi' : undefined;
+}
+
+/** a hub sends the frame out of every other port: who else sees it */
+function hubCopies(ctx: SimCtx, d: Device, h: L2Hop): { linkId: string; device: Device }[] {
+  const out: { linkId: string; device: Device }[] = [];
+  for (const l of ctx.topo.links) {
+    const mine = l.a.device === d.id ? l.a : l.b.device === d.id ? l.b : undefined;
+    if (!mine || mine.iface === h.inPort || mine.iface === h.outPort || !portUp(ctx.st, d.id, mine.iface)) continue;
+    const far = ctx.topo.devices[(mine === l.a ? l.b : l.a).device];
+    if (far) out.push({ linkId: l.id, device: far });
+  }
+  return out;
+}
+
+const tagNote = (before: number | null | undefined, now: number | null | undefined) => (now ? ` (802.1Q tag ${now}${before ? '' : ' added'})` : before ? ` (802.1Q tag ${before} removed)` : '');
+
+/** a frame for one receiver on its way over the switches: one step for each cable */
+export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o: { first?: { kind: SimStep['kind']; text: string }; why?: string } = {}) {
+  if (ctx.quiet) return;
+  for (let i = 0; i < path.length - 1; i++) {
+    const h = path[i];
+    const d = ctx.topo.devices[h.device];
+    const next = ctx.topo.devices[path[i + 1].device];
+    if (!d || !next || (i === 0 && !h.linkId)) continue;
+    const copies = d.type === 'hub' ? hubCopies(ctx, d, h) : [];
+    const enc = encOf(ctx, d, h.outPort, h.linkId);
+    const s: Partial<SimStep> & { kind: SimStep['kind']; text: string } = { kind: 'l2', text: '' };
+    const inOut = `${shortIfName(h.inPort || '')} -> ${shortIfName(h.outPort || '')}`;
+    if (i === 0) Object.assign(s, o.first ?? { text: `Frame sent out ${shortIfName(h.outPort || '')} to ${next.name}${h.tag ? `, tagged VLAN ${h.tag}` : ''}` });
+    else if (d.type === 'hub') s.text = `Hub repeats the frame out of ALL other ports${copies.length ? ` (${copies.map((c) => c.device.name).join(', ')} can see it too)` : ''}: ${h.inPort} -> ${h.outPort}`;
+    else if (d.type === 'ipphone') s.text = `IP phone passes the frame of the ${h.inPort === 'PC' ? 'PC to the switch' : 'switch to the PC'} (untagged): ${h.inPort} -> ${h.outPort}`;
+    else if (d.type === 'cloud') s.text = `WAN cloud passes the frame on: ${inOut}`;
+    else s.text = `${d.type === 'ap' ? 'Access point bridges the frame' : 'Switch forwards the frame'} in VLAN ${h.vlan ?? '-'}: ${inOut}${tagNote(path[i - 1].tag, h.tag)}${o.why && d.type !== 'ap' ? ` - ${o.why}` : ''}`;
+    if (copies.length) {
+      s.wires = [{ linkId: h.linkId!, from: d.id, to: next.id }, ...copies.map((c) => ({ linkId: c.linkId, from: d.id, to: c.device.id }))];
+      s.others = copies.filter((c) => c.device.type !== 'switch' && c.device.type !== 'l3switch').map((c) => ({ device: c.device.id, why: 'the frame is not for its MAC address' }));
+    }
+    ctx.steps.push({
+      ...frame,
+      device: d.id,
+      deviceName: d.name,
+      status: 'ok',
+      msg: ctx.msg,
+      inIface: h.inPort,
+      outIface: h.outPort,
+      linkId: h.linkId,
+      to: next.id,
+      tag: h.tag ?? undefined,
+      vlan: h.vlan,
+      enc,
+      ...(enc === 'hdlc' || enc === 'ppp' ? { srcMac: undefined, dstMac: undefined } : {}),
+      ...s,
+    } as SimStep);
+  }
+}
+
+/** the answer arrived, but at another device that has the same address */
+export function wrongDevice(ctx: SimCtx, got: Device, asked: Device, w: Walk, ip: string) {
+  step(ctx, got, { kind: 'drop', text: `DROPPED: ${got.name} also has the address ${ip}, but it did not ask for anything. ${asked.name} waits for this answer in vain`, msg: w.msg, srcIp: undefined, dstIp: ip });
+}
+
+export function describeL2(ctx: SimCtx, path: L2Hop[], pkt: Packet, srcMac: string, dstMac: string) {
+  showPath(ctx, path, { ...pduOf(pkt), srcIp: pkt.src, dstIp: pkt.dst, srcMac, dstMac, proto: protoLabel(pkt) });
+}
+
+/**
+ * A broadcast (ARP request, DHCP DISCOVER) or multicast (Neighbor Solicitation): the first step is
+ * the sender, then one step for each round of switches that pass it on to all their other ports.
+ * takes: the devices it is meant for (none = nobody answers).
+ */
+export function showFlood(ctx: SimCtx, d: Device, fl: FloodResult, head: Partial<SimStep> & { kind: SimStep['kind']; text: string }, o: { takes: string[]; word: string; ignore: string }) {
+  if (ctx.quiet) return;
+  const { topo } = ctx;
+  const nm = (id: string) => topo.devices[id]?.name ?? '?';
+  const waves = fl.sent.reduce((n, f) => Math.max(n, f.wave), 1);
+  for (let w = 1; w <= waves; w++) {
+    const out = fl.sent.filter((f) => f.wave === w);
+    const passOn = new Set(fl.sent.filter((f) => f.wave === w + 1).map((f) => f.from));
+    const others = new Map<string, { device: string; why: string; bad?: boolean }>();
+    for (const e of fl.endpoints) if (e.path.length === w + 1 && !o.takes.includes(e.device) && !passOn.has(e.device)) others.set(e.device, { device: e.device, why: o.ignore });
+    for (const x of fl.drops) if (x.wave === w) others.set(x.device, { device: x.device, why: x.reason, bad: !o.takes.length });
+    const all = [...others.values()];
+    const deaf = all.filter((x) => x.why === o.ignore).map((x) => nm(x.device));
+    const thrown = all.filter((x) => x.why !== o.ignore);
+    const tail = `${deaf.length ? `. ${some(deaf)} ${deaf.length > 1 ? 'ignore' : 'ignores'} it: ${deaf.length > 1 ? o.ignore : o.ignore.replace('their', 'its')}` : ''}${thrown.length ? `. Not accepted: ${thrown.slice(0, 2).map((x) => x.why).join('; ')}` : ''}`;
+    const wires: SimWire[] = out.map((f) => ({ linkId: f.linkId, from: f.from, to: f.to, tag: f.tag ?? undefined }));
+    const one = out.length === 1 ? out[0] : undefined;
+    const cable: Partial<SimStep> = {
+      linkId: out[0]?.linkId,
+      to: out[0]?.to,
+      wires: wires.length > 1 ? wires : undefined,
+      tag: one?.tag ?? undefined,
+      vlan: out[0]?.vlan,
+      others: all.length ? all : undefined,
+    };
+    if (w === 1) {
+      const from = out[0] ? topo.devices[out[0].from] : undefined;
+      step(ctx, d, { ...head, ...cable, text: head.text + tail, enc: from && encOf(ctx, from, out[0].port, out[0].linkId) });
+      continue;
+    }
+    const ids = [...new Set(out.map((f) => f.from))];
+    const how = (id: string): string => {
+      const x = topo.devices[id];
+      const mine = out.filter((f) => f.from === id);
+      const names = [...new Set(mine.map((f) => shortIfName(f.port) + (f.tag ? ` (tag ${f.tag})` : '')))];
+      const ports = names.length > 8 ? `${names.slice(0, 7).join(', ')} and ${names.length - 7} more` : names.join(', ');
+      if (ids.length > 1) return `${x.name} out of ${ports}`;
+      if (x.type === 'hub') return `Hub repeats the ${o.word} out of ALL other ports: ${ports}`;
+      if (x.type === 'ipphone') return `IP phone passes the ${o.word} on: ${ports}`;
+      if (x.type === 'cloud') return `WAN cloud passes the ${o.word} on: ${ports}`;
+      if (x.type === 'ap') return `Access point sends the ${o.word} on: ${ports}`;
+      const inc: SentFrame | undefined = fl.sent.find((f) => f.wave === w - 1 && f.to === id);
+      const vlan = mine[0].vlan !== undefined ? ` of VLAN ${mine[0].vlan}` : '';
+      return `Switch ${inc && ctx.commit ? `notes the sender's MAC address on ${shortIfName(inc.toPort)} and ` : ''}floods the ${o.word} out of all other ports${vlan}: ${ports}`;
+    };
+    const text = ids.length > 1 ? `${some(ids.map(nm))} flood the ${o.word} too: ${ids.map(how).join('; ')}` : how(ids[0]);
+    const x = topo.devices[ids[0]];
+    const { kind: _k, text: _t, outIface: _o, ...pdu } = head;
+    const inc = fl.sent.find((f) => f.wave === w - 1 && f.to === ids[0]);
+    ctx.steps.push({
+      status: 'ok',
+      msg: ctx.msg,
+      ...(head.l4 ? {} : { l4: head.kind === 'arp' ? 'arp' : 'ndp', v6: head.kind === 'ndp' || undefined }),
+      ...pdu,
+      ...cable,
+      kind: 'l2',
+      text: text + tail,
+      device: x.id,
+      deviceName: some(ids.map(nm), 3),
+      inIface: ids.length === 1 ? inc?.toPort : undefined,
+      outIface: one?.port,
+      enc: undefined,
+    } as SimStep);
+  }
+}
+
+/**
+ * The next packet of a connection takes the same way as an earlier one: its cables (with NAT and
+ * tunnels on the way) are listed again under a new message, then the receiver.
+ */
+export function sameWay(ctx: SimCtx, w: Walk, msg: SimMsg, patch: Partial<SimStep>, done: string) {
+  const old = ctx.steps.slice(w.range[0], w.range[1]);
+  for (const s of old) {
+    if (s.l4 === 'arp' || s.l4 === 'ndp' || !(s.linkId || s.kind === 'nat' || s.kind === 'vpn')) continue;
+    ctx.steps.push({ ...s, ...(s.msg === w.msg ? patch : {}), msg });
+  }
+  const end = old.reverse().find((s) => s.kind === 'deliver' && s.msg === w.msg);
+  if (end) ctx.steps.push({ ...end, ...patch, msg, text: done });
+}
+
+/** what the two sides say to each other once a TCP connection is open (other programs: only the handshake is shown) */
+const TALK: Record<string, [string, string]> = {
+  HTTP: ['HTTP GET', 'HTTP 200 OK'],
+  HTTPS: ['HTTPS request (encrypted)', 'HTTPS answer (encrypted)'],
+  SMTP: ['SMTP: the e-mail', 'SMTP: 250 OK'],
+  POP3: ['POP3: fetch the mailbox', 'POP3: the messages'],
+  SCCP: ['SCCP message', 'SCCP answer'],
+  'H.323': ['H.323 call setup', 'H.323 answer'],
+};
+
+/** after SYN and SYN, ACK: the third packet of the handshake, and the question and answer of the program */
+export function tcpTalk(ctx: SimCtx, there: Walk, back: Walk, app: string): { ask?: SimMsg; answer?: SimMsg } {
+  const moved = ctx.steps.slice(there.range[0], there.range[1]).some((s) => s.linkId);
+  if (ctx.quiet || !there.msg || !back.msg || !moved) return {};
+  const [a, b] = [there.msg.from, there.msg.to];
+  sameWay(ctx, there, newMsg({ proto: 'TCP', title: 'TCP ACK', from: a, to: b, note: 'the connection is open' }), { flags: 'ACK' }, `${b} gets the ACK: SYN, SYN-ACK, ACK are done, the TCP connection is open`);
+  const talk = TALK[app];
+  if (!talk) return {};
+  const ask = newMsg({ proto: app, title: talk[0], from: a, to: b });
+  sameWay(ctx, there, ask, { flags: 'PSH, ACK' }, `${b} gets it: ${talk[0]}`);
+  const answer = newMsg({ proto: app, title: talk[1], from: b, to: a });
+  sameWay(ctx, back, answer, { flags: 'PSH, ACK' }, `${a} gets it: ${talk[1]}`);
+  return { ask, answer };
+}

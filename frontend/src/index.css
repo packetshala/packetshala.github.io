@@ -113,6 +113,19 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: "Segoe UI Varia
 
 @keyframes nl-dash { to { stroke-dashoffset: -20; } }
 .nl-flow { animation: nl-dash .6s linear infinite; }
+
+/* packet flow: an envelope flies from the sender to the receiver and waits there; marks follow when it has arrived */
+.nl-packets { position: absolute; top: 0; left: 0; z-index: 1200; pointer-events: none; --nl-done: #15803d; }
+.nl-packets .nl-fly { position: absolute; top: 0; left: 0; }
+@keyframes nl-fly { from { transform: translate(var(--x1), var(--y1)); } 62%, to { transform: translate(var(--x2), var(--y2)); } }
+.nl-fly { animation: nl-fly var(--nl-cycle) cubic-bezier(.45, .05, .55, .95) both; }
+.nl-still .nl-fly { animation-iteration-count: infinite; }
+.nl-arrive { animation: nl-fade .15s ease-out calc(var(--nl-cycle) * .6) both; }
+/* less movement: a packet only flies after a click on Play, else it stands on the cable with its arrow */
+@media (prefers-reduced-motion: reduce) {
+  .nl-still .nl-fly { animation: none; transform: translate(var(--xm), var(--ym)); }
+  .nl-still .nl-arrive, .nl-flow { animation: none; }
+}
 .react-flow__node { cursor: pointer; }
 .react-flow__minimap { border: 1px solid var(--c-line); border-radius: 6px; }
 .react-flow__controls { border: 1px solid var(--c-line); border-radius: 6px; overflow: hidden; }

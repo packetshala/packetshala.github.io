@@ -33,6 +33,9 @@ import { DeviceHoverCard } from './DeviceHoverCard';
 import { ShapeNodeView, type ShapeNode } from './Shapes';
 import { endState, maskBits, type EndState } from './deviceInfo';
 import { edgeLayout, midLabelOffset } from './edgeLabels';
+import { center, ICON_BOX, type Internal } from './geometry';
+import { PacketLayer, useFollowPacket, useStayInSight, type Lanes } from './PacketLayer';
+import { stepColor, wayOn } from './flowStyle';
 import { hostPart, linkAddressing, problemLabel, problemText, showsIpOnCable } from '../../engine/portmap';
 import { Map as MapIcon } from 'lucide-react';
 import { create } from 'zustand';
@@ -61,8 +64,6 @@ export type LinkEdge = Edge<
     aState: EndState;
     bState: EndState;
     showPorts: boolean;
-    highlight: boolean;
-    animated: boolean;
     /** IPv4 address printed after the port name at each end: ".1" next to a subnet label, or in full */
     ipA?: { host: string; full: string };
     ipB?: { host: string; full: string };
@@ -79,6 +80,7 @@ export type LinkEdge = Edge<
 // ---------------------------------------------------------------------------
 const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<DevNode>) {
   const portLit = usePortHover((st) => !!st.k && st.k.startsWith(`${id}|`));
+  const sender = useSim((s) => s.pduPick?.from === id);
   const { dev, ips, showIps, connecting, off, tel } = data;
   const [hover, setHover] = useState<DOMRect | null>(null);
   const [editing, setEditing] = useState(false);
@@ -129,7 +131,7 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
         ref={iconBox}
         className={cx(
           'rounded-lg p-1 transition-shadow',
-          portLit ? 'bg-accent/25 ring-2 ring-accent shadow-[0_0_14px_var(--c-accent)]' : selected ? 'bg-accent/15 ring-2 ring-accent' : 'group-hover:bg-panel2',
+          portLit || sender ? 'bg-accent/25 ring-2 ring-accent shadow-[0_0_14px_var(--c-accent)]' : selected ? 'bg-accent/15 ring-2 ring-accent' : 'group-hover:bg-panel2',
         )}
       >
         <div className={off ? 'opacity-35 grayscale' : undefined}>
@@ -299,15 +301,6 @@ export const CABLES = CABLE_STYLE;
 
 const DOT: Record<EndState, string> = { up: '#2fbf55', down: '#ef5350', blocked: '#e0a030', err: '#ef5350' };
 
-type Internal = NonNullable<ReturnType<typeof useInternalNode>>;
-const ICON_BOX = 54; // icon (46) + padding, see DeviceNode
-
-function center(n: Internal) {
-  const w = n.measured?.width ?? 60;
-  // centre of the icon (top part of the node), not the labels below it
-  return { x: n.internals.positionAbsolute.x + w / 2, y: n.internals.positionAbsolute.y + ICON_BOX / 2 };
-}
-
 /** slab test: where a ray from c along u is inside the box, as [tEnter, tExit], or null */
 function rayBox(c: { x: number; y: number }, u: { x: number; y: number }, x0: number, y0: number, x1: number, y1: number): [number, number] | null {
   let lo = -Infinity;
@@ -420,7 +413,13 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
   const lb = fromB(L.lb, L.sideB);
   const mid = fromA(len / 2);
   const path = `M${x1},${y1} L${x2},${y2}`;
-  const hl = data.highlight;
+  // packet flow: the current step uses this cable ("1#2468d0" = from end a to end b, in this colour)
+  const flow = useSim((s) => {
+    const st = s.flowOpen && !s.clean ? s.sim?.steps[s.simStep] : undefined;
+    const w = st ? wayOn(st, data.link) : 0;
+    return w ? `${w}${stepColor(st)}` : '';
+  });
+  const hl = flow ? flow.slice(flow.indexOf('#')) : undefined;
   const keyA = `${data.link.a.device}|${data.link.a.iface}`;
   const keyB = `${data.link.b.device}|${data.link.b.iface}`;
   const hoverK = usePortHover((st) => (st.k === keyA || st.k === keyB ? st.k : null));
@@ -438,7 +437,7 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
   return (
     <>
       <path d={path} stroke="transparent" strokeWidth={14} fill="none" className="react-flow__edge-interaction" />
-      {(selected || hl) && <path d={path} stroke={hl ? '#338ced' : 'var(--c-accent)'} strokeOpacity={0.35} strokeWidth={8} fill="none" />}
+      {(selected || hl) && <path d={path} stroke={hl ?? 'var(--c-accent)'} strokeOpacity={hl ? 0.45 : 0.35} strokeWidth={8} fill="none" />}
       <path
         id={id}
         d={path}
@@ -446,15 +445,11 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
         strokeWidth={st.width}
         strokeDasharray={hl ? '6 4' : st.dash}
         fill="none"
-        className={hl ? 'nl-flow' : undefined}
+        className={hl && !flow.startsWith('2') ? 'nl-flow' : undefined}
+        style={flow.startsWith('-') ? { animationDirection: 'reverse' } : undefined}
       />
       {isSerialCable(data.link.cable) && (
         <path d={`M${(x1 + x2) / 2 - 5},${(y1 + y2) / 2 - 6} l8,4 l-6,4 l8,4`} stroke={st.color} strokeWidth={2} fill="none" />
-      )}
-      {hl && (
-        <circle r={5} fill="#338ced" stroke="#fff" strokeWidth={1.5}>
-          <animateMotion dur="1.1s" repeatCount="indefinite" path={path} />
-        </circle>
       )}
       {data.link.cable !== 'wireless' && (
         <>
@@ -663,7 +658,7 @@ function deviceIps(d: Device, onCable: Set<string>): string[] {
 
 export function buildFlow(
   topo: Topology,
-  opts: { showIps: boolean; showPorts: boolean; selected: string | null; selectedLink: string | null; hlLink?: string; connecting: boolean; exam?: boolean },
+  opts: { showIps: boolean; showPorts: boolean; selected: string | null; selectedLink: string | null; connecting: boolean; exam?: boolean },
 ) {
   const st = getState(topo);
   // addresses of both ends of every cable: printed at the cable ends instead of under the device
@@ -733,8 +728,6 @@ export function buildFlow(
           aState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.a.device, l.a.iface),
           bState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.b.device, l.b.iface),
           showPorts: opts.showPorts,
-          highlight: l.id === opts.hlLink,
-          animated: false,
           ...addr.get(l.id),
         },
       });
@@ -751,8 +744,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
   const selectedLink = useSim((s) => s.selectedLink);
   const showIps = useSim((s) => s.showIps);
   const showPorts = useSim((s) => s.showPorts);
-  const sim = useSim((s) => s.sim);
-  const simStep = useSim((s) => s.simStep);
+  const picking = useSim((s) => !!s.pduPick);
   const cableMode = useSim((s) => s.pendingConnect);
   const placing = useSim((s) => s.placing);
   const set = useSim((s) => s.set);
@@ -778,13 +770,13 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
     window.addEventListener('pointermove', off, { passive: true });
     return () => window.removeEventListener('pointermove', off);
   }, []);
-  const hlLink = (sim && sim.steps[simStep]?.linkId) || undefined;
   const exam = useSim((s) => s.mission?.kind === 'exam');
   const flow = useMemo(
-    () => buildFlow(topo, { showIps, showPorts, selected, selectedLink, hlLink, connecting, exam }),
+    () => buildFlow(topo, { showIps, showPorts, selected, selectedLink, connecting: connecting || picking, exam }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [topo, version, showIps, showPorts, selected, selectedLink, hlLink, connecting, exam],
+    [topo, version, showIps, showPorts, selected, selectedLink, connecting, picking, exam],
   );
+  const lanes = useMemo<Lanes>(() => new Map(flow.edges.map((e) => [e.id, { a: e.source, off: (e.data!.idx - (e.data!.total - 1) / 2) * 12 }])), [flow]);
   const [nodes, setNodes] = useState<AnyNode[]>(flow.nodes);
   // a new network state keeps the selected notes and drawings selected
   const fresh = useRef<string | null>(null);
@@ -887,7 +879,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
   );
 
   const cancelTools = () => {
-    set({ placing: null, pendingConnect: null });
+    set({ placing: null, pendingConnect: null, pduPick: null });
     setGhost(null);
   };
 
@@ -905,13 +897,15 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  useFollowPacket(wrapper, canvasW);
+  useStayInSight(wrapper);
   const mapW = Math.max(MAP_MIN, Math.min(mapSize, Math.round(canvasW * 0.32)));
   const mapH = Math.round(mapW * 0.66);
 
   return (
     <div
       ref={wrapper}
-      className={cx('relative h-full w-full', placing && 'nl-placing')}
+      className={cx('relative h-full w-full', (placing || picking) && 'nl-placing')}
       onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = 'move'))}
       onDrop={onDrop}
       onMouseMove={(e) => {
@@ -950,6 +944,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         onNodeClick={(e, n) => {
           if (placing) return placeAt(e.clientX, e.clientY);
           if (n.type !== 'device') return;
+          if (picking) return useSim.getState().pickPdu(n.id);
           if (cableMode) {
             if (!cableMode.a) set({ pendingConnect: { a: n.id, b: '', sticky: cableMode.sticky } });
             else if (cableMode.a !== n.id) {
@@ -972,10 +967,11 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         onPaneClick={(e) => {
           if (placing) return placeAt(e.clientX, e.clientY);
           if (cableMode && !cableMode.sticky) set({ pendingConnect: null });
+          if (picking) return set({ pduPick: null });
           select(null);
         }}
         onPaneContextMenu={(e) => {
-          if (placing || cableMode) {
+          if (placing || cableMode || picking) {
             e.preventDefault();
             cancelTools();
           }
@@ -984,6 +980,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         maxZoom={3}
         proOptions={{ hideAttribution: true }}
       >
+        <PacketLayer lanes={lanes} />
         <Background gap={24} size={1} color="var(--c-line)" />
         <Controls showInteractive={false}>
           {!phone && <ControlButton onClick={() => setMapOn(!mapOn)} title={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-label={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-pressed={mapOn}>

@@ -4,12 +4,13 @@ import { CABLE_CHOICES, autoConnection } from '../engine/cables';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Camera, Circle, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
+import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Camera, Circle, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
 import { useSim, useApp } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
 import { emptyTopology } from '../engine/devices';
 import type { CableType, DeviceType, Topology } from '../engine/types';
+import type { TestType } from '../engine/flow';
 import { TopologyCanvas } from '../components/topology/Canvas';
 import { ConnectDialog } from '../components/topology/ConnectDialog';
 import { PacketFlow } from '../components/topology/PacketFlow';
@@ -50,11 +51,14 @@ function Simulator() {
   const set = useSim((s) => s.set);
   const showIps = useSim((s) => s.showIps);
   const showPorts = useSim((s) => s.showPorts);
-  const sim = useSim((s) => s.sim);
+  const pick = useSim((s) => s.pduPick);
+  const flowType = useSim((s) => s.flowType);
+  const flowOpen = useSim((s) => s.flowOpen);
+  const setFlowOpen = (v: boolean) => set({ flowOpen: v, flowPlaying: false });
+  const [flowW, setFlowW] = usePref('flow.width', 380);
   const [connect, setConnect] = useState<{ a: string; b: string; cable?: CableType } | null>(null);
   const connectFn = useSim((s) => s.connect);
   const toast = useApp((s) => s.toast);
-  const [flowOpen, setFlowOpen] = useState(false);
   const [panelW, setPanelW] = useState(560);
   const [panelDev, setPanelDev] = useState<string | null>(selected);
   // device window: floats over the canvas (default, like Packet Tracer) or docks to the right
@@ -90,9 +94,6 @@ function Simulator() {
     [connectFn, toast],
   );
 
-  useEffect(() => {
-    if (sim) setFlowOpen(true);
-  }, [sim]);
   useCanvasKeys();
   const placing = useSim((s) => s.placing);
   const [keysOpen, setKeysOpen] = useState(false);
@@ -108,9 +109,10 @@ function Simulator() {
     <div className="flex h-full min-h-0 flex-col">
       <Toolbar onFlow={() => setFlowOpen(!flowOpen)} flowOpen={flowOpen} />
       <MissionBar />
-      <div className="flex min-h-0 flex-1">
+      {/* phones: the packet flow takes the lower half, the canvas stays visible above it */}
+      <div className={cx('flex min-h-0 flex-1', flowOpen && 'max-md:flex-col')}>
         {!pal.bottom && <Palette onMove={() => pal.setPos('bottom')} />}
-        <div className="relative min-w-0 flex-1" ref={canvasArea}>
+        <div className="relative min-h-0 min-w-0 flex-1" ref={canvasArea}>
           <TopologyCanvas onRequestConnect={onRequestConnect} />
           {devCount === 0 && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -121,7 +123,7 @@ function Simulator() {
             </div>
           )}
           {pending && (
-            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:top-12 max-md:whitespace-nowrap">
+            <div className="absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:whitespace-nowrap">
               <Cable size={14} className="mr-1 inline text-accent" />
               <b>{CABLE_CHOICES.find((x) => x.id === cableSel)?.short}</b>: {pending.a ? `now click the second device (from ${topo.devices[pending.a]?.name})` : 'click the first device'}
               {pending.sticky && <span className="text-muted"> · multi-connect on</span>} ·{' '}
@@ -130,8 +132,17 @@ function Simulator() {
               </button>
             </div>
           )}
+          {pick && (
+            <div className="absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:whitespace-nowrap">
+              <Mail size={14} className="mr-1 inline text-accent" />
+              <b>{PICK_NAME[flowType] ?? 'Ping'}</b>: {pick.from ? `now click the receiver (from ${topo.devices[pick.from]?.name})` : 'click the sender'} ·{' '}
+              <button className="cursor-pointer text-accent underline" onClick={() => set({ pduPick: null })}>
+                cancel
+              </button>
+            </div>
+          )}
           {placing && (
-            <div className="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:top-12 max-md:whitespace-nowrap">
+            <div className="absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:whitespace-nowrap">
               <MousePointerClick size={14} className="mr-1 inline text-accent" />
               Click the canvas to place <b>{placing.type === 'note' ? 'a note' : placing.type === 'rect' ? 'an area' : placing.type === 'ellipse' ? 'a circle' : placing.type === 'line' ? 'a line' : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
               {placing.sticky ? <span className="text-muted max-md:hidden"> · keeps placing until Esc or right-click</span> : <span className="text-muted max-md:hidden"> · Ctrl+click the palette to place many</span>} ·{' '}
@@ -151,6 +162,9 @@ function Simulator() {
             <Button size="sm" variant={placing?.type === 'note' ? 'primary' : 'default'} onClick={(e) => set({ placing: placing?.type === 'note' ? null : { type: 'note', sticky: e.ctrlKey || e.metaKey }, pendingConnect: null })} title="Place a note on the canvas (N)">
               <StickyNote size={13} /> Note
             </Button>
+            <Button size="sm" variant={pick ? 'primary' : 'default'} onClick={() => set({ pduPick: pick ? null : {}, placing: null, pendingConnect: null })} title="Send a packet: click the sender, then the receiver, and watch it move (P)" aria-label="Send a packet">
+              <Mail size={13} /> <span className="max-md:hidden">Send packet</span>
+            </Button>
             <DrawMenu />
             <PictureButton />
             <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)" className="max-md:hidden">
@@ -166,7 +180,8 @@ function Simulator() {
           {(winMode === 'float' || phone) && shownDev && <DeviceWindow deviceId={shownDev} area={canvasArea} onClose={closePanel} onDock={() => changeWinMode('dock')} />}
         </div>
         {flowOpen && (
-          <aside className="w-[340px] shrink-0 border-l border-line bg-panel max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[55dvh] max-md:w-auto max-md:border-t max-md:border-l-0">
+          <aside className="relative shrink-0 border-l border-line bg-panel max-md:h-[55dvh] max-md:border-t max-md:border-l-0" style={phone ? undefined : { width: flowW }}>
+            {!phone && <Resizer width={flowW} setWidth={setFlowW} />}
             <PacketFlow onClose={() => setFlowOpen(false)} />
           </aside>
         )}
@@ -185,7 +200,7 @@ function Simulator() {
           </aside>
         )}
       </div>
-      {pal.bottom && <BottomPalette onMove={() => pal.setPos('left')} />}
+      {pal.bottom && !(phone && flowOpen) && <BottomPalette onMove={() => pal.setPos('left')} />}
       {connect && <ConnectDialog a={connect.a} b={connect.b} cable={connect.cable} onClose={() => setConnect(null)} />}
       <Modal open={keysOpen} onClose={() => setKeysOpen(false)} title="Canvas shortcuts">
         <table className="w-full text-sm">
@@ -204,6 +219,8 @@ function Simulator() {
   );
 }
 
+const PICK_NAME: Partial<Record<TestType, string>> = { trace: 'Traceroute', http: 'Web page', ssh: 'SSH', telnet: 'Telnet' };
+
 const DRAW = [
   { id: 'rect', label: 'Area (rectangle)', icon: Square },
   { id: 'ellipse', label: 'Circle', icon: Circle },
@@ -218,7 +235,7 @@ function DrawMenu() {
   const on = DRAW.some((d) => d.id === placing?.type);
   return (
     <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as globalThis.Node | null) && setOpen(false)}>
-      <Button size="sm" variant={on ? 'primary' : 'default'} onClick={() => (on ? set({ placing: null }) : setOpen(!open))} title="Draw areas, circles and lines behind the devices" aria-expanded={open} aria-label="Draw">
+      <Button size="sm" variant={on ? 'primary' : 'default'} onClick={() => (on ? set({ placing: null }) : setOpen(!open))} title="Draw areas, circles and lines behind the devices" aria-expanded={open} aria-label="Draw" className="h-full">
         <Shapes size={13} /> <span className="max-md:hidden">Draw</span>
       </Button>
       {open && (
@@ -249,7 +266,7 @@ function PictureButton() {
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
-    set({ selected: null, selectedLink: null });
+    set({ selected: null, selectedLink: null, clean: true });
     rf.setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
     await new Promise((r) => setTimeout(r, 120));
     try {
@@ -259,6 +276,7 @@ function PictureButton() {
     } catch (e) {
       toast((e as Error).message, 'error');
     }
+    set({ clean: false });
     setBusy(false);
   };
   return (
@@ -282,6 +300,8 @@ const SHORTCUTS: [string, string][] = [
   ['Delete', 'delete selected devices, cables or notes'],
   ['Double-click name', 'rename a device on the canvas'],
   ['Hover a device', 'see its ports, link state and addresses'],
+  ['P', 'send a packet: click the sender, then the receiver'],
+  ['Arrow keys, Space', 'packet flow: step back and forward, play or pause'],
   ['N', 'place a note'],
   ['Draw', 'areas, circles and lines behind the devices; click the outline to change one'],
   ['F', 'fit the whole network on screen'],
@@ -315,7 +335,7 @@ function useCanvasKeys() {
       const ctrl = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (e.key === 'Escape') {
-        if (s.placing || s.pendingConnect) s.set({ placing: null, pendingConnect: null });
+        if (s.placing || s.pendingConnect || s.pduPick) s.set({ placing: null, pendingConnect: null, pduPick: null });
         else {
           s.select(null);
           rf.setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
@@ -345,7 +365,9 @@ function useCanvasKeys() {
         if (s.copyDevices(selectedIds())) s.pasteDevices();
         useSim.setState({ clipboard: keep });
       } else if (!ctrl && !e.altKey && k === 'n') {
-        s.set({ placing: { type: 'note', sticky: false }, pendingConnect: null });
+        s.set({ placing: { type: 'note', sticky: false }, pendingConnect: null, pduPick: null });
+      } else if (!ctrl && !e.altKey && k === 'p') {
+        s.set({ pduPick: s.pduPick ? null : {}, placing: null, pendingConnect: null });
       } else if (!ctrl && !e.altKey && k === 'f') {
         rf.fitView({ padding: '5%', maxZoom: 1.2, duration: 200 });
       }

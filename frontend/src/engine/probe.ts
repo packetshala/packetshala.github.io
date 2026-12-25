@@ -5,7 +5,7 @@ import { lpm, type DerivedState } from './compute';
 import { sendPacket, type Delivery } from './sim';
 
 export function probe(topo: Topology, st: DerivedState, d: Device, pkt: Packet): Delivery {
-  return sendPacket({ topo, st, steps: [], commit: false, arpMiss: false, lastIngress: new Map() }, d.id, pkt, { noIcmpErrors: true });
+  return sendPacket({ topo, st, steps: [], commit: false, arpMiss: false, lastIngress: new Map(), quiet: true }, d.id, pkt, { noIcmpErrors: true });
 }
 
 /** exit interface and next hop for a destination (recursive lookup in the routing table) */

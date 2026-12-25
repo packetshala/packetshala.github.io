@@ -509,7 +509,7 @@ Vlan    Mac Address       Type        Ports
     ],
     steps: [
       'On PC1 run `arp -a` - empty.',
-      'Ping PC2 (192.168.1.11). Run `arp -a` - PC2 is listed with its MAC. In the Packet Flow panel the first step is an ARP broadcast.',
+      'Ping PC2 (192.168.1.11). Run `arp -a` - PC2 is listed with its MAC. Look at the ARP steps in the Packet flow panel: the switch sends the question (a broadcast) to PC2 **and** to R1, but only PC2 answers.',
       'Ping PC3 (192.168.2.10, remote). Run `arp -a` again: you see **192.168.1.1** (the gateway), NOT PC3. PCs only ARP for local addresses.',
       'On R1: `show arp` - the router knows hosts on both LANs.',
       'Try `arp -d` on PC1 and repeat the pings.',

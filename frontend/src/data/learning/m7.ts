@@ -494,7 +494,7 @@ The most useful question is the **source**. A normal ping uses the address of th
 | DNS query, answer "no such name" | record missing or typing mistake |
 | ICMP "administratively prohibited" | an access list on a router |
 
-In PacketShala the **Packet flow** panel shows every step of the last ping, DNS or web request, with the reason for a drop.`,
+In PacketShala the **Packet flow** panel shows every message of the last test (ping, DNS, web page, DHCP ...) like a capture, with the reason for a drop. Start a test with **Send packet**: click the sender, then the receiver.`,
       hi: `**Extended ping**: sirf \`ping\` likh kar Enter. Router sab kuch poochhta hai. Sabse kaam ka sawaal **source** hai: LAN ka IP do, to waapsi ka raasta bhi test hota hai. Chhota tareeka: \`ping 10.2.2.10 source g0/0\`.
 
 Symbols: **!** = reply, **.** = time out, **U** = unreachable, **M** = packet bada hai aur DF bit laga hai (MTU).

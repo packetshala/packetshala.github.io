@@ -2,7 +2,8 @@
 // Every command reads/writes the structured configuration model; nothing here
 // is a canned text response. Commands marked approx:true are accepted and
 // stored but their behaviour is only partially simulated.
-import type { Device, Iface, Topology, AclEntry, LineCfg } from '../types';
+import type { Device, Iface, SimStep, Topology, AclEntry, LineCfg } from '../types';
+import { pingView, traceView } from '../flow';
 import { compilePattern, type Args, type CommandSpec } from './parser';
 import { findIface, isSwitchType, normalizeIfName, shortIfName, defaultIos, buildInterfaces, ifaceMaker } from '../devices';
 import { reconcileInterfaces } from '../hardware';
@@ -1427,9 +1428,10 @@ export function restoreStartup(topo: Topology, d: Device, merge: boolean) {
   topo.rev++;
 }
 
-function resolveHost(c: CliCtx, host: string): string | null {
+function resolveHost(c: CliCtx, host: string, steps?: SimStep[]): string | null {
   if (isIp(host)) return host;
   const r = dnsResolve(c.topo, c.d.id, host);
+  steps?.push(...r.steps);
   if (!r.ok) {
     c.out.push(`Translating "${host}"${r.server ? `...domain server (${r.server})` : ''}`, `% Unrecognized host or address, or protocol not running.`);
     if (r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
@@ -1442,7 +1444,8 @@ function resolveHost(c: CliCtx, host: string): string | null {
 function doPing(c: CliCtx, host: string, o: PingOpts) {
   const { count, size = 100, timeout = 2 } = o;
   if (isIp6(host)) return doPing6(c, host, Math.min(count, 100), o.source);
-  const ip = resolveHost(c, host);
+  const before: SimStep[] = [];
+  const ip = resolveHost(c, host, before);
   if (!ip) return;
   let source: string | undefined;
   if (o.source) {
@@ -1460,7 +1463,7 @@ function doPing(c: CliCtx, host: string, o: PingOpts) {
   if (!r.ok && r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
   else if (r.lossy) c.out.push('! PacketShala hint: packets are lost on a link of this path - look at "show interfaces" (CRC, late collisions) for a duplex mismatch or a bad cable.');
   else if (r.results[0] === '.' && okN) c.out.push('! PacketShala note: the first packet was lost while ARP resolved the next-hop MAC address (normal Cisco behaviour).');
-  c.s.lastSim = { title: `ping ${ip} from ${c.d.name}`, steps: r.steps, ok: r.ok };
+  c.s.lastSim = pingView(c.d, r, { name: host, before });
 }
 
 function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number; maxTtl?: number } = {}) {
@@ -1475,7 +1478,7 @@ function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number;
   const r = traceroute(c.topo, c.d.id, ip, o.maxTtl ?? 30, { source, minTtl: o.minTtl });
   c.out.push('Type escape sequence to abort.', `Tracing the route to ${ip}`, '');
   for (const h of r.hops) c.out.push(`${String(h.ttl).padStart(3)} ${h.ip ? `${h.ip} 0 msec 1 msec 0 msec` : '*  *  *'}`);
-  c.s.lastSim = { title: `traceroute ${ip} from ${c.d.name}`, steps: r.steps, ok: r.reached };
+  c.s.lastSim = traceView(c.d, ip, r);
 }
 
 export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 'ssh' | 'telnet'): { ok: boolean; target?: Device; msg?: string; srcSeen?: string } {

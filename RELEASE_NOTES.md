@@ -1,4 +1,18 @@
-**What is new in 2.3.0: phones, e-mail and your own labs**
+**What is new in 2.4.0: a new packet flow**
+
+- **Packets move over the cables.** An envelope goes from device to device in the direction that the packet really takes. A broadcast goes out on every cable that it reaches, so you see why everybody hears an ARP question. Every protocol has its own colour. A green tick marks the device where the packet arrived, a red X the one that dropped it.
+- **Two clicks for a test:** press *Send packet* (or the P key), click the sender, then the receiver. For a ping, traceroute, web page, SSH or Telnet.
+- **All steps in one list, sorted by message:** the ARP question and answer, SYN, SYN-ACK and ACK of TCP, the four DHCP messages, the DNS question, the web request. Play it at 0.5x to 4x, jump to the first or last step, use the arrow keys and Space, or hide a protocol.
+- **What did this device change?** The details show every changed value as old → new: TTL, MAC addresses, VLAN tag, NAT address and port.
+- **Traceroute** shows the packet for every hop and the "time exceeded" that comes back. A routing loop is named as a loop.
+- **On phones** the panel is below the network, and the picture follows the packet.
+- **Your choice:** *Open after each test* can be switched off, and the panel can be made wider or narrower.
+- **Fix: NAT between two routers.** Static NAT and NAT pools did not work when the neighbour router asked for the MAC address of a NAT address, because nobody answered.
+- **Fix: errors behind NAT.** `tracert` from a PC behind NAT showed `*` for the routers on the other side, and a ping showed a timeout instead of "unreachable".
+- **Fix:** the packet flow showed a VLAN tag on access ports, and serial lines as Ethernet.
+- **Honest limits:** Packet flow shows the packets of your test. What devices send by themselves (STP, CDP, OSPF hellos) is not shown, and there is no clock for the whole network as in the Simulation mode of Packet Tracer. Of four pings you see the first one that gets through.
+
+**Also in 2.3.0: phones, e-mail and your own labs**
 
 - **Make your own labs:** *Practical Labs > My labs*. Build the network, write the task and solve it once. PacketShala compares both networks and suggests the checks. Give your students the file without the solution. They import it here or in the [browser version](https://packetshala.github.io/app/#/labs/my), and *Check my work* tests their network.
 - **IP phones:** connect the phone to the switch and the PC to the phone. Voice VLAN, PoE, DHCP option 150, `telephony-service`, `ephone-dn` and `dial-peer` work. Dial in the window of the phone, and the other phone rings. When a phone has no number, its display says why.

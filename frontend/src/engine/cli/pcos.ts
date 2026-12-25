@@ -4,6 +4,7 @@
 // follow the chosen operating system.
 import type { Device, DnsType, Iface } from '../types';
 import type { Session } from './session';
+import { dnsView, pingView, traceView } from '../flow';
 import { ping, traceroute, appRequest } from '../sim';
 import { dhcpRelease, dhcpRenew, dnsQuery, dnsResolve, dnsServerOf, httpGet, type DnsQuery } from '../services';
 import { getState } from '../compute';
@@ -106,7 +107,7 @@ export function nslookup(s: Session, args: string[], out: string[]) {
   if (!srv) return void out.push('*** Default servers are not available (no DNS server configured)');
   if (isIp(name) && !type) {
     const q = dnsQuery(s.topo, d.id, name, 'PTR', srv);
-    s.lastSim = { title: `DNS query ${name} (PTR)`, steps: q.steps, ok: q.ok && q.records.length > 0 };
+    s.lastSim = dnsView(d, name, 'PTR', q);
     const L = nsText(q, name, 'PTR', srv);
     if (q.ok && q.records.length) L.splice(3, L.length, `Name:    ${q.records[q.records.length - 1].value}`, `Address:  ${name}`);
     return void out.push(...L);
@@ -116,7 +117,7 @@ export function nslookup(s: Session, args: string[], out: string[]) {
     const q6 = dnsQuery(s.topo, d.id, name, 'AAAA', srv);
     if (q6.records.length) return void out.push(...nsText(q6, name, 'AAAA', srv));
   }
-  s.lastSim = { title: `DNS query ${name} (${type ?? 'A'})`, steps: q.steps, ok: q.ok && q.records.length > 0 };
+  s.lastSim = dnsView(d, name, type ?? 'A', q);
   out.push(...nsText(q, name, type ?? 'A', srv));
 }
 
@@ -135,7 +136,7 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
     if (!args[1]) out.push('Usage: ftp <ip-address or name>');
     if (!ip) return true;
     const r = appRequest(s.topo, d.id, ip, 'tcp', 21, 'FTP');
-    s.lastSim = { title: `FTP to ${ip}`, steps: r.steps, ok: r.ok };
+    s.lastSim = { title: `FTP to ${ip}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The TCP connection is open.' : r.reason };
     if (!r.ok) return !!out.push(`ftp: connect: Connection timed out`, `! PacketShala hint: ${r.reason}`);
     out.push(`Connected to ${ip}.`, '220 PacketShala FTP server (simulated)');
     s.ask(`User (${ip}:(none)): `, false, (u) => {
@@ -153,7 +154,7 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
     const ip = need(m[2]);
     if (!ip) return true;
     const r = appRequest(s.topo, d.id, ip, 'tcp', 22, 'SSH');
-    s.lastSim = { title: `SFTP to ${ip}`, steps: r.steps, ok: r.ok };
+    s.lastSim = { title: `SFTP to ${ip}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The TCP connection is open.' : r.reason };
     if (!r.ok) return !!out.push(`ssh: connect to host ${ip} port 22: Connection timed out`, `! PacketShala hint: ${r.reason}`);
     s.ask(`${m[1] ?? 'user'}@${ip}'s password: `, true, (p) => {
       const st = openStore(s.topo, d.id, 'sftp', ip, m[1] ?? 'user', p);
@@ -296,11 +297,12 @@ export function runWinExtra(s: Session, args: string[], out: string[]): boolean 
       const p = k >= 0 ? Number(args[k + 1]) : 0;
       if (p) {
         const t = appRequest(s.topo, d.id, r.ip!, 'tcp', p, 'TCP');
-        s.lastSim = { title: `TCP port ${p} on ${r.ip}`, steps: t.steps, ok: t.ok };
+        s.lastSim = { title: `TCP port ${p} on ${r.ip}`, steps: t.steps, ok: t.ok, note: t.ok ? 'The port is open.' : t.reason };
         out.push(`RemotePort       : ${p}`, `SourceAddress    : ${d.interfaces.find((i) => i.ip)?.ip ?? '-'}`, `TcpTestSucceeded : ${t.ok ? 'True' : 'False'}`);
         if (!t.ok) out.push(`! PacketShala hint: ${t.reason}`);
       } else {
         const t = ping(s.topo, d.id, r.ip!, 2);
+        s.lastSim = pingView(d, t, { name: host });
         out.push(`SourceAddress    : ${d.interfaces.find((i) => i.ip)?.ip ?? '-'}`, `PingSucceeded    : ${t.ok ? 'True' : 'False'}`);
       }
       return true;
@@ -446,7 +448,7 @@ export function runUnix(s: Session, raw: string[], out: string[]): string | void
       if (!r.ok) return void out.push(`traceroute: unknown host ${host}`, `! PacketShala hint: ${r.reason}`);
       const t = traceroute(s.topo, d.id, r.ip!, 30);
       out.push(`traceroute to ${host} (${r.ip}), ${mac ? 64 : 30} hops max, ${mac ? 40 : 60} byte packets`, ...t.hops.map((h) => `${String(h.ttl).padStart(2)}  ${h.ip ? `${h.ip} (${h.ip})  0.512 ms  0.431 ms  0.420 ms` : '* * *'}`));
-      s.lastSim = { title: `traceroute ${host} from ${d.name}`, steps: t.steps, ok: t.reached };
+      s.lastSim = traceView(d, r.ip!, t);
       return;
     }
     case 'curl':
@@ -454,7 +456,7 @@ export function runUnix(s: Session, raw: string[], out: string[]): string | void
       const u = args.slice(1).filter((x) => !x.startsWith('-')).pop();
       if (!u) return void out.push(`usage: ${c} http://host/`);
       const r = httpGet(s.topo, d.id, u);
-      s.lastSim = { title: `HTTP ${u}`, steps: r.steps, ok: r.ok };
+      s.lastSim = { title: `Web page ${u} for ${d.name}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The page is loaded.' : r.reason, test: { type: 'http', from: d.id, to: u } };
       return void out.push(r.ok ? r.body! : `${c}: (28) Failed to connect\n! PacketShala hint: ${r.reason}`);
     }
     case 'arp': {
@@ -500,7 +502,7 @@ function unixPing(s: Session, o: ReturnType<typeof parsePing>, out: string[]) {
   const ok = r.results.filter((x) => x === '!').length;
   out.push('', `--- ${o.host} ping statistics ---`, `${o.count} packets transmitted, ${ok} received, ${Math.round(((o.count - ok) / o.count) * 100)}% packet loss`);
   if (!r.ok && r.reason) out.push(`! PacketShala hint: ${r.reason}`);
-  s.lastSim = { title: `ping ${r0.ip} from ${d.name}`, steps: r.steps, ok: r.ok };
+  s.lastSim = pingView(d, r, { name: o.host, before: 'steps' in r0 ? r0.steps : [] });
 }
 
 function dig(s: Session, args: string[], out: string[]) {
@@ -522,7 +524,7 @@ function dig(s: Session, args: string[], out: string[]) {
   }
   if (!name) return void out.push(`usage: ${args[0]} [@server] name [type]   (dig -x <ip> for a PTR record)`);
   const q = dnsQuery(s.topo, s.d.id, name, type, server);
-  s.lastSim = { title: `DNS query ${name} (${type})`, steps: q.steps, ok: q.ok && q.records.length > 0 };
+  s.lastSim = dnsView(s.d, name, type, q);
   if (!q.ok) return void out.push(';; connection timed out; no servers could be reached', `! PacketShala hint: ${q.reason}`);
   if (short) return void out.push(...q.records.map((r) => r.value));
   if (args[0] === 'host') return void out.push(...(q.records.length ? q.records.map((r) => (r.type === 'PTR' ? `${r.name} domain name pointer ${r.value}` : r.type === 'CNAME' ? `${r.name} is an alias for ${r.value}` : r.type === 'MX' ? `${r.name} mail is handled by ${r.value}` : `${r.name} has address ${r.value}`)) : [`Host ${name} not found: 3(NXDOMAIN)`]));
@@ -619,7 +621,7 @@ function renew(s: Session, name: string | undefined, out: string[]) {
   const i = pick(s, name)[0];
   if (!i) return void out.push(`${name}: no such interface`);
   const r = dhcpRenew(s.topo, d.id, i.name);
-  s.lastSim = { title: `DHCP on ${d.name}`, steps: r.steps, ok: r.ok };
+  s.lastSim = { title: `DHCP on ${d.name}`, steps: r.steps, ok: r.ok, note: r.message.split('\n')[r.ok ? 1 : 0] };
   out.push(`DHCPDISCOVER on ${unixName(d, i)} to 255.255.255.255 port 67`);
   if (r.ok) out.push(`DHCPACK of ${r.ip}`, `bound to ${r.ip}`);
   else out.push('No DHCPOFFERS received.', `! PacketShala hint: ${r.message.replace(/^DHCP request failed: /, '').split('\n')[0]}`);

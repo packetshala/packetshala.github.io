@@ -3,13 +3,14 @@
 import type { Device, Iface, Packet, SimStep, Topology } from './types';
 import { getState, type DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
-import { key, l2Flood, learnAlongPath, type L2Hop } from './l2';
-import { describeL2, firewallCheck, newCtx, protoLabel, serviceListening, step, type AppResult, type SimCtx } from './sim';
+import { backPath, key, l2Flood, learnAlongPath, type L2Hop } from './l2';
+import { firewallCheck, newCtx, serviceListening, type AppResult } from './sim';
+import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
 import { checkAcl6 } from './acl6';
 import { addrsOf, forwards6, getState6, globalsOf, hostNic6, linkLocalOf, lpm6, upAt, v6Enabled, type State6 } from './compute6';
 import { fmt6, inPrefix6, isLinkLocal, mcastMac, parse6, solicitedNode } from './ip6';
 
-export interface Delivery6 {
+export interface Delivery6 extends Walk {
   ok: boolean;
   device?: Device;
   pkt: Packet;
@@ -77,8 +78,19 @@ function route6(ctx: SimCtx, s6: State6, d: Device, dst: bigint, src?: bigint): 
   return { iface, nextHop };
 }
 
+type Neighbor = { dev: Device; iface: string; path: L2Hop[]; mac: string } | { error: string };
+
 /** Neighbor Discovery: NS to the solicited-node group, NA back. Returns who receives the frame. */
-function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: bigint, src: bigint | undefined): { dev: Device; iface: string; path: L2Hop[]; mac: string } | { error: string } {
+function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: bigint, src: bigint | undefined): Neighbor {
+  const outer = ctx.msg;
+  try {
+    return ndAsk(ctx, s6, d, egress, nextHop, src);
+  } finally {
+    ctx.msg = outer;
+  }
+}
+
+function ndAsk(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: bigint, src: bigint | undefined): Neighbor {
   const { topo, st } = ctx;
   if (egress.kind === 'serial') {
     const l = (st.byEnd.get(key(d.id, egress.name)) || [])[0];
@@ -100,7 +112,11 @@ function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: b
   });
   const sn = solicitedNode(nextHop);
   if (!cached || !target) {
-    step(ctx, d, { kind: 'ndp', text: `NDP Neighbor Solicitation: who has ${nhs}? (ICMPv6 type 135 to solicited-node group ${fmt6(sn)} out ${shortIfName(egress.name)})`, outIface: egress.name, srcIp: src !== undefined ? fmt6(src) : undefined, dstIp: fmt6(sn), srcMac: egress.mac, dstMac: mcastMac(sn), proto: 'ICMPv6 NS', icmpType: 'neighbor-solicitation' });
+    if (!ctx.quiet) {
+      ctx.msg = newMsg({ proto: 'NDP', title: `NDP: who has ${nhs}?`, from: d.name, to: target ? topo.devices[target.device].name : 'nobody answers' });
+      const ask = { kind: 'ndp' as const, l4: 'ndp', op: 'request', v6: true, text: `NDP Neighbor Solicitation: who has ${nhs}? (ICMPv6 type 135 to solicited-node group ${fmt6(sn)} out ${shortIfName(egress.name)})`, outIface: egress.name, srcIp: src !== undefined ? fmt6(src) : undefined, dstIp: fmt6(sn), srcMac: egress.mac, dstMac: mcastMac(sn), proto: 'ICMPv6 NS', icmpType: 'neighbor-solicitation' };
+      showFlood(ctx, d, fl, ask, { takes: target ? [target.device] : [], word: 'multicast', ignore: 'their network card does not listen to this group' });
+    }
     if (!target) {
       const why = fl.drops.length ? ` Frame dropped: ${fl.drops[0].reason}.` : '';
       return { error: `${d.name}: Neighbor Discovery for ${nhs} failed - no device answered on ${shortIfName(egress.name)}.${why}` };
@@ -115,7 +131,7 @@ function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: b
     return { error: `${w.name}: the IPv6 ACL ${i.acl6In} on ${shortIfName(i.name)} also blocks Neighbor Discovery (${r.text}) - put "permit icmp any any nd-na" and "permit icmp any any nd-ns" before that line` };
   }
   if (!cached)
-    step(ctx, td, { kind: 'ndp', text: `NDP Neighbor Advertisement: ${nhs} is at ${ti.mac} (ICMPv6 type 136)`, inIface: ti.name, srcIp: nhs, dstIp: src !== undefined ? fmt6(src) : undefined, srcMac: ti.mac, dstMac: egress.mac, proto: 'ICMPv6 NA', icmpType: 'neighbor-advertisement' });
+    showPath(ctx, backPath(st, target.path), { l4: 'ndp', op: 'reply', v6: true, srcIp: nhs, dstIp: src !== undefined ? fmt6(src) : undefined, srcMac: ti.mac, dstMac: egress.mac, proto: 'ICMPv6 NA', icmpType: 'neighbor-advertisement' }, { first: { kind: 'ndp', text: `NDP Neighbor Advertisement: ${nhs} is at ${ti.mac} (ICMPv6 type 136)` }, why: 'it knows this MAC address from the question' });
   if (ctx.commit) {
     d.runtime.nd = d.runtime.nd || [];
     const ent = d.runtime.nd.find((a) => a.ip === nhs);
@@ -131,16 +147,36 @@ function ndResolve(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: b
   return { dev: td, iface: target.iface, path: target.path, mac: ti.mac };
 }
 
-export function sendPacket6(ctx: SimCtx, devId: string, pkt0: Packet, opts: { sourceIface?: string } = {}): Delivery6 {
+interface Send6Opts {
+  sourceIface?: string;
+  title?: string; // name of the message in the packet flow
+}
+
+export function sendPacket6(ctx: SimCtx, devId: string, pkt0: Packet, opts: Send6Opts = {}): Delivery6 {
   const { topo } = ctx;
+  const outer = ctx.msg;
+  const first = ctx.steps.length;
   const s6 = getState6(topo);
+  if (!ctx.quiet) {
+    const dst = parse6(pkt0.dst)!;
+    ctx.msg = packetMsg({ ...pkt0, v6: true }, topo.devices[devId].name, Object.values(topo.devices).find((d) => owns(s6, ctx.st, d, dst))?.name ?? pkt0.dst);
+    if (opts.title) ctx.msg.title = opts.title;
+  }
+  const msg = ctx.msg;
+  const r = walk6(ctx, s6, devId, pkt0, opts);
+  ctx.msg = outer;
+  return { ...r, msg, range: [first, ctx.steps.length] };
+}
+
+function walk6(ctx: SimCtx, s6: State6, devId: string, pkt0: Packet, opts: Send6Opts): Omit<Delivery6, 'range'> {
+  const { topo } = ctx;
   let d = topo.devices[devId];
   let pkt: Packet = { ...pkt0, v6: true };
   ctx.cur = pkt;
   let inIf: Iface | undefined;
   let hops = 0;
   const dst = parse6(pkt.dst)!;
-  const fail = (reason: string): Delivery6 => {
+  const fail = (reason: string): Omit<Delivery6, 'range'> => {
     step(ctx, d, { kind: 'drop', text: `DROPPED: ${reason}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     return { ok: false, pkt, reason, dropAt: d.id, hops };
   };
@@ -169,9 +205,13 @@ export function sendPacket6(ctx: SimCtx, devId: string, pkt0: Packet, opts: { so
       pkt = { ...pkt, ttl: pkt.ttl - 1 };
       ctx.cur = pkt;
       if (pkt.ttl <= 0) {
-        step(ctx, d, { kind: 'drop', text: `Hop limit reached 0 at ${d.name} - ICMPv6 Time Exceeded sent back`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
+        step(ctx, d, { kind: 'drop', text: `DROPPED: hop limit exceeded at ${d.name}: every router takes 1 off, and now it is 0`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
         const from = pickSource(s6, d, inIf.name, parse6(pkt.src)!);
-        return { ok: false, pkt, reason: 'hop-limit', dropAt: d.id, hops, timeExceededFrom: from !== undefined ? fmt6(from) : undefined };
+        const res = { ok: false, pkt, reason: 'hop-limit', dropAt: d.id, hops };
+        if (from === undefined || (pkt.proto === 'icmp' && pkt.icmpType !== 'echo' && pkt.icmpType !== 'echo-reply')) return res;
+        // the router tells the sender; the sender sees this hop only when the message arrives
+        const back = d.id === devId ? undefined : sendPacket6(ctx, d.id, { src: fmt6(from), dst: pkt.src, proto: 'icmp', icmpType: 'time-exceeded', ttl: 64, v6: true, reply: true });
+        return { ...res, timeExceededFrom: !back || (back.ok && back.device?.id === devId) ? fmt6(from) : undefined };
       }
     } else if (owns(s6, ctx.st, d, dst)) {
       step(ctx, d, { kind: 'deliver', text: `${pkt.dst} is a local IPv6 address of ${d.name}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
@@ -227,7 +267,7 @@ export interface Ping6Result {
   dstIp: string;
 }
 
-function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: string; ttl?: number; commit?: boolean } = {}) {
+function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: string; ttl?: number; commit?: boolean; title?: string } = {}) {
   const ctx = newCtx(topo, opts.commit ?? true);
   const src = topo.devices[srcId];
   const s6 = getState6(topo);
@@ -242,10 +282,11 @@ function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: stri
     }
   }
   const hl = opts.ttl ?? (isHostType(src.type) ? 128 : 64);
-  const fwd = sendPacket6(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: hl, v6: true });
+  const fwd = sendPacket6(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: hl, v6: true }, { title: opts.title });
   if (!fwd.ok) return { ctx, fwd, back: null as Delivery6 | null };
   const t = fwd.device!;
   const back = sendPacket6(ctx, t.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: isHostType(t.type) ? 128 : 64, v6: true, reply: true });
+  if (back.ok && back.device && back.device.id !== srcId) wrongDevice(ctx, back.device, src, back, back.pkt.dst);
   return { ctx, fwd, back };
 }
 
@@ -253,17 +294,22 @@ function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: stri
 export function appRequest6(topo: Topology, srcId: string, dst: string, proto: 'tcp' | 'udp', dport: number, app: string, opts: { commit?: boolean } = {}): AppResult {
   const ctx = newCtx(topo, opts.commit ?? true);
   const to = fmt6(parse6(dst)!);
-  const fwd = sendPacket6(ctx, srcId, { src: '', dst: to, proto, sport: 49152 + Math.floor(Math.random() * 1000), dport, ttl: 128, app, v6: true });
-  if (!fwd.ok) return { ok: false, reason: fwd.reason, steps: ctx.steps };
+  const tcp = proto === 'tcp';
+  const fwd = sendPacket6(ctx, srcId, { src: '', dst: to, proto, sport: 49152 + Math.floor(Math.random() * 1000), dport, ttl: 128, app, v6: true, flags: tcp ? 'SYN' : undefined });
+  if (!fwd.ok) return { ok: false, reason: fwd.reason, steps: ctx.steps, ask: fwd.msg };
   const target = fwd.device!;
   const l = serviceListening(target, proto, dport, to);
+  const answer: Packet = { src: fwd.pkt.dst, dst: fwd.pkt.src, proto, sport: fwd.pkt.dport, dport: fwd.pkt.sport, ttl: 128, app, v6: true, reply: true };
   if (!l.ok) {
-    step(ctx, target, { kind: 'drop', text: l.reason!, status: 'drop' });
-    return { ok: false, reason: l.reason, device: target, steps: ctx.steps };
+    step(ctx, target, { kind: 'drop', text: l.reason!, status: 'drop', srcIp: fwd.pkt.src, dstIp: fwd.pkt.dst, proto: protoLabel(fwd.pkt), msg: fwd.msg });
+    if (tcp) sendPacket6(ctx, target.id, { ...answer, flags: 'RST, ACK' });
+    else sendPacket6(ctx, target.id, { src: answer.src, dst: answer.dst, proto: 'icmp', icmpType: 'unreachable', ttl: 64, v6: true, reply: true }, { title: 'ICMPv6 port unreachable' });
+    return { ok: false, reason: l.reason, device: target, steps: ctx.steps, ask: fwd.msg };
   }
-  const back = sendPacket6(ctx, target.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto, sport: fwd.pkt.dport, dport: fwd.pkt.sport, ttl: 128, app, v6: true, reply: true });
-  if (!back.ok || back.device?.id !== srcId) return { ok: false, reason: `request reached ${target.name} but the reply was lost: ${back.reason || 'delivered to wrong device'}`, device: target, steps: ctx.steps };
-  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src };
+  const back = sendPacket6(ctx, target.id, { ...answer, flags: tcp ? 'SYN, ACK' : undefined });
+  if (back.ok && back.device && back.device.id !== srcId) wrongDevice(ctx, back.device, topo.devices[srcId], back, back.pkt.dst);
+  if (!back.ok || back.device?.id !== srcId) return { ok: false, reason: `request reached ${target.name} but the reply was lost: ${back.reason || 'delivered to wrong device'}`, device: target, steps: ctx.steps, ask: fwd.msg };
+  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src, ...(tcp ? tcpTalk(ctx, fwd, back, app) : { ask: fwd.msg, answer: back.msg }) };
 }
 
 export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string } = {}): Ping6Result {
@@ -282,15 +328,16 @@ export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opt
 
 export function traceroute6(topo: Topology, srcId: string, dst: string, maxHops = 30): { hops: { ttl: number; ip?: string; name?: string }[]; reached: boolean; steps: SimStep[] } {
   const hops: { ttl: number; ip?: string; name?: string }[] = [];
-  let steps: SimStep[] = [];
+  const steps: SimStep[] = [];
   const d6 = parse6(dst);
   if (d6 === null) return { hops, reached: false, steps };
   for (let t = 1; t <= maxHops; t++) {
-    const { ctx, fwd, back } = echo6(topo, srcId, fmt6(d6), { ttl: t });
-    steps = ctx.steps;
+    const { ctx, fwd, back } = echo6(topo, srcId, fmt6(d6), { ttl: t, title: `Probe with hop limit ${t}` });
+    for (const s of ctx.steps) steps.push(s);
     if (fwd.ok) {
-      hops.push({ ttl: t, ip: back?.ok ? fmt6(d6) : undefined, name: fwd.device?.name });
-      return { hops, reached: !!back?.ok, steps };
+      const ok = !!back?.ok && back.device?.id === srcId;
+      hops.push({ ttl: t, ip: ok ? fmt6(d6) : undefined, name: fwd.device?.name });
+      return { hops, reached: ok, steps };
     }
     if (fwd.reason === 'hop-limit') {
       hops.push({ ttl: t, ip: fwd.timeExceededFrom, name: fwd.dropAt ? topo.devices[fwd.dropAt]?.name : undefined });

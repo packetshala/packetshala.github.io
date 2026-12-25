@@ -8,6 +8,7 @@ import { key } from '../l2';
 import { fmt6, isIp6, isLinkLocal, parse6, parseCidr6, prefix6 } from '../ip6';
 import { addrsOf, forwards6, getState6, globalsOf, linkLocalOf, ospf6Proc, v6Enabled, type Route6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
+import { pingView, traceView } from '../flow';
 import { raText } from './services2';
 
 type Reg = (modes: string, pattern: string, handler: Handler, opts?: { devs?: string; approx?: boolean }) => void;
@@ -363,12 +364,12 @@ export function doPing6(c: CliCtx, host: string, count: number, source?: string)
   c.out.push(`Success rate is ${Math.round((ok / count) * 100)} percent (${ok}/${count})${ok ? ', round-trip min/avg/max = 0/1/2 ms' : ''}`);
   if (!r.ok && r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
   else if (r.results[0] === '.' && ok) c.out.push('! PacketShala note: the first packet was lost while Neighbor Discovery (NDP) resolved the next-hop MAC address.');
-  c.s.lastSim = { title: `ping ${dst} from ${c.d.name} (IPv6)`, steps: r.steps, ok: r.ok };
+  c.s.lastSim = pingView(c.d, r);
 }
 
 export function doTrace6(c: CliCtx, host: string) {
   const r = traceroute6(c.topo, c.d.id, host);
   c.out.push('Type escape sequence to abort.', `Tracing the route to ${fmt6(parse6(host)!)}`, '');
   for (const h of r.hops) c.out.push(`${String(h.ttl).padStart(3)} ${h.ip ? `${h.ip} 1 msec 0 msec 1 msec` : '*  *  *'}`);
-  c.s.lastSim = { title: `traceroute ${host} from ${c.d.name} (IPv6)`, steps: r.steps, ok: r.reached };
+  c.s.lastSim = traceView(c.d, host, r);
 }

@@ -1,12 +1,14 @@
 import { makeLink, validateConnection } from '../engine/cables';
 import { DEFAULT_MODEL, hasHardware, type HwType } from '../engine/hardware';
 import { create } from 'zustand';
-import type { CableType, Device, DeviceType, Link, Topology, SimStep, Shape } from '../engine/types';
+import type { CableType, Device, DeviceType, Link, Topology, Shape } from '../engine/types';
+import { addressOf, canTest, runTest, type FlowTest, type SimView, type TestType } from '../engine/flow';
+import { readPref, savePref } from './prefs';
 import type { OwnLab } from '../engine/ownlab';
 import { createDevice, emptyTopology, findIface, newId } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
 import { Session } from '../engine/cli/session';
-import { isPhone } from './usePhone';
+import { isCalm, isPhone } from './usePhone';
 import { api, type LabProg, type TopicProg, type TroubleProg } from './api';
 
 // ---------------------------------------------------------------------------
@@ -156,12 +158,6 @@ export interface Mission {
   slot?: 'start' | 'finish';
 }
 
-export interface SimView {
-  title: string;
-  steps: SimStep[];
-  ok: boolean;
-}
-
 interface SimState {
   topo: Topology;
   version: number;
@@ -171,8 +167,20 @@ interface SimState {
   projectName: string;
   dirty: boolean;
   mission: Mission | null;
+  /** packet flow: the test that is shown, its current step, and how it is shown */
   sim: SimView | null;
   simStep: number;
+  simNo: number; // counts the tests: a new one starts its movement again
+  flowOpen: boolean;
+  flowPlaying: boolean;
+  flowSpeed: number;
+  /** open the panel after every ping, DHCP request, web page ... (also from a terminal) */
+  flowAuto: boolean;
+  flowType: TestType;
+  /** "click two devices": the sender is chosen first, then the receiver */
+  pduPick: { from?: string } | null;
+  /** a picture of the canvas is being made: no packet on it */
+  clean: boolean;
   showIps: boolean;
   showPorts: boolean;
   cable: CableType | 'auto';
@@ -204,8 +212,13 @@ interface SimState {
   duplicateDevice: (id: string) => void;
   connect: (a: string, ai: string, b: string, bi: string, cable: CableType) => string | null;
   removeLink: (id: string) => void;
-  setSim: (s: SimView | null) => void;
+  /** show a test in the packet flow; play = the packet starts to move by itself */
+  setSim: (s: SimView | null, play?: boolean) => void;
   setSimStep: (n: number) => void;
+  setFlow: (p: { speed?: number; auto?: boolean }) => void;
+  runFlow: (t: FlowTest) => void;
+  /** a device was clicked while "click two devices" is on */
+  pickPdu: (id: string) => void;
   setProject: (id: number | null, name: string) => void;
   setMission: (m: Mission | null) => void;
   set: (p: Partial<SimState>) => void;
@@ -265,6 +278,8 @@ function restore(t: Topology) {
     selected: st.selected && t.devices[st.selected] ? st.selected : null,
     selectedLink: null,
     sim: null,
+    flowPlaying: false,
+    pduPick: null,
     pendingConnect: null,
     dirty: true,
   });
@@ -282,6 +297,14 @@ export const useSim = create<SimState>((set, get) => ({
   mission: initial.mission,
   sim: null,
   simStep: 0,
+  simNo: 0,
+  flowOpen: false,
+  flowPlaying: false,
+  flowSpeed: readPref('flow.speed', 1),
+  flowAuto: readPref('flow.autoopen', true),
+  flowType: 'ping',
+  pduPick: null,
+  clean: false,
   showIps: true,
   showPorts: true,
   cable: 'auto',
@@ -300,6 +323,8 @@ export const useSim = create<SimState>((set, get) => ({
       selectedLink: null,
       dirty: false,
       sim: null,
+      flowPlaying: false,
+      pduPick: null,
       past: [],
       future: [],
       placing: null,
@@ -513,8 +538,35 @@ export const useSim = create<SimState>((set, get) => ({
     get().touch();
     return null;
   },
-  setSim: (s) => set({ sim: s, simStep: 0 }),
+  setSim: (s, play = false) => set({ sim: s, simStep: 0, simNo: get().simNo + 1, flowPlaying: !!s && play && s.steps.length > 1 && !isCalm(), flowOpen: get().flowOpen || (!!s && (play || get().flowAuto)) }),
   setSimStep: (n) => set({ simStep: n }),
+  setFlow: ({ speed, auto }) => {
+    if (speed !== undefined) savePref('flow.speed', speed);
+    if (auto !== undefined) savePref('flow.autoopen', auto);
+    set({ flowSpeed: speed ?? get().flowSpeed, flowAuto: auto ?? get().flowAuto });
+  },
+  runFlow: (t) => {
+    get().setSim(runTest(get().topo, t), true);
+    set({ flowType: t.type, pduPick: null });
+    get().touch();
+  },
+  pickPdu: (id) => {
+    const { pduPick: p, topo, flowType } = get();
+    const d = topo.devices[id];
+    if (!p || !d) return;
+    const say = (text: string) => useApp.getState().toast(text, 'error');
+    if (!p.from) {
+      if (!canTest(d)) return say(`${d.name} cannot send a test packet. Click a PC, server, router or switch.`);
+      if (!addressOf(topo, d)) return say(`${d.name} has no IP address yet, so it cannot send anything. Give it one first, or click another device.`);
+      return set({ pduPick: { from: id } });
+    }
+    if (p.from === id) return;
+    const to = addressOf(topo, d, topo.devices[p.from]);
+    if (!to) return say(`${d.name} has no IP address yet. Give it one first, or click another device.`);
+    // the name reads better than the address, as long as it means this device
+    const named = Object.values(topo.devices).find((x) => x.name.toLowerCase() === d.name.toLowerCase());
+    get().runFlow({ type: flowType === 'dns' ? 'ping' : flowType, from: p.from, to: named === d ? d.name : to });
+  },
   setProject: (id, name) => {
     set({ projectId: id, projectName: name, dirty: false });
     autosave(get());
@@ -524,5 +576,6 @@ export const useSim = create<SimState>((set, get) => ({
     set({ mission: m });
     autosave(get());
   },
-  set: (p) => set(p),
+  // one tool at a time: placing a device or a cable ends "click two devices"
+  set: (p) => set(p.placing || p.pendingConnect ? { pduPick: null, ...p } : p),
 }));
