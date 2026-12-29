@@ -7,6 +7,7 @@
 // "gigabitEthernet 0/0"), "?" help and Tab completion.
 import { isIp, isValidMac } from '../ip';
 import { IFACE_TYPES, matchIfaceType, normalizeIfName } from '../devices';
+import { helpText, paramText } from './help';
 
 export type ParamType = 'ip' | 'num' | 'word' | 'if' | 'rest' | 'vlist' | 'mac';
 
@@ -220,184 +221,18 @@ export function matchLine<H>(cmds: CommandSpec<H>[], line: string): MatchResult<
 
 // ---------------------------------------------------------------------------
 // help / completion
-export const KW_HELP: Record<string, string> = {
-  enable: 'Turn on privileged commands',
-  disable: 'Turn off privileged commands',
-  configure: 'Enter configuration mode',
-  terminal: 'Configure from the terminal',
-  show: 'Show running system information',
-  ping: 'Send echo messages',
-  traceroute: 'Trace route to destination',
-  exit: 'Exit from current mode',
-  end: 'Exit to privileged EXEC mode',
-  hostname: 'Set system\'s network name',
-  interface: 'Select an interface to configure',
-  ip: 'Global IP configuration subcommands',
-  no: 'Negate a command or set its defaults',
-  vlan: 'VLAN commands',
-  router: 'Enable a routing process',
-  line: 'Configure a terminal line',
-  access: 'Configure access lists',
-  'access-list': 'Add an access list entry',
-  username: 'Establish User Name Authentication',
-  service: 'Modify use of network based services',
-  crypto: 'Encryption module',
-  banner: 'Define a login banner',
-  copy: 'Copy from one file to another',
-  write: 'Write running configuration to memory',
-  reload: 'Halt and perform a cold restart',
-  erase: 'Erase a filesystem',
-  clear: 'Reset functions',
-  shutdown: 'Shutdown the selected interface',
-  description: 'Interface specific description',
-  address: 'Set the IP address of an interface',
-  switchport: 'Set switching mode characteristics',
-  mode: 'Set trunking mode of the interface',
-  access_: 'Set access mode characteristics of the interface',
-  trunk: 'Set trunking characteristics of the interface',
-  'spanning-tree': 'Spanning Tree Subsystem',
-  'channel-group': 'Etherchannel/port bundling configuration',
-  encapsulation: 'Set encapsulation type for an interface',
-  route: 'Establish static routes',
-  network: 'Enable routing on an IP network / Network number and mask',
-  'router-id': 'router-id for this OSPF process',
-  'passive-interface': 'Suppress routing updates on an interface',
-  'default-information': 'Control distribution of default information',
-  name: 'Ascii name of the VLAN',
-  password: 'Set a password',
-  login: 'Enable password checking',
-  transport: 'Define transport protocols for line',
-  'exec-timeout': 'Set the EXEC timeout',
-  running: 'Current operating configuration',
-  'running-config': 'Current operating configuration',
-  'startup-config': 'Contents of startup configuration',
-  version: 'System hardware and software status',
-  brief: 'Brief summary',
-  interfaces: 'Interface status and configuration',
-  arp: 'ARP table',
-  cdp: 'CDP information',
-  lldp: 'LLDP information',
-  ospf: 'OSPF information',
-  neighbor: 'Neighbor list',
-  nat: 'NAT configuration commands',
-  dhcp: 'Configure DHCP server and relay parameters',
-  'helper-address': 'Specify a destination address for UDP broadcasts',
-  'access-group': 'Specify access control for packets',
-  'default-router': 'Default routers',
-  'dns-server': 'DNS servers',
-  option: 'Raw DHCP options (150 = address of the call manager for IP phones)',
-  'telephony-service': 'Configure the call manager for IP phones',
-  ephone: 'Configure an IP phone',
-  'ephone-dn': 'Configure a phone line (directory number)',
-  'dial-peer': 'Where calls to other numbers go',
-  'max-ephones': 'Maximum number of phones',
-  'max-dn': 'Maximum number of phone lines',
-  'source-address': 'Address on which phones are accepted',
-  'mac-address': 'MAC address of the phone',
-  button: 'Connect a button of the phone with a line',
-  'cnf-files': 'Configuration files for the phones',
-  'destination-pattern': 'Numbers of this dial peer',
-  'domain-name': 'Define the default domain name',
-  'excluded-address': 'Prevent DHCP from assigning certain addresses',
-  pool: 'Configure DHCP address pools',
-  secret: 'Assign the privileged level secret / specify the secret for the user',
-  'default-gateway': 'Specify default gateway (if not routing IP)',
-  routing: 'Enable IP routing',
-  ssh: 'Open a secure shell client connection / Configure ssh options',
-  telnet: 'Open a telnet connection',
-  'mac': 'MAC configuration',
-  'port-security': 'Security related command',
-  'address-table': 'MAC forwarding table',
-  'etherchannel': 'EtherChannel information',
-  'access-lists': 'List access lists',
-  'translations': 'Translation entries',
-  'binding': 'DHCP address bindings',
-  'standby': 'HSRP interface configuration commands',
-  do: 'To run exec commands in config mode',
-  'clock': 'Configure time-of-day clock',
-  logging: 'Modify message logging facilities',
-  ntp: 'Configure NTP',
-  'snmp-server': 'Modify SNMP engine parameters',
-  domain: 'IP DNS Resolver',
-  'domain-lookup': 'Enable IP Domain Name System hostname translation',
-  'name-server': 'Specify address of name server to use',
-  host: 'Add an entry to the ip hostname table',
-  inside: 'Inside address translation',
-  outside: 'Outside address translation',
-  source: 'Source address translation',
-  static: 'Specify static local->global mapping',
-  list: 'Specify access list describing local addresses',
-  overload: 'Overload an address translation',
-  standard: 'Standard Access List',
-  extended: 'Extended Access List',
-  'native': 'Set native VLAN when interface is in trunking mode',
-  allowed: 'Set allowed VLAN characteristics when interface is in trunking mode',
-  portfast: 'Spanning tree portfast options',
-  bpduguard: "Don't accept BPDUs on this interface",
-  priority: 'Set the bridge / port priority',
-  root: 'Configure switch as root',
-  cost: 'Change an interface\'s spanning tree port path cost',
-  'secondary': 'Configure switch as secondary root',
-  primary: 'Configure this switch as primary root for this spanning tree',
-  history: 'Display the session command history',
-  mode_: 'Spanning tree operating mode',
-  snooping: 'DHCP Snooping',
-  trust: 'DHCP Snooping trust config',
-  inspection: 'Arp Inspection configuration',
-  'trunk_': 'Interface trunk information',
-  status: 'Interface line status',
-  protocols: 'IP routing protocol process parameters and statistics',
-  speed: 'Configure speed operation',
-  duplex: 'Configure duplex operation',
-  bandwidth: 'Set bandwidth informational parameter',
-  'clock-rate': 'Configure serial interface clock',
-  key: 'Long term key operations',
-  generate: 'Generate new keys',
-  rsa: 'Generate RSA keys',
-  console: 'Primary terminal line',
-  tunnel: 'Protocol-over-protocol tunneling',
-  destination: 'Destination of tunnel packets',
-  protection: 'Enable tunnel protection',
-  bgp: 'Border Gateway Protocol (BGP)',
-  'remote-as': 'Specify a BGP neighbor',
-  'next-hop-self': 'Disable the next hop calculation for this neighbor',
-  'update-source': 'Source of routing updates',
-  stub: 'Specify a stub area',
-  nssa: 'Specify a NSSA area',
-  range: 'Summarize routes matching address/mask (border routers only)',
-  'virtual-link': 'Define a virtual link and its parameters',
-  redistribute: 'Redistribute information from another routing protocol',
-  'route-map': 'Create route-map or enter route-map command mode',
-  'prefix-list': 'Build a prefix list',
-  match: 'Match values from routing table',
-  set: 'Set values',
-  isakmp: 'Configure ISAKMP policy',
-  ipsec: 'Configure IPSEC policy',
-  'transform-set': 'Define transform and settings',
-  peer: 'Allowed Encryption/Decryption peer',
-  vtp: 'Configure global VTP state',
-  'traffic-filter': 'Access control list for packets',
-  guard: 'Change an interface\'s spanning tree guard mode',
-  monitor: 'SPAN information and configuration',
-  vty: 'Virtual terminal',
-  input: 'Define which protocols to use when connecting to the terminal server',
-  local: 'Local password checking',
-  maximum: 'Max secure addresses',
-  violation: 'Security violation mode',
-  sticky: 'Configure dynamic secure addresses as sticky',
-  area: 'Set the OSPF area ID',
-  permit: 'Specify packets to forward',
-  deny: 'Specify packets to reject',
-  remark: 'Access list entry comment',
-  any: 'Any source/destination host',
-  eq: 'Match only packets on a given port number',
-  established: 'Match established connections',
-  'ip_': 'Any Internet Protocol',
-  tcp: 'Transmission Control Protocol',
-  udp: 'User Datagram Protocol',
-  icmp: 'Internet Control Message Protocol',
+const IF_HELP: Record<string, string> = {
+  GigabitEthernet: 'GigabitEthernet IEEE 802.3z',
+  FastEthernet: 'FastEthernet IEEE 802.3',
+  Ethernet: 'IEEE 802.3',
+  Serial: 'Serial',
+  Loopback: 'Loopback interface',
+  Vlan: 'Catalyst Vlans',
+  'Port-channel': 'Ethernet Channel of interfaces',
+  Tunnel: 'Tunnel interface',
+  Null: 'Null interface',
+  Port: 'Ethernet port of the firewall',
 };
-
 export const PARAM_HELP: Record<string, string> = {
   ip: 'A.B.C.D',
   num: '<n>',
@@ -408,7 +243,13 @@ export const PARAM_HELP: Record<string, string> = {
   if: 'interface',
 };
 
-export function helpFor<H>(cmds: CommandSpec<H>[], line: string): string {
+/** where the help is asked: the mode ("@exec", "@config" ...) and the kinds of interfaces the device has */
+export interface HelpAt {
+  mode: string;
+  ifTypes?: string[];
+}
+export function helpFor<H>(cmds: CommandSpec<H>[], line: string, at: HelpAt = { mode: '@exec' }): string {
+  const types = at.ifTypes ?? IFACE_TYPES;
   const partial = !/\s$/.test(line) && line.length > 0;
   const toks = tokenize(line);
   const consumed = partial ? toks.slice(0, -1) : toks;
@@ -424,7 +265,7 @@ export function helpFor<H>(cmds: CommandSpec<H>[], line: string): string {
     if (!r.next.length) return `% Unrecognized command`;
     states = expand(cmds, r.next);
   }
-  if (restMode) return '  LINE    <cr>';
+  if (restMode) return '  LINE    <cr>\n  <cr>';
   if (partial) {
     const p = toks[toks.length - 1].text.toLowerCase();
     const words = new Set<string>();
@@ -432,30 +273,35 @@ export function helpFor<H>(cmds: CommandSpec<H>[], line: string): string {
       const tok = cmds[s.ci].toks[s.pos];
       if (s.pendingIf || !tok) continue;
       if (tok.t === 'kw') for (const w of tok.words) if (w.startsWith(p)) words.add(w);
-      if (tok.t === 'p' && tok.type === 'if') for (const t of IFACE_TYPES) if (t.toLowerCase().startsWith(p)) words.add(t);
+      if (tok.t === 'p' && tok.type === 'if') for (const t of types) if (t.toLowerCase().startsWith(p)) words.add(t);
     }
     return words.size ? [...words].sort().join('  ') : '% Unrecognized command';
   }
   const lines = new Map<string, string>();
+  const add = (k: string, v: string | undefined) => {
+    if (v || !lines.has(k)) lines.set(k, v ?? '');
+  };
   let cr = false;
   for (const s of states) {
     if (complete(cmds, s)) cr = true;
     const tok = cmds[s.ci].toks[s.pos];
     if (s.pendingIf) {
-      lines.set('<0-9>', `${s.pendingIf} interface number`);
+      add('<0-9>', `${s.pendingIf} interface number`);
       continue;
     }
     if (!tok) continue;
+    const path = [at.mode, ...s.kws];
     if (tok.t === 'kw') {
-      for (const w of tok.words) lines.set(w, KW_HELP[w] || KW_HELP[w + '_'] || '');
+      for (const w of tok.words) add(w, helpText(path, w));
     } else {
-      if (tok.type === 'if') {
-        for (const t of IFACE_TYPES) lines.set(t, `${t} IEEE 802.3 / logical interface`);
-      } else if (tok.type === 'num') lines.set(tok.min !== undefined ? `<${tok.min}-${tok.max}>` : '<number>', tok.name);
-      else lines.set(PARAM_HELP[tok.type] || tok.type, tok.name);
+      const text = paramText(path, tok.name);
+      if (tok.type === 'if') for (const t of types) add(t, IF_HELP[t] ?? t);
+      else if (tok.type === 'num') add(tok.min !== undefined ? (tok.min === tok.max ? `<${tok.min}-${tok.max}>` : `<${tok.min}-${tok.max}>`) : '<number>', text ?? tok.name);
+      else add(PARAM_HELP[tok.type] || tok.type, text ?? tok.name);
     }
   }
-  const out = [...lines.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `  ${k.padEnd(20)} ${v}`);
+  const wide = Math.max(14, ...[...lines.keys()].map((k) => k.length));
+  const out = [...lines.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `  ${k.padEnd(wide)}  ${v}`.trimEnd());
   if (cr) out.push('  <cr>');
   return out.join('\n') || '  <cr>';
 }

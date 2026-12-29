@@ -5,6 +5,8 @@
 import type { Device, Iface, Link, Topology } from './types';
 import type { DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
+import { wildMatch } from './ip';
+import { logMessage } from './console';
 
 export interface L2Hop {
   device: string;
@@ -95,6 +97,10 @@ export function farEnds(topo: Topology, st: Pick<DerivedState, 'byEnd' | 'off'>,
   return out;
 }
 
+const macNum = (m: string) => BigInt('0x' + m.replace(/\W/g, ''));
+/** MAC address against an address with a wildcard mask */
+export const macMatch = (m: string, a: string, w: string): boolean => ((macNum(m) ^ macNum(a)) & (0xffffffffffffn ^ macNum(w))) === 0n;
+
 function isBridge(d: Device) {
   return d.type === 'switch' || d.type === 'l3switch' || d.type === 'wrouter';
 }
@@ -161,9 +167,16 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       if (i.kind === 'vlan' && i.vlanId === vlan) endpoint(dev, i.name, path.concat([]));
     }
     // egress ports
+    const guarded = inPort !== null && !!findIface(d, inPort)?.protectedPort;
     for (const port of st.l2Ports.get(dev) || []) {
       const tag = carry(st, dev, port, vlan);
       if (tag === undefined) continue;
+      // "switchport protected": nothing passes between two protected ports of a switch
+      if (guarded && port !== inPort && findIface(d, port)?.protectedPort) {
+        const l = linksAt(st, dev, port)[0];
+        if (l && portUp(st, dev, port)) drops.push({ device: dev, reason: `${d.name}: ${shortIfName(inPort!)} and ${shortIfName(port)} are protected ports ("switchport protected"), so no frame passes between them`, wave: path.length - 1 });
+        continue;
+      }
       if (st.blocked.has(`${dev}|${port}|${vlan}`)) continue;
       // tagged voice frames on an access port are only for phones (a PC would not understand them)
       if (tag !== null && st.oper.get(key(dev, port))?.mode === 'access') {
@@ -234,11 +247,23 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         drop(`${d.name} ${shortIfName(port)}: port-security violation (MAC ${opts.srcMac})`);
         return;
       }
-      // Dynamic ARP inspection
+      if (d.ios?.macStatics?.some((m) => !m.port && m.mac === opts.srcMac && m.vlan === vlan)) {
+        drop(`${d.name}: the MAC address ${opts.srcMac} is blocked ("mac address-table static ... drop")`);
+        return;
+      }
+      // Dynamic ARP inspection: ARP access list first, then the DHCP snooping and static bindings
       if (opts.kind === 'arp' && d.ios && d.ios.arpInspectionVlans.includes(vlan) && !ifc.arpInspTrust && opts.srcIp) {
-        const ok = d.runtime.snoopBindings.some((b) => b.mac === opts.srcMac && b.ip === opts.srcIp);
+        const acl = d.ios.arpAcls?.[d.ios.arpFilter?.[vlan] ?? ''];
+        const hit = acl?.find((e) => wildMatch(opts.srcIp!, e.ip, e.wild) && macMatch(opts.srcMac, e.mac, e.macWild));
+        const bound = d.runtime.snoopBindings.some((b) => b.mac === opts.srcMac && b.ip === opts.srcIp && b.vlan === vlan) || !!d.ios.srcBindings?.some((b) => b.mac === opts.srcMac && b.ip === opts.srcIp && b.vlan === vlan);
+        const ok = hit ? hit.action === 'permit' : bound;
+        if (opts.enforce) {
+          const n = ((d.runtime.dai = d.runtime.dai ?? {})[vlan] ??= { fwd: 0, drop: 0, dhcpDrop: 0, aclDrop: 0, dhcpOk: 0, aclOk: 0 });
+          n[ok ? 'fwd' : 'drop']++;
+          n[ok ? (hit ? 'aclOk' : 'dhcpOk') : hit ? 'aclDrop' : 'dhcpDrop']++;
+        }
         if (!ok) {
-          if (opts.enforce) d.runtime.log.push(`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Req) on ${shortIfName(port)}, vlan ${vlan}.([${opts.srcMac}/${opts.srcIp}])`);
+          if (opts.enforce) logMessage(topo, d, `%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Req) on ${shortIfName(port)}, vlan ${vlan}.([${opts.srcMac}/${opts.srcIp}])`);
           drop(`${d.name}: Dynamic ARP Inspection dropped ARP from ${opts.srcIp} on untrusted port ${shortIfName(port)} (no DHCP snooping binding)`);
           return;
         }
@@ -379,10 +404,10 @@ function portSecurityOk(topo: Topology, d: Device, ifc: Iface, opts: FloodOpts):
     if (ps.violation === 'shutdown') {
       ifc.errDisabled = true;
       topo.rev++;
-      d.runtime.log.push(`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
-      d.runtime.log.push(`%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIfName(ifc.name)}, putting ${shortIfName(ifc.name)} in err-disable state`);
+      logMessage(topo, d, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
+      logMessage(topo, d, `%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIfName(ifc.name)}, putting ${shortIfName(ifc.name)} in err-disable state`);
     } else if (ps.violation === 'restrict') {
-      d.runtime.log.push(`%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
+      logMessage(topo, d, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
     }
   }
   return false;

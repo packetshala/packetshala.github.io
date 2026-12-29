@@ -336,7 +336,6 @@ function registerOspf(cmd: Reg) {
   each('ip ospf message-digest-key <num:id:1-255> md5 <word:k>', md5);
   each('ip ospf message-digest-key <num:id:1-255> md5 <num:e:0-7> <word:k>', md5);
   each('no ip ospf message-digest-key <num:id:1-255>', (i, a) => (i.ospfMd5 = (i.ospfMd5 || []).filter((k) => k.id !== Number(a.id))));
-  cmd(IFM, 'ip ospf mtu-ignore', () => {}, { devs: RT, approx: true });
 
   // ---- show
   const show = (pattern: string, f: (c: CliCtx, a: Args) => string) => cmd(EXEC, pattern, (c, a) => void c.out.push(f(c, a)), { devs: RT });

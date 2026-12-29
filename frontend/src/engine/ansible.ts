@@ -247,6 +247,11 @@ class Conn {
   prompt() {
     return this.s.prompt();
   }
+  /** log out: the VTY line is free again */
+  close() {
+    if (this.s.remote) this.s.remote.closed = true;
+    this.s.remote = null;
+  }
   /** a question of the device (password, confirm) is open */
   busy() {
     return (this.s.remote ?? this.s).pending.length > 0;
@@ -368,6 +373,14 @@ function section(rc: string, parents: string[]): string[] {
 const vlanLines = (v: Map_): string[] => [`vlan ${v.vlan_id}`, ...(v.name ? [` name ${v.name}`] : [])];
 
 function runModule(topo: Topology, from: string, host: string, vars: Record<string, string>, name: string, a: Y, scope: Map_, check: boolean): Result {
+  const open: Conn[] = [];
+  try {
+    return moduleRun(topo, from, host, vars, name, a, scope, check, open);
+  } finally {
+    for (const c of open) c.close();
+  }
+}
+function moduleRun(topo: Topology, from: string, host: string, vars: Record<string, string>, name: string, a: Y, scope: Map_, check: boolean, open: Conn[]): Result {
   const arg = isMap(a) ? a : {};
   if (name === 'debug') {
     if (arg.var !== undefined) {
@@ -377,6 +390,7 @@ function runModule(topo: Topology, from: string, host: string, vars: Record<stri
     return { state: 'ok', show: JSON.stringify({ msg: arg.msg ?? 'Hello world!' }, null, 4) };
   }
   const c = new Conn(topo, from, host, vars);
+  open.push(c);
   const send = (lines: string[]) => {
     c.priv();
     c.cmd('configure terminal');

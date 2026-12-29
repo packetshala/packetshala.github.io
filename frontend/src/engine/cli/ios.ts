@@ -5,7 +5,7 @@
 import type { Device, Iface, SimStep, Topology, AclEntry, LineCfg } from '../types';
 import { pingView, traceView } from '../flow';
 import { compilePattern, type Args, type CommandSpec } from './parser';
-import { findIface, isSwitchType, normalizeIfName, shortIfName, defaultIos, buildInterfaces, ifaceMaker } from '../devices';
+import { findIface, isSwitchType, normalizeIfName, shortIfName, defaultIos, buildInterfaces, ifaceMaker, factoryName, hostOf } from '../devices';
 import { reconcileInterfaces } from '../hardware';
 import { getState } from '../compute';
 import { isIp, isValidMask, ipToInt, networkOf, broadcastOf, maskToPrefix, parseVlanList, vlanListToString, sameSubnet, isValidMac, prefixToMask } from '../ip';
@@ -17,8 +17,10 @@ import { DEFAULT_CLOCK_RATE, serialRole } from '../cables';
 import { loginQuietLeft } from './session';
 import { runningConfig } from './runconfig';
 import * as S from './show';
+import { autoArchive } from './show2';
 import { ping, traceroute, appRequest } from '../sim';
-import { dnsResolve, sendSyslog, tftpPut } from '../services';
+import { dnsResolve } from '../services';
+import { logMessage } from '../console';
 import type { Session } from './session';
 import { registerIpv6, doPing6, doTrace6 } from './ios6';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
@@ -27,6 +29,9 @@ import { bgpProtocolsText, registerRouting } from './routing';
 import { registerVpn } from './vpn';
 import { registerServices } from './services2';
 import { registerVoice } from './voice';
+import { registerSystem } from './system';
+import { registerSwitching2 } from './switching2';
+import { registerIpMore } from './ipmore';
 import { vtpChanged, vtpMode } from '../vtp';
 import { isIp6 } from '../ip6';
 import { appRequest6 } from '../sim6';
@@ -34,7 +39,7 @@ import { dhcpClientRequest, duplexWarning, pingSource, plain7, registerCcna2, sh
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
+export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
 
 export interface CliCtx {
   s: Session;
@@ -74,40 +79,10 @@ function statusOf(c: CliCtx, i: Iface) {
   return { line: !!s?.line, proto: !!s?.proto };
 }
 
-function linkMessages(c: CliCtx, i: Iface, before: { line: boolean; proto: boolean }) {
-  const after = statusOf(c, i);
-  const msg = (m: string) => {
-    c.out.push(m);
-    sendSyslog(c.topo, c.d.id, m);
-  };
-  if (i.shutdown) {
-    msg(`%LINK-5-CHANGED: Interface ${i.name}, changed state to administratively down`);
-    if (before.proto) msg(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to down`);
-    return;
-  }
-  if (after.line && !before.line) msg(`%LINK-${i.kind === 'vlan' || i.kind === 'subif' ? '5-CHANGED' : '3-UPDOWN'}: Interface ${i.name}, changed state to up`);
-  if (after.proto && !before.proto) msg(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to up`);
-  if (!after.line) msg(`%LINK-5-CHANGED: Interface ${i.name}, changed state to down`);
-}
 
 // ---------------------------------------------------------------------------
 // EXEC mode
 // ---------------------------------------------------------------------------
-cmd('user', 'enable', (c) => c.s.doEnable());
-cmd('priv', 'enable', () => {});
-cmd('priv', 'disable', (c) => c.s.setMode('user'));
-cmd(EXEC, '{exit|logout|quit}', (c) => c.s.doExitExec());
-cmd('priv', 'configure terminal', (c) => {
-  c.out.push('Enter configuration commands, one per line.  End with CNTL/Z.');
-  c.s.setMode('config');
-});
-cmd('priv', 'configure', (c) => {
-  c.out.push('Configuring from terminal, memory, or network [terminal]? ');
-  c.out.push('Enter configuration commands, one per line.  End with CNTL/Z.');
-  c.s.setMode('config');
-});
-cmd(EXEC, 'terminal length <num:n:0-512>', () => {});
-cmd(EXEC, 'terminal monitor', () => {});
 cmd(EXEC, 'ping <word:host>', (c, a) => doPing(c, str(a, 'host'), { count: 5 }));
 cmd(EXEC, 'ping <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), { count: Number(a.n) }));
 cmd(EXEC, 'ping <word:host> source <word:src>', (c, a) => doPing(c, str(a, 'host'), { count: 5, source: str(a, 'src') }));
@@ -116,82 +91,13 @@ cmd(EXEC, 'ping ipv6 <word:host>', (c, a) => doPing(c, str(a, 'host'), { count: 
 cmd(EXEC, 'ping ipv6 <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), { count: Number(a.n) }));
 cmd(EXEC, 'traceroute ipv6 <word:host>', (c, a) => doTrace(c, str(a, 'host')));
 cmd(EXEC, 'traceroute <word:host>', (c, a) => doTrace(c, str(a, 'host')));
-cmd(EXEC, 'ssh -l <word:user> <word:host>', (c, a) => c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')));
-cmd(EXEC, 'ssh -v 2 -l <word:user> <word:host>', (c, a) => c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')));
-cmd(EXEC, 'telnet <word:host> [<num:port:1-65535>]', (c, a) => {
-  if (a.port === undefined || Number(a.port) === 23) return c.s.openVty(str(a, 'host'), 'telnet');
-  c.out.push(c.s.telnetPort(str(a, 'host'), Number(a.port), 'ios'));
-});
-
 cmd('priv', '{copy} running-config startup-config', (c) => {
   c.s.ask('Destination filename [startup-config]? ', false, () => {
     saveStartup(c.d);
+    autoArchive(c.topo, c.d);
     return 'Building configuration...\n[OK]';
   });
 });
-cmd('priv', 'write', (c) => {
-  saveStartup(c.d);
-  c.out.push('Building configuration...', '[OK]');
-});
-cmd('priv', 'write memory', (c) => {
-  saveStartup(c.d);
-  c.out.push('Building configuration...', '[OK]');
-});
-cmd('priv', '{erase} startup-config', (c) => {
-  c.s.ask('Erasing the nvram filesystem will remove all configuration files! Continue? [confirm]', false, (x) => {
-    if (x.trim().toLowerCase().startsWith('n')) return '';
-    c.d.startup = null;
-    return '[OK]\nErase of nvram: complete';
-  });
-});
-cmd('priv', 'write erase', (c) => {
-  c.d.startup = null;
-  c.out.push('Erasing the nvram filesystem will remove all configuration files! Continue? [confirm]', '[OK]', 'Erase of nvram: complete');
-});
-cmd('priv', 'reload', (c) => {
-  const doReload = () => {
-    c.s.ask('Proceed with reload? [confirm]', false, (x) => {
-      if (x.trim().toLowerCase().startsWith('n')) return '';
-      restoreStartup(c.topo, c.d, false);
-      c.s.afterReload();
-      return `\n%SYS-5-RELOAD: Reload requested by console.\n\nSystem Bootstrap, Version 15.1 (PacketShala)\n...\nPress RETURN to get started!\n${c.d.startup ? '' : '\n--- System Configuration Dialog ---\n(no startup-config - device starts with default configuration)'}`;
-    });
-    return '';
-  };
-  if (isModified(c.d)) {
-    c.s.ask('System configuration has been modified. Save? [yes/no]: ', false, (x) => {
-      if (x.trim().toLowerCase().startsWith('y')) saveStartup(c.d);
-      doReload();
-      return x.trim().toLowerCase().startsWith('y') ? 'Building configuration...\n[OK]' : '';
-    });
-  } else doReload();
-});
-cmd('priv', 'clear arp-cache', (c) => {
-  c.d.runtime.arp = [];
-});
-cmd('priv', 'clear mac address-table dynamic', (c) => {
-  c.d.runtime.mac = [];
-});
-cmd('priv', 'clear mac address-table', (c) => {
-  c.d.runtime.mac = [];
-});
-cmd('priv', 'clear ip nat translation *', (c) => {
-  c.d.runtime.nat = c.d.runtime.nat.filter((e) => e.static);
-});
-cmd('priv', 'clear ip ospf process', (c) => {
-  c.s.ask('Reset ALL OSPF processes? [no]: ', false, () => '');
-});
-cmd('priv', 'clear access-list counters', (c) => {
-  for (const acl of Object.values(ios(c).acls)) for (const e of acl.entries) e.hits = 0;
-});
-cmd('priv', 'clear port-security sticky', (c) => {
-  for (const i of c.d.interfaces) if (i.portSecurity) i.portSecurity.macs = [];
-  bump(c);
-}, { devs: SW });
-cmd('priv', 'clock set <rest:t>', (c) => c.out.push('% PacketShala: the device clock follows your computer clock (clock set is approximated)'), { approx: true });
-cmd(EXEC, 'debug <rest:x>', (c) => c.out.push('% PacketShala: debug output is not simulated. Use the Packet Flow panel to see packets hop by hop.'), { approx: true });
-cmd(EXEC, 'undebug all', () => {});
-
 // ---------------------------------------------------------------------------
 // show commands
 // ---------------------------------------------------------------------------
@@ -209,7 +115,6 @@ cmd('priv', 'show startup-config', (c) => {
   if (!c.d.startup) return void c.out.push('startup-config is not present');
   c.out.push(runningConfig(c.d, c.d.startup.ios, c.d.startup.ifaces, c.d.startup.name).replace('Current configuration', 'Using 1234 out of 262144 bytes\n!\nCurrent configuration'));
 });
-cmd(EXEC, 'show version', (c) => c.out.push(S.showVersion(c.d, c.s.uptime())));
 cmd(EXEC, 'show inventory', (c) => c.out.push(S.showInventory(c.d)), { devs: 'router,switch,l3switch' });
 cmd(EXEC, 'show ip interface brief', (c) => c.out.push(S.showIpIntBrief(c.topo, c.d)));
 cmd(EXEC, 'show ip interface', (c) => c.out.push(S.showIpInterface(c.topo, c.d)));
@@ -245,9 +150,7 @@ cmd(EXEC, 'show interfaces switchport', (c) => {
 cmd(EXEC, 'show ip route', (c) => c.out.push(S.showIpRoute(c.topo, c.d)));
 cmd(EXEC, 'show ip route {connected|static|ospf|eigrp|rip|bgp}:f', (c, a) => c.out.push(S.showIpRoute(c.topo, c.d, str(a, 'f'))));
 cmd(EXEC, 'show vlan brief', (c) => c.out.push(S.showVlanBrief(c.topo, c.d)), { devs: SW });
-cmd(EXEC, 'show vlan', (c) => c.out.push(S.showVlanBrief(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show mac address-table', (c) => c.out.push(S.showMacTable(c.topo, c.d)), { devs: SW });
-cmd(EXEC, 'show mac address-table dynamic', (c) => c.out.push(S.showMacTable(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show ip ospf neighbor', (c) => c.out.push(S.showOspfNeighbor(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip ospf database', (c) => c.out.push(S.showOspfDatabase(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip ospf interface', (c) => c.out.push(showOspfInterface(c.topo, c.d)), { devs: RT });
@@ -257,9 +160,6 @@ cmd(EXEC, 'show ip ospf', (c) => c.out.push(S.showOspf(c.topo, c.d)), { devs: RT
 cmd(EXEC, 'show ip protocols', (c) => c.out.push([S.showIpProtocols(c.topo, c.d), eigrpProtocolsText(c).join('\n'), ripProtocolsText(c), bgpProtocolsText(c)].filter(Boolean).join('\n\n')), { devs: RT });
 cmd(EXEC, '{show} {arp}', (c) => c.out.push(S.showArp(c.topo, c.d)));
 cmd(EXEC, 'show ip arp', (c) => c.out.push(S.showArp(c.topo, c.d)));
-cmd(EXEC, 'show cdp neighbors', (c) => c.out.push(S.showCdp(c.topo, c.d, false)));
-cmd(EXEC, 'show cdp neighbors detail', (c) => c.out.push(S.showCdp(c.topo, c.d, true)));
-cmd(EXEC, 'show lldp neighbors', (c) => c.out.push(S.showCdp(c.topo, c.d, false, true)));
 cmd(EXEC, 'show spanning-tree', (c) => c.out.push(S.showSpanningTree(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show spanning-tree summary', (c) => c.out.push(S.showStpSummary(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show errdisable recovery', (c) => {
@@ -271,14 +171,6 @@ cmd(EXEC, 'show errdisable recovery', (c) => {
 cmd('config', 'errdisable recovery cause <word:k>', (c, a) => setExtra(c, new RegExp(`^errdisable recovery cause ${str(a, 'k')}$`), `errdisable recovery cause ${str(a, 'k')}`), { devs: SW, approx: true });
 cmd('config', 'errdisable recovery interval <num:n:30-86400>', (c, a) => setExtra(c, /^errdisable recovery interval /, `errdisable recovery interval ${a.n}`), { devs: SW, approx: true });
 cmd('config', 'no errdisable recovery cause <word:k>', (c, a) => setExtra(c, new RegExp(`^errdisable recovery cause ${str(a, 'k')}$`)), { devs: SW });
-cmd('config', 'mac address-table static <word:m> vlan <num:v:1-4094> interface <if:if>', (c, a) => {
-  const i = findIface(c.d, str(a, 'if'));
-  if (!i) return void c.out.push('% Invalid interface');
-  setExtra(c, new RegExp(`^mac address-table static ${str(a, 'm')} vlan ${a.v} `), `mac address-table static ${str(a, 'm').toLowerCase()} vlan ${a.v} interface ${i.name}`);
-}, { devs: SW, approx: true });
-cmd('config', 'port-channel load-balance <word:m>', (c, a) => setExtra(c, /^port-channel load-balance /, `port-channel load-balance ${str(a, 'm')}`), { devs: SW, approx: true });
-cmd(IFM, 'mls qos trust {cos|dscp}:t', (c) => c.out.push('% PacketShala: QoS is not simulated; this command is accepted and has no effect.'), { devs: SW });
-cmd('line', 'history size <num:n:0-256>', () => {}, { approx: true });
 cmd(EXEC, 'show spanning-tree vlan <num:v:1-4094>', (c, a) => c.out.push(S.showSpanningTree(c.topo, c.d, Number(a.v))), { devs: SW });
 cmd(EXEC, 'show etherchannel summary', (c) => c.out.push(S.showEtherchannel(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show access-lists', (c) => c.out.push(S.showAccessLists(c.d)));
@@ -286,37 +178,11 @@ cmd(EXEC, 'show access-lists <word:n>', (c, a) => c.out.push(S.showAccessLists(c
 cmd(EXEC, 'show ip access-lists', (c) => c.out.push(S.showAccessLists(c.d)));
 cmd(EXEC, 'show ip nat translations', (c) => c.out.push(S.showNat(c.d, false)), { devs: L3 + ',l3switch' });
 cmd(EXEC, 'show ip nat statistics', (c) => c.out.push(S.showNat(c.d, true)), { devs: L3 + ',l3switch' });
-cmd(EXEC, 'show ip dhcp binding', (c) => c.out.push(S.showDhcpBinding(c.d)));
 cmd(EXEC, 'show ip dhcp pool', (c) => c.out.push(S.showDhcpPool(c.d)));
 cmd(EXEC, 'show ip dhcp snooping', (c) => c.out.push(S.showDhcpSnooping(c.d, false)), { devs: SW });
 cmd(EXEC, 'show ip dhcp snooping binding', (c) => c.out.push(S.showDhcpSnooping(c.d, true)), { devs: SW });
 cmd(EXEC, 'show port-security', (c) => c.out.push(S.showPortSecurity(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show port-security interface <if:if>', (c, a) => c.out.push(S.showPortSecurity(c.topo, c.d, str(a, 'if'))), { devs: SW });
-cmd(EXEC, 'show ip ssh', (c) => {
-  const o = ios(c);
-  if (!o.rsaBits) c.out.push('SSH Disabled - version 1.99', '%Please create RSA keys to enable SSH (and crypto key generate rsa).');
-  else c.out.push(`SSH Enabled - version ${o.sshVersion === 2 ? '2.0' : '1.99'}`, 'Authentication timeout: 120 secs; Authentication retries: 3', `Minimum expected Diffie Hellman key size : 1024 bits`, `IOS Keys in SECSH format(ssh-rsa, base64 encoded): ${o.rsaBits}-bit key present`);
-});
-cmd(EXEC, 'show ssh', (c) => c.out.push('%No SSHv2 server connections running.'));
-cmd(EXEC, 'show history', (c) => c.out.push(c.s.history.slice(-20).map((h) => '  ' + h).join('\n')));
-cmd(EXEC, 'show clock', (c) => {
-  const d = new Date();
-  c.out.push(`*${d.toTimeString().slice(0, 8)}.${String(d.getMilliseconds()).padStart(3, '0')} UTC ${d.toDateString()}`);
-});
-cmd(EXEC, 'show ntp status', (c) => c.out.push(S.showNtp(c.topo, c.d, false)));
-cmd(EXEC, 'show ntp associations', (c) => c.out.push(S.showNtp(c.topo, c.d, true)));
-cmd(EXEC, 'show logging', (c) => {
-  const o = ios(c);
-  c.out.push('Syslog logging: enabled (0 messages dropped, 0 flushes, 0 overruns)', '    Console logging: level debugging', `    Trap logging: level informational, ${o.loggingHosts.length} message lines logged`);
-  for (const h of o.loggingHosts) c.out.push(`        Logging to ${h}  (udp port 514)`);
-  // a switch repeats this CDP message every minute as long as the mismatch is there
-  const cdp = c.d.interfaces.map((i) => duplexWarning(c.topo, c.d, i)).filter((x) => x && !c.d.runtime.log.some((l) => l.includes(x)));
-  c.out.push('', 'Log Buffer:', ...c.d.runtime.log.slice(-30), ...cdp.map((x) => `*${x}`));
-});
-cmd(EXEC, 'show users', (c) => c.out.push('    Line       User       Host(s)              Idle       Location', `*  0 con 0                idle                 00:00:00`));
-cmd(EXEC, 'show flash:', (c) => c.out.push(flashText(c.d)));
-cmd(EXEC, 'show snmp community', (c) => c.out.push(...ios(c).snmpCommunities.map((s) => `Community name: ${s.name}\nCommunity Index: ${s.name}\nstorage-type: nonvolatile  active  access: ${s.mode === 'RO' ? 'read-only' : 'read-write'}\n`)));
-
 // ---------------------------------------------------------------------------
 // global configuration
 // ---------------------------------------------------------------------------
@@ -329,10 +195,11 @@ cmd('config', 'hostname <word:name>', (c, a) => {
   const n = str(a, 'name');
   if (!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(n)) return void c.out.push('% Hostname contains one or more illegal characters (must start with a letter; letters, digits, - and _ only).');
   c.d.name = n;
+  delete c.d.hostname;
   bump(c);
 });
 cmd('config', 'no hostname', (c) => {
-  c.d.name = c.d.type === 'router' ? 'Router' : 'Switch';
+  c.d.hostname = factoryName(c.d.type);
   bump(c);
 });
 // "security passwords min-length": shorter passwords are refused
@@ -344,31 +211,6 @@ export function pwTooShort(c: CliCtx, pw: string): boolean {
 }
 cmd('config', 'security passwords min-length <num:n:0-16>', (c, a) => void (ios(c).minPasswordLength = Number(a.n) || undefined));
 cmd('config', 'no security passwords min-length', (c) => void (ios(c).minPasswordLength = undefined));
-cmd('config', 'login block-for <num:b:1-65535> attempts <num:n:1-65535> within <num:w:1-65535>', (c, a) => void (ios(c).loginBlock = { blockFor: Number(a.b), attempts: Number(a.n), within: Number(a.w) }));
-cmd('config', 'no login block-for', (c) => void (ios(c).loginBlock = undefined));
-cmd(EXEC, 'show login', (c) => {
-  const b = ios(c).loginBlock;
-  if (!b) return void c.out.push('     No login delay has been applied.\n     No Quiet-Mode access list has been configured.\n\n     Router NOT enabled to watch for login Attacks');
-  const q = loginQuietLeft(c.d);
-  c.out.push(`     A default login delay of 1 seconds is applied.\n     No Quiet-Mode access list has been configured.\n\n     Router enabled to watch for login Attacks.\n     If more than ${b.attempts} login failures occur in ${b.within} seconds or less,\n       logins will be disabled for ${b.blockFor} seconds.\n\n     Router presently in ${q ? `Quiet-Mode. Will remain in Quiet-Mode for ${q} seconds.` : 'Normal-Mode.'}`);
-});
-cmd('config', 'enable secret <word:pw>', (c, a) => {
-  if (pwTooShort(c, str(a, 'pw'))) return;
-  ios(c).enableSecret = str(a, 'pw');
-  if (ios(c).enablePassword === str(a, 'pw')) c.out.push('% The enable secret you have chosen is the same as your enable password.');
-});
-cmd('config', 'enable secret 0 <word:pw>', (c, a) => void (ios(c).enableSecret = str(a, 'pw')));
-cmd('config', 'enable secret 5 <word:h>', (c, a) => {
-  if (!isType5(str(a, 'h'))) return void c.out.push('ERROR: The secret you entered is not a valid encrypted secret.', 'To enter an UNENCRYPTED secret, do not specify type 5 encryption.');
-  ios(c).enableSecret = str(a, 'h');
-});
-cmd('config', 'enable password 7 <word:pw>', (c, a) => void (ios(c).enablePassword = plain7(str(a, 'pw'))));
-cmd('config', 'enable password <word:pw>', (c, a) => {
-  if (pwTooShort(c, str(a, 'pw'))) return;
-  ios(c).enablePassword = str(a, 'pw');
-});
-cmd('config', 'no enable secret', (c) => void (ios(c).enableSecret = undefined));
-cmd('config', 'no enable password', (c) => void (ios(c).enablePassword = undefined));
 cmd('config', 'service password-encryption', (c) => void (ios(c).servicePwdEnc = true));
 cmd('config', 'no service password-encryption', (c) => void (ios(c).servicePwdEnc = false));
 // lines that Packet Tracer / IOS write into every running-config, so a pasted config is accepted
@@ -376,9 +218,6 @@ const setExtra = (c: CliCtx, drop: RegExp, line?: string) => {
   ios(c).extraLines = ios(c).extraLines.filter((x) => !drop.test(x));
   if (line) ios(c).extraLines.push(line);
 };
-cmd('config', 'service timestamps {log|debug}:k <rest:x>', (c, a) => setExtra(c, new RegExp(`^(no )?service timestamps ${str(a, 'k')}\\b`), `service timestamps ${str(a, 'k')} ${str(a, 'x')}`), { approx: true });
-cmd('config', 'no service timestamps {log|debug}:k <rest:x>', (c, a) => setExtra(c, new RegExp(`^(no )?service timestamps ${str(a, 'k')}\\b`), `no service timestamps ${str(a, 'k')} ${str(a, 'x')}`), { approx: true });
-cmd('config', 'no service timestamps {log|debug}:k', (c, a) => setExtra(c, new RegExp(`^(no )?service timestamps ${str(a, 'k')}\\b`), `no service timestamps ${str(a, 'k')} uptime`), { approx: true });
 cmd('config', 'version <word:v>', () => {}); // IOS accepts the version line of a saved config
 cmd('config', 'license udi pid <word:p> sn <word:s>', () => {}); // hardware identity line of a saved config
 cmd('config', '{ip|ipv6}:f cef', (c, a) => setExtra(c, new RegExp(`^no ${str(a, 'f')} cef$`)), { devs: RT, approx: true });
@@ -398,12 +237,7 @@ cmd('config', 'no ip domain-name', (c) => void (ios(c).domainName = undefined));
 cmd('config', 'no ip domain-lookup', (c) => void (ios(c).domainLookup = false));
 cmd('config', 'no ip domain lookup', (c) => void (ios(c).domainLookup = false));
 cmd('config', 'ip domain-lookup', (c) => void (ios(c).domainLookup = true));
-cmd('config', 'ip name-server <ip:ip>', (c, a) => {
-  if (!ios(c).nameServers.includes(str(a, 'ip'))) ios(c).nameServers.push(str(a, 'ip'));
-});
-cmd('config', 'no ip name-server <ip:ip>', (c, a) => void (ios(c).nameServers = ios(c).nameServers.filter((x) => x !== str(a, 'ip'))));
 cmd('config', 'ip host <word:h> <ip:ip>', (c, a) => void (ios(c).hosts[str(a, 'h').toLowerCase()] = str(a, 'ip')));
-cmd('config', 'no ip host <word:h>', (c, a) => void delete ios(c).hosts[str(a, 'h').toLowerCase()]);
 cmd('config', 'ip dns server', (c) => void (ios(c).extraLines.includes('ip dns server') || ios(c).extraLines.push('ip dns server')), { approx: true });
 
 const addUser = (c: CliCtx, name: string, pw: string, secret: boolean, priv = 1) => {
@@ -441,7 +275,7 @@ const genKeys = (c: CliCtx, bits: number, out: string[]) => {
   out.push(`% Generating ${bits} bit RSA keys, keys will be non-exportable...[OK]`, `%SSH-5-ENABLED: SSH 1.99 has been enabled`);
 };
 const keyPrecheck = (c: CliCtx): boolean => {
-  if (/^(router|switch)$/i.test(c.d.name)) {
+  if (/^(router|switch)$/i.test(hostOf(c.d))) {
     c.out.push('% Please define a hostname other than Router.');
     return false;
   }
@@ -453,7 +287,7 @@ const keyPrecheck = (c: CliCtx): boolean => {
 };
 cmd('config', 'crypto key generate rsa', (c) => {
   if (!keyPrecheck(c)) return;
-  c.out.push(`The name for the keys will be: ${c.d.name}.${ios(c).domainName}`, 'Choose the size of the key modulus in the range of 360 to 4096 for your', '  General Purpose Keys. Choosing a key modulus greater than 512 may take', '  a few minutes.', '');
+  c.out.push(`The name for the keys will be: ${hostOf(c.d)}.${ios(c).domainName}`, 'Choose the size of the key modulus in the range of 360 to 4096 for your', '  General Purpose Keys. Choosing a key modulus greater than 512 may take', '  a few minutes.', '');
   c.s.ask('How many bits in the modulus [512]: ', false, (x) => {
     const out: string[] = [];
     genKeys(c, Number(x.trim() || '512'), out);
@@ -470,51 +304,6 @@ cmd('config', 'crypto key zeroize rsa', (c) => {
   ios(c).rsaBits = undefined;
   c.out.push('% All RSA keys will be removed.', '%SSH-5-DISABLED: SSH 1.99 has been disabled');
 });
-cmd('config', 'ip ssh version <num:v:1-2>', (c, a) => {
-  const o = ios(c);
-  if (Number(a.v) === 2 && (o.rsaBits ?? 0) < 768) return void c.out.push('Please create RSA keys with at least 768 bits to use SSH version 2 (crypto key generate rsa).');
-  o.sshVersion = Number(a.v);
-});
-cmd('config', 'ip ssh time-out <num:t:1-120>', () => {}, { approx: true });
-cmd('config', 'ip ssh authentication-retries <num:t:0-5>', () => {}, { approx: true });
-cmd('config', 'banner motd <rest:text>', (c, a) => {
-  const t = str(a, 'text');
-  const delim = t[0];
-  const end = t.indexOf(delim, 1);
-  ios(c).banner = end > 0 ? t.slice(1, end) : t.slice(1);
-});
-cmd('config', 'no banner motd', (c) => void (ios(c).banner = undefined));
-// lines
-cmd('config', 'line console 0', (c) => c.s.enterLine('con'));
-cmd('config', 'line vty <num:a:0-15> <num:b:0-15>', (c) => c.s.enterLine('vty'));
-cmd('config', 'line vty <num:a:0-15>', (c) => c.s.enterLine('vty'));
-cmd('config', 'line aux 0', (c) => c.s.enterLine('aux'));
-const auxLine: LineCfg = { login: 'none', transport: 'none' };
-const line = (c: CliCtx): LineCfg => (c.s.lineKind === 'con' ? ios(c).lineCon : c.s.lineKind === 'vty' ? ios(c).lineVty : auxLine);
-cmd('line', 'password <word:pw>', (c, a) => void (pwTooShort(c, str(a, 'pw')) || (line(c).password = str(a, 'pw'))));
-cmd('line', 'password 7 <word:pw>', (c, a) => void (line(c).password = plain7(str(a, 'pw'))));
-cmd('line', 'password 0 <word:pw>', (c, a) => void (line(c).password = str(a, 'pw')));
-cmd('line', 'no password', (c) => void (line(c).password = undefined));
-cmd('line', 'login', (c) => {
-  const l = line(c);
-  l.login = 'login';
-  if (!l.password) c.out.push('% Login disabled on line, until \'password\' is set');
-});
-cmd('line', 'login local', (c) => {
-  line(c).login = 'local';
-  if (ios(c).aaaNewModel) c.out.push('% PacketShala: "aaa new-model" is on, so this line uses AAA method lists ("login authentication <list>"); real IOS does not accept "login local" now.');
-});
-cmd('line', 'no login', (c) => void (line(c).login = 'none'));
-cmd('line', 'transport input {ssh|telnet|all|none}:t', (c, a) => void (line(c).transport = str(a, 't') as 'ssh'));
-cmd('line', 'transport input {ssh|telnet} {ssh|telnet}', (c) => void (line(c).transport = 'all'));
-cmd('line', 'exec-timeout <num:m:0-35791> [<num:s:0-2147483>]', (c, a) => void (line(c).execTimeout = `${a.m} ${a.s ?? 0}`));
-cmd('line', 'access-class <word:acl> in', (c, a) => void (line(c).accessClass = str(a, 'acl')));
-cmd('line', 'no access-class <word:acl> in', (c) => void (line(c).accessClass = undefined));
-cmd('line', 'ipv6 access-class <word:acl> in', (c, a) => void (line(c).accessClass6 = str(a, 'acl')));
-cmd('line', 'no ipv6 access-class <word:acl> in', (c) => void (line(c).accessClass6 = undefined));
-cmd('line', 'logging synchronous', () => {});
-cmd('line', 'privilege level <num:l:0-15>', () => {}, { approx: true });
-
 // interfaces
 cmd('config', 'interface <if:if>', (c, a) => c.s.enterInterface(str(a, 'if')));
 cmd('config', 'interface range <rest:r>', (c, a) => c.s.enterRange(str(a, 'r')));
@@ -587,40 +376,6 @@ cmd('config', 'no ip default-gateway', (c) => {
   ios(c).defaultGateway = undefined;
   bump(c);
 });
-
-const addRoute = (c: CliCtx, a: Args) => {
-  const net = str(a, 'net');
-  const mask = str(a, 'mask');
-  if (!isValidMask(mask)) return void c.out.push('%Inconsistent address and mask');
-  if (networkOf(net, mask) !== net) return void c.out.push('%Inconsistent address and mask');
-  const nh = a.nh as string | undefined;
-  const ifn = a.if as string | undefined;
-  if (ifn && ifn !== 'Null0' && !findIface(c.d, ifn)) return void c.out.push('% Invalid input detected (interface does not exist)');
-  if (nh && c.d.interfaces.some((i) => i.ip === nh)) return void c.out.push('%Invalid next hop address (it\'s this router)');
-  const ad = a.ad ? Number(a.ad) : 1;
-  const iface = ifn === 'Null0' ? ifn : ifn ? findIface(c.d, ifn)!.name : undefined;
-  const list = ios(c).staticRoutes;
-  const ex = list.find((r) => r.prefix === net && r.mask === mask && r.nextHop === nh && r.iface === iface);
-  if (ex) ex.ad = ad;
-  else list.push({ prefix: net, mask, nextHop: nh, iface, ad });
-  bump(c);
-};
-cmd('config', 'ip route <ip:net> <ip:mask> <ip:nh> [<num:ad:1-255>]', addRoute, { devs: 'router,l3switch,firewall' });
-cmd('config', 'ip route <ip:net> <ip:mask> <if:if> [<num:ad:1-255>]', addRoute, { devs: 'router,l3switch,firewall' });
-cmd('config', 'ip route <ip:net> <ip:mask> <if:if> <ip:nh> [<num:ad:1-255>]', addRoute, { devs: 'router,l3switch,firewall' });
-cmd('config', 'no ip route <ip:net> <ip:mask>', (c, a) => {
-  ios(c).staticRoutes = ios(c).staticRoutes.filter((r) => !(r.prefix === str(a, 'net') && r.mask === str(a, 'mask')));
-  bump(c);
-}, { devs: 'router,l3switch,firewall' });
-cmd('config', 'no ip route <ip:net> <ip:mask> <ip:nh>', (c, a) => {
-  ios(c).staticRoutes = ios(c).staticRoutes.filter((r) => !(r.prefix === str(a, 'net') && r.mask === str(a, 'mask') && r.nextHop === str(a, 'nh')));
-  bump(c);
-}, { devs: 'router,l3switch,firewall' });
-cmd('config', 'no ip route <ip:net> <ip:mask> <if:if>', (c, a) => {
-  const n = str(a, 'if') === 'Null0' ? 'Null0' : findIface(c.d, str(a, 'if'))?.name;
-  ios(c).staticRoutes = ios(c).staticRoutes.filter((r) => !(r.prefix === str(a, 'net') && r.mask === str(a, 'mask') && r.iface === n));
-  bump(c);
-}, { devs: 'router,l3switch,firewall' });
 
 cmd('config', 'router ospf <num:pid:1-65535>', (c, a) => {
   const pid = Number(a.pid);
@@ -724,28 +479,6 @@ cmd('config', 'no ip dhcp pool <word:n>', (c, a) => {
   ios(c).dhcpPools = ios(c).dhcpPools.filter((p) => p.name !== str(a, 'n'));
   bump(c);
 });
-const pool = (c: CliCtx) => ios(c).dhcpPools.find((p) => p.name === c.s.pool)!;
-cmd('dhcp', 'network <ip:net> <ip:mask>', (c, a) => {
-  if (!isValidMask(str(a, 'mask'))) return void c.out.push('% Invalid mask');
-  pool(c).network = networkOf(str(a, 'net'), str(a, 'mask'));
-  pool(c).mask = str(a, 'mask');
-  bump(c);
-});
-cmd('dhcp', 'network <ip:net> /<num:p:1-30>', (c, a) => {
-  pool(c).mask = prefixToMask(Number(a.p));
-  pool(c).network = networkOf(str(a, 'net'), pool(c).mask!);
-  bump(c);
-});
-cmd('dhcp', 'default-router <ip:gw>', (c, a) => void (pool(c).defaultRouter = str(a, 'gw')));
-cmd('dhcp', 'dns-server <ip:d>', (c, a) => void (pool(c).dns = str(a, 'd')));
-cmd('dhcp', 'domain-name <word:d>', (c, a) => void (pool(c).domain = str(a, 'd')));
-cmd('dhcp', 'lease <num:d:0-365> [<num:h:0-23>] [<num:m:0-59>]', (c, a) => void (pool(c).lease = Number(a.d)));
-cmd('dhcp', 'no default-router', (c) => void (pool(c).defaultRouter = undefined));
-cmd('dhcp', 'no dns-server', (c) => void (pool(c).dns = undefined));
-cmd('dhcp', 'no network', (c) => {
-  pool(c).network = undefined;
-  pool(c).mask = undefined;
-});
 cmd('config', 'ip dhcp excluded-address <ip:a> [<ip:b>]', (c, a) => {
   const s = str(a, 'a');
   const e = (a.b as string) || s;
@@ -780,8 +513,6 @@ cmd('config', 'no ip arp inspection vlan <vlist:v>', (c, a) => {
   ios(c).arpInspectionVlans = ios(c).arpInspectionVlans.filter((v) => !rm.has(v));
   bump(c);
 }, { devs: SW });
-cmd('config', 'ip dhcp snooping information option', () => {}, { devs: SW, approx: true });
-cmd('config', 'no ip dhcp snooping information option', () => {}, { devs: SW, approx: true });
 
 // ACLs
 const addAclEntry = (c: CliCtx, name: string, type: 'standard' | 'extended', numbered: boolean, text: string, seq?: number) => {
@@ -923,33 +654,8 @@ cmd('config', 'spanning-tree vlan <vlist:v> root {primary|secondary}:r', (c, a) 
   }
   bump(c);
 }, { devs: SW });
-cmd('config', 'spanning-tree portfast default', (c) => void (ios(c).extraLines.includes('spanning-tree portfast default') || ios(c).extraLines.push('spanning-tree portfast default')), { devs: SW, approx: true });
-cmd('config', 'spanning-tree portfast bpduguard default', (c) => {
-  if (!ios(c).extraLines.includes('spanning-tree portfast bpduguard default')) ios(c).extraLines.push('spanning-tree portfast bpduguard default');
-  for (const i of c.d.interfaces) if (i.portfast) i.bpduguard = true;
-  bump(c);
-}, { devs: SW });
 
 // services
-cmd('config', 'cdp run', (c) => void (ios(c).cdpRun = true));
-cmd('config', 'no cdp run', (c) => void (ios(c).cdpRun = false));
-cmd('config', 'lldp run', (c) => void (ios(c).lldpRun = true));
-cmd('config', 'no lldp run', (c) => void (ios(c).lldpRun = false));
-cmd('config', 'ntp server <ip:ip>', (c, a) => void (ios(c).ntpServers.includes(str(a, 'ip')) || ios(c).ntpServers.push(str(a, 'ip'))));
-cmd('config', 'no ntp server <ip:ip>', (c, a) => void (ios(c).ntpServers = ios(c).ntpServers.filter((x) => x !== str(a, 'ip'))));
-cmd('config', 'logging host <ip:ip>', (c, a) => void (ios(c).loggingHosts.includes(str(a, 'ip')) || ios(c).loggingHosts.push(str(a, 'ip'))));
-cmd('config', 'logging <ip:ip>', (c, a) => void (ios(c).loggingHosts.includes(str(a, 'ip')) || ios(c).loggingHosts.push(str(a, 'ip'))));
-cmd('config', 'no logging host <ip:ip>', (c, a) => void (ios(c).loggingHosts = ios(c).loggingHosts.filter((x) => x !== str(a, 'ip'))));
-cmd('config', 'logging trap <word:l>', () => {}, { approx: true });
-cmd('config', 'snmp-server community <word:n> {RO|RW|ro|rw}:m', (c, a) => {
-  ios(c).snmpCommunities = ios(c).snmpCommunities.filter((s) => s.name !== str(a, 'n'));
-  ios(c).snmpCommunities.push({ name: str(a, 'n'), mode: str(a, 'm').toUpperCase() as 'RO' });
-}, { approx: true });
-cmd('config', 'no snmp-server community <word:n>', (c, a) => void (ios(c).snmpCommunities = ios(c).snmpCommunities.filter((s) => s.name !== str(a, 'n'))), { approx: true });
-cmd('config', 'snmp-server {location|contact} <rest:x>', () => {}, { approx: true });
-cmd('config', 'clock timezone <rest:x>', () => {}, { approx: true });
-cmd('config', 'mac address-table aging-time <num:t:0-1000000>', () => {}, { devs: SW, approx: true });
-
 // ---------------------------------------------------------------------------
 // interface configuration
 // ---------------------------------------------------------------------------
@@ -960,29 +666,18 @@ cmd(IFM, 'no description', (c) => {
   for (const i of ifaces(c)) i.description = undefined;
 });
 cmd(IFM, 'shutdown', (c) => {
-  for (const i of ifaces(c)) {
-    const b = statusOf(c, i);
-    if (i.shutdown) continue;
-    i.shutdown = true;
-    bump(c);
-    linkMessages(c, i, b);
-  }
+  for (const i of ifaces(c)) i.shutdown = true;
+  bump(c);
 });
 cmd(IFM, 'no shutdown', (c) => {
   for (const i of ifaces(c)) {
-    const b = statusOf(c, i);
-    const wasErr = i.errDisabled;
-    if (!i.shutdown && !wasErr) continue;
+    if (!i.shutdown && !i.errDisabled) continue;
     i.shutdown = false;
     i.errDisabled = false;
     if (i.portSecurity) i.portSecurity.learned = [];
     bump(c);
-    linkMessages(c, i, b);
-    const dup = duplexWarning(c.topo, c.d, i);
-    if (dup) {
-      c.out.push(dup);
-      sendSyslog(c.topo, c.d.id, dup);
-    }
+    const dup = c.s.quiet ? undefined : duplexWarning(c.topo, c.d, i);
+    if (dup) logMessage(c.topo, c.d, dup);
     if (i.dhcpClient && !i.ip) {
       const m = dhcpClientRequest(c.topo, c.d, i);
       if (m) c.out.push(m);
@@ -1156,32 +851,6 @@ cmd(IFM, 'switchport port-security mac-address [sticky] <mac:m>', (c, a) => {
 }, { devs: SW });
 
 // STP interface
-cmd(IFM, 'spanning-tree portfast', (c) => {
-  for (const i of ifaces(c)) i.portfast = true;
-  c.out.push('%Warning: portfast should only be enabled on ports connected to a single', ' host. Connecting hubs, concentrators, switches, bridges, etc... to this', ' interface  when portfast is enabled, can cause temporary bridging loops.', ' Use with CAUTION');
-  if (ios(c).extraLines.includes('spanning-tree portfast bpduguard default')) for (const i of ifaces(c)) i.bpduguard = true;
-  bump(c);
-}, { devs: SW });
-cmd(IFM, 'spanning-tree portfast edge', (c) => {
-  for (const i of ifaces(c)) i.portfast = true;
-  bump(c);
-}, { devs: SW });
-cmd(IFM, 'no spanning-tree portfast', (c) => {
-  for (const i of ifaces(c)) i.portfast = false;
-  bump(c);
-}, { devs: SW });
-cmd(IFM, 'spanning-tree bpduguard enable', (c) => {
-  for (const i of ifaces(c)) i.bpduguard = true;
-  bump(c);
-}, { devs: SW });
-cmd(IFM, '{no} spanning-tree bpduguard', (c) => {
-  for (const i of ifaces(c)) i.bpduguard = false;
-  bump(c);
-}, { devs: SW });
-cmd(IFM, 'spanning-tree bpduguard disable', (c) => {
-  for (const i of ifaces(c)) i.bpduguard = false;
-  bump(c);
-}, { devs: SW });
 cmd(IFM, 'spanning-tree cost <num:c:1-200000000>', (c, a) => {
   for (const i of ifaces(c)) i.stpCost = Number(a.c);
   bump(c);
@@ -1301,12 +970,6 @@ cmd(IFM, 'no ip ospf {hello-interval|dead-interval|priority}:k', (c, a) => {
   }
   bump(c);
 }, { devs: RT });
-cmd(IFM, 'ip ospf <num:pid:1-65535> area <num:area:0-4294967295>', (c, a) => {
-  const o = ios(c);
-  if (!o.ospf.length) o.ospf.push({ pid: Number(a.pid), networks: [], passive: [] });
-  for (const i of ifaces(c)) if (i.ip) o.ospf[0].networks.push({ ip: i.ip, wildcard: '0.0.0.0', area: Number(a.area) });
-  bump(c);
-}, { devs: RT });
 cmd(IFM, 'ip dhcp snooping trust', (c) => {
   for (const i of ifaces(c)) i.dhcpSnoopTrust = true;
 }, { devs: SW });
@@ -1319,7 +982,6 @@ cmd(IFM, 'ip arp inspection trust', (c) => {
 cmd(IFM, 'no ip arp inspection trust', (c) => {
   for (const i of ifaces(c)) i.arpInspTrust = false;
 }, { devs: SW });
-cmd(IFM, 'ip dhcp snooping limit rate <num:r:1-2048>', () => {}, { devs: SW, approx: true });
 cmd(IFM, 'clock rate <num:r:300-8000000>', (c, a) => {
   for (const i of ifaces(c)) {
     if (i.kind !== 'serial') return void c.out.push('% Invalid input detected: clock rate is only valid on serial interfaces');
@@ -1335,17 +997,8 @@ cmd(IFM, 'no clock rate', (c) => {
 const serialOnly = (c: CliCtx, f: (i: Iface) => void) => {
   const list = ifaces(c);
   if (list.some((i) => i.kind !== 'serial')) return void c.out.push('% Invalid input detected: HDLC / PPP encapsulation is configured on serial interfaces');
-  const before = list.map((i) => statusOf(c, i));
   for (const i of list) f(i);
   bump(c);
-  list.forEach((i, k) => {
-    const after = statusOf(c, i);
-    if (after.proto !== before[k].proto && after.line) {
-      const m = `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${after.proto ? 'up' : 'down'}`;
-      c.out.push(m);
-      sendSyslog(c.topo, c.d.id, m);
-    }
-  });
 };
 cmd('if,ifrange', 'encapsulation {hdlc|ppp}:e', (c, a) => serialOnly(c, (i) => {
   i.encap = str(a, 'e') === 'ppp' ? 'ppp' : undefined;
@@ -1396,7 +1049,7 @@ cmd(IFM, 'security-level <num:l:0-100>', (c, a) => {
 // helpers used by commands
 // ---------------------------------------------------------------------------
 export function saveStartup(d: Device) {
-  d.startup = { name: d.name, ios: JSON.parse(JSON.stringify(d.ios)), ifaces: JSON.parse(JSON.stringify(d.interfaces)) };
+  d.startup = { name: hostOf(d), ios: JSON.parse(JSON.stringify(d.ios)), ifaces: JSON.parse(JSON.stringify(d.interfaces)) };
 }
 
 export function isModified(d: Device): boolean {
@@ -1404,10 +1057,12 @@ export function isModified(d: Device): boolean {
   return runningConfig(d) !== runningConfig(d, d.startup.ios, d.startup.ifaces, d.startup.name);
 }
 
-export function restoreStartup(topo: Topology, d: Device, merge: boolean) {
+/** load the startup-config. ignore: start without it (configuration register 0x2142) */
+export function restoreStartup(topo: Topology, d: Device, merge: boolean, ignore = false) {
   const vlans = d.ios!.vlans;
-  if (d.startup) {
+  if (d.startup && !ignore) {
     d.name = d.startup.name;
+    delete d.hostname;
     d.ios = JSON.parse(JSON.stringify(d.startup.ios));
     const macs = new Map(d.interfaces.map((i) => [i.name, i.mac]));
     d.interfaces = JSON.parse(JSON.stringify(d.startup.ifaces));
@@ -1416,6 +1071,7 @@ export function restoreStartup(topo: Topology, d: Device, merge: boolean) {
   } else if (!merge) {
     const macs = new Map(d.interfaces.map((i) => [i.name, i.mac]));
     d.ios = defaultIos(d.type);
+    d.hostname = factoryName(d.type);
     d.interfaces = buildInterfaces(topo, d.type, d.hw);
     for (const i of d.interfaces) if (macs.has(i.name)) i.mac = macs.get(i.name)!;
   }
@@ -1508,9 +1164,12 @@ export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 's
 registerIpv6(cmd);
 registerEigrp(cmd);
 registerRip(cmd);
-registerCcna2(cmd, { linkMessages, ping: doPing, trace: doTrace });
+registerCcna2(cmd, { ping: doPing, trace: doTrace });
 registerFiles(cmd);
 registerRouting(cmd);
 registerVpn(cmd);
 registerServices(cmd);
 registerVoice(cmd);
+registerSystem(cmd);
+registerSwitching2(cmd);
+registerIpMore(cmd);

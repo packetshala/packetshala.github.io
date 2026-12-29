@@ -1,20 +1,28 @@
 // A terminal session attached to one device (console, or a VTY session
 // opened with ssh/telnet). Handles modes, prompts, password prompts, "?" help,
-// Tab completion, history and nested remote sessions.
-import type { Device, Topology } from '../types';
+// Tab completion, history, nested and suspended remote sessions, the text of a
+// starting device, ROMMON, and the messages a device prints by itself.
+import type { Device, LineCfg, Topology } from '../types';
 import type { SimView } from '../flow';
 import { COMMANDS, vtyCheck, type CliCtx, type Cmd, type Mode } from './ios';
 import { completeLine, helpFor, matchLine } from './parser';
-import { findIface, isHostType, isIosDevice, normalizeIfName, matchIfaceType } from '../devices';
+import { findIface, hostOf, isHostType, isIosDevice, isSwitchType, normalizeIfName, matchIfaceType } from '../devices';
 import { isIp } from '../ip';
 import { dnsResolve, dnsResolve6 } from '../services';
 import { appRequest } from '../sim';
 import { appRequest6 } from '../sim6';
 import { isIp6 } from '../ip6';
-import { asksUser, authenticate, lineMethods } from '../aaa';
+import { asksUser, authenticate, enableMethods, lineMethods, type LoginResult } from '../aaa';
 import { pwOk } from '../md5crypt';
 import { runPc } from './pc';
 import { hostPrompt } from './pcos';
+import { announce, forget, watch } from '../events';
+import { feedEnd, feedFrom, logMessage, shownOn } from '../console';
+import { bootDevice, bootOf, breakBoot, rommon, switchLoader, type Boot, type RomResult } from '../boot';
+import { inView, levelOf } from './levels';
+import { configDialog } from './setup';
+import { lineOf, vtyMax } from './lines';
+import { netTime } from '../time';
 
 export interface Output {
   text: string;
@@ -28,16 +36,15 @@ interface Pending {
   cb: (input: string) => string;
 }
 
-const deviceStart = new Map<string, number>();
-
 // "login block-for": failed vty (SSH / Telnet) logins per device, and the end of quiet mode
-const loginWatch = new Map<string, { fails: number[]; quietUntil?: number }>();
+const loginWatch = new Map<string, { fails: number[]; quietUntil?: number; users?: Record<string, number> }>();
 export function loginQuietLeft(d: Device): number {
   const w = loginWatch.get(d.id);
   const left = w?.quietUntil ? Math.ceil((w.quietUntil - Date.now()) / 1000) : 0;
   return d.ios?.loginBlock && left > 0 ? left : 0;
 }
-function loginFailed(d: Device) {
+function loginFailed(topo: Topology, d: Device, user: string, from: string, port: number) {
+  if (d.ios?.loginLog?.fail) logMessage(topo, d, `%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${user}] [Source: ${from}] [localport: ${port}] [Reason: Login Authentication Failed]`);
   const b = d.ios?.loginBlock;
   if (!b) return;
   const now = Date.now();
@@ -46,9 +53,70 @@ function loginFailed(d: Device) {
   if (w.fails.length >= b.attempts) {
     w.quietUntil = now + b.blockFor * 1000;
     w.fails = [];
+    logMessage(topo, d, `%SEC_LOGIN-1-QUIET_MODE_ON: Still timeleft for watching failures is ${b.within} secs, [user: ${user}] [Source: ${from}] [localport: ${port}] [Reason: Login Authentication Failed]`);
   }
   loginWatch.set(d.id, w);
 }
+
+/** open sessions of a network ("show users", "clear line vty 0") */
+const open = new WeakMap<Topology, Set<Session>>();
+const register = (s: Session, t: Topology) => void (open.get(t) ?? open.set(t, new Set()).get(t)!).add(s);
+function sessionsOf(topo: Topology, devId?: string): Session[] {
+  const all = open.get(topo);
+  if (!all) return [];
+  for (const s of all) if (s.closed || !topo.devices[s.deviceId]) all.delete(s);
+  return [...all].filter((s) => !devId || s.deviceId === devId);
+}
+export const vtyList = (topo: Topology, devId?: string): Session[] => sessionsOf(topo, devId).filter((s) => s.vty).sort((a, b) => a.vtyNo - b.vtyNo);
+/** the terminal on the console port of a device, when somebody uses it */
+export const consoleOf = (topo: Topology, devId: string): Session | undefined => sessionsOf(topo, devId).find((s) => !s.vty && s.ready && !s.needLogin && !s.booting);
+
+const PROMPT: Record<string, string> = {
+  user: '>',
+  priv: '#',
+  config: '(config)#',
+  if: '(config-if)#',
+  subif: '(config-subif)#',
+  ifrange: '(config-if-range)#',
+  line: '(config-line)#',
+  router: '(config-router)#',
+  router6: '(config-rtr)#',
+  eigrp: '(config-router)#',
+  rip: '(config-router)#',
+  vlan: '(config-vlan)#',
+  dhcp: '(dhcp-config)#',
+  stdacl: '(config-std-nacl)#',
+  extacl: '(config-ext-nacl)#',
+  radius: '(config-radius-server)#',
+  tacacs: '(config-server-tacacs)#',
+  raguard: '(config-nd-raguard)#',
+  bgp: '(config-router)#',
+  routemap: '(config-route-map)#',
+  isakmp: '(config-isakmp)#',
+  tset: '(cfg-crypto-trans)#',
+  cryptomap: '(config-crypto-map)#',
+  ipsecprof: '(ipsec-profile)#',
+  acl6: '(config-ipv6-acl)#',
+  dhcp6: '(config-dhcpv6)#',
+  telephony: '(config-telephony)#',
+  ephonedn: '(config-ephone-dn)#',
+  ephone: '(config-ephone)#',
+  dialpeer: '(config-dial-peer)#',
+  view: '(config-view)#',
+  vlandb: '(vlan)#',
+  archive: '(config-archive)#',
+  arpacl: '(config-arp-nacl)#',
+};
+
+/** kinds of interfaces a device has or can create */
+function ifTypesOf(d: Device): string[] {
+  const own = d.interfaces.map((i) => /^[A-Za-z-]+/.exec(i.name)![0]);
+  const more = d.type === 'switch' ? ['Vlan', 'Port-channel', 'Loopback'] : d.type === 'l3switch' ? ['Vlan', 'Port-channel', 'Loopback', 'Tunnel', 'Null'] : ['Loopback', 'Tunnel', 'Null'];
+  return [...new Set([...own, ...more])];
+}
+
+/** default exec aliases of IOS */
+const ALIAS: Record<string, string> = { h: 'help', lo: 'logout', p: 'ping', r: 'resume', s: 'show', u: 'undebug', un: 'undebug', w: 'where' };
 
 export class Session {
   topo: Topology;
@@ -56,6 +124,7 @@ export class Session {
   mode: Mode = 'user';
   ifaces: string[] = [];
   lineKind: 'con' | 'vty' | 'aux' = 'con';
+  lineRange: [number, number] = [0, 0]; // VTY lines being configured
   vlans: number[] = [];
   pool = '';
   sub = ''; // name of the object being configured (radius server, RA guard policy ...)
@@ -63,19 +132,48 @@ export class Session {
   ospfPid = 1;
   eigrpAsn = 0;
   history: string[] = [];
+  histSize = 20; // "terminal history size"
+  termLen = 24; // "terminal length" (0 = no pause)
+  termWidth = 80;
   pending: Pending[] = [];
   remote: Session | null = null;
+  suspended: { no: number; s: Session; host: string; ip: string }[] = []; // left with Ctrl+Shift+6, x
+  remoteNo = 1;
   vty: boolean;
+  vtyNo = 0;
+  from = ''; // address the VTY session comes from
+  user = '';
+  proto: 'ssh' | 'telnet' = 'telnet';
+  opened = 0; // network time
+  used = 0; // network time of the last line that was typed
+  monitor = false; // "terminal monitor"
+  view = ''; // CLI view ("enable view")
+  level = 1; // privilege level
   closed = false;
   needLogin = false;
+  ready = true; // false: "Press RETURN to get started"
+  quiet = false; // a script runs: no live messages
+  booting: string[] | null = null; // text of a start that has not been printed yet
+  romNo = 1;
   lastSim: SimView | null = null;
-  privilege = 1;
+  private seen = 0;
+  private seenDev: Device | undefined;
+  private boot: Boot | undefined;
 
-  constructor(topo: Topology, deviceId: string, opts: { vty?: boolean } = {}) {
+  constructor(topo: Topology, deviceId: string, opts: { vty?: boolean; window?: boolean } = {}) {
     this.topo = topo;
     this.deviceId = deviceId;
     this.vty = !!opts.vty;
-    if (!deviceStart.has(deviceId)) deviceStart.set(deviceId, Date.now());
+    this.seenDev = this.d;
+    if (this.seenDev) {
+      this.seen = feedEnd(this.seenDev);
+      this.boot = bootOf(this.seenDev);
+      // the CLI window is opened right after the power was switched on: the start can still be stopped
+      if (opts.window && this.boot && Date.now() - this.boot.at < 60000) this.showBoot(this.boot);
+      else if (this.seenDev.runtime.rom) this.mode = 'rom';
+    }
+    this.opened = this.used = netTime(topo);
+    register(this, topo);
   }
 
   get d(): Device {
@@ -86,13 +184,21 @@ export class Session {
     return !!this.d && isHostType(this.d.type);
   }
 
-  setTopology(t: Topology) {
-    this.topo = t;
-    if (this.remote) this.remote.setTopology(t);
+  /** the privilege level that counts (a script starts directly in a higher mode) */
+  get lvl(): number {
+    return this.mode !== 'user' && this.level < 2 ? 15 : this.level;
   }
 
-  uptime() {
-    return Math.floor((Date.now() - (deviceStart.get(this.deviceId) || Date.now())) / 60000);
+  /** the session the keys go to: a remote one, or this one */
+  get active(): Session {
+    return this.remote ? this.remote.active : this;
+  }
+
+  setTopology(t: Topology) {
+    if (open.get(this.topo)?.delete(this)) register(this, t);
+    this.topo = t;
+    if (this.remote) this.remote.setTopology(t);
+    for (const x of this.suspended) x.s.setTopology(t);
   }
 
   ask(prompt: string, secret: boolean, cb: (input: string) => string) {
@@ -104,40 +210,141 @@ export class Session {
     return !!this.pending.length && this.pending[this.pending.length - 1].secret;
   }
 
+  // -------------------------------------------------------------------------
+  // messages that the device prints by itself
+  // -------------------------------------------------------------------------
+  /** new log and debug lines for this terminal, and the first text of a start */
+  poll(): string {
+    const d = this.d;
+    if (!d) return '';
+    const out: string[] = [];
+    if (this.remote) {
+      const t = this.remote.poll();
+      if (t) out.push(t);
+      if (this.remote.closed) out.push(this.dropRemote());
+    }
+    if (this.isPc || !isIosDevice(d)) return out.join('\n');
+    if (d !== this.seenDev) {
+      this.seenDev = d;
+      this.seen = 0;
+    }
+    if (!this.vty) {
+      const b = bootOf(d);
+      if (b && b !== this.boot) {
+        this.boot = b;
+        this.seen = feedEnd(d);
+        this.showBoot(b);
+      }
+    }
+    for (const l of feedFrom(d, this.seen)) if (shownOn(d, l, this.vty ? this.vtyNo : undefined, this.monitor)) out.push(l.text);
+    this.seen = feedEnd(d);
+    return out.join('\n');
+  }
+
+  private showBoot(b: Boot) {
+    this.booting = [...b.pieces];
+    this.pending = [];
+    this.remote = null;
+    this.suspended = [];
+    this.mode = b.rom ? 'rom' : 'user';
+    this.level = 1;
+    this.view = '';
+    this.romNo = 1;
+    this.monitor = false;
+    this.ready = b.rom;
+  }
+  /** the next piece of the text of a starting device; undefined = the start is over */
+  bootStep(): string | undefined {
+    if (!this.booting) return undefined;
+    const t = this.booting.shift();
+    if (t !== undefined && this.booting.length) return t;
+    this.booting = null;
+    return `${t ?? ''}${this.mode === 'rom' ? '' : `\n${this.afterStart()}`}`;
+  }
+  private afterStart(): string {
+    if (this.boot?.dialog && !this.vty) {
+      this.ready = true;
+      const t = configDialog(this, true);
+      return `\n         --- System Configuration Dialog ---\n${t ? '\n' + t : ''}`;
+    }
+    this.ready = false;
+    return '\nPress RETURN to get started!\n';
+  }
+  /** Ctrl+C. During the start it stops the device in ROMMON; otherwise it leaves a question */
+  interrupt(): string {
+    if (this.remote) return this.remote.interrupt();
+    if (this.booting && this.boot && this.boot.pieces.length - this.booting.length < this.boot.stop) {
+      this.booting = null;
+      this.mode = 'rom';
+      this.ready = true;
+      breakBoot(this.topo, this.d);
+      return isSwitchType(this.d.type) ? 'The system has been interrupted prior to initializing the\nflash filesystem. The following commands will initialize\nthe flash filesystem, and finish loading the operating\nsystem software:\n\n    flash_init\n    boot\n' : '\nmonitor: command "boot" aborted due to user interrupt';
+    }
+    if (this.pending.length && this.mode !== 'rom') this.pending = this.pending.slice(0, 0);
+    return '';
+  }
+
+  // -------------------------------------------------------------------------
+  // login
+  // -------------------------------------------------------------------------
   /** text shown at session start (banner, login prompt) */
   start(): string {
     const d = this.d;
     if (!d) return '';
     if (this.isPc) return `${d.name} Command Prompt (PacketShala simulated host)\nType "help" for the list of commands.\n`;
     if (!isIosDevice(d)) return `${d.name} has no command line interface. Configure it in the Config tab.`;
+    if (this.booting || this.mode === 'rom') return '';
+    this.ready = true;
     const out: string[] = [];
     out.push(`\n${d.name} - PacketShala IOS-style CLI (simulated, not Cisco IOS). Press ? for help.\n`);
-    if (d.ios!.banner) out.push(d.ios!.banner, '');
+    out.push(...this.banners());
     this.loginFlow();
     return out.join('\n');
+  }
+
+  /** motd and login banner, before the login */
+  private banners(): string[] {
+    const o = this.d.ios!;
+    const l = lineOf(o, this.vty ? 'vty' : 'con', this.vtyNo);
+    const out: string[] = [];
+    if (o.banner && !l.noMotd) out.push(o.banner, '');
+    if (o.bannerLogin && lineMethods(this.d, this.vty ? 'vty' : 'con', this.vtyNo)) out.push(o.bannerLogin, '');
+    return out;
+  }
+
+  /** the line is open: level of the user or of the line, and the exec banner */
+  enter(r: Pick<LoginResult, 'level'>, line: LineCfg): string {
+    const l = r.level ?? line.privilege ?? 1;
+    this.level = l;
+    this.mode = l > 1 ? 'priv' : 'user';
+    this.ready = true;
+    return this.d.ios!.bannerExec ? `${this.d.ios!.bannerExec}\n` : '';
   }
 
   /** ask for the login of a line: password only, or user name and password (local users or AAA) */
   private loginFlow() {
     const d = this.d;
     const kind = this.vty ? 'vty' : 'con';
-    const plan = lineMethods(d, kind);
-    if (!plan) return;
+    const plan = lineMethods(d, kind, this.vtyNo);
+    const line = lineOf(d.ios!, kind, this.vtyNo);
+    if (!plan) {
+      this.enter({}, line);
+      return;
+    }
     const aaa = d.ios!.aaaNewModel;
     const bad = aaa ? '% Authentication failed' : asksUser(plan.methods) ? '% Login invalid' : '';
     const check = (user: string, pw: string, again: () => void) => {
-      const r = authenticate(this.topo, this.d, kind, user, pw);
+      const r = authenticate(this.topo, this.d, kind, user, pw, this.vtyNo);
       if (r.ok) {
-        if (r.priv) this.mode = 'priv';
-        return '';
+        this.user = user;
+        return this.enter(r, line);
       }
       again();
       const why = r.hints.length ? `\n! PacketShala hint: ${r.hints.join('; ')}` : '';
       return `${bad}${why}`.trim();
     };
     if (!asksUser(plan.methods)) {
-      const line = kind === 'vty' ? d.ios!.lineVty : d.ios!.lineCon;
-      if (!aaa && !line.password) return;
+      if (!aaa && !line.password) return void this.enter({}, line);
       let tries = 0;
       const ask = (first: boolean) =>
         this.ask(`${first ? 'User Access Verification\n\n' : ''}Password: `, true, (pw) => {
@@ -160,45 +367,15 @@ export class Session {
 
   prompt(): string {
     if (this.remote) return this.remote.prompt();
+    if (this.booting) return '';
     if (this.pending.length) return this.pending[this.pending.length - 1].prompt.split('\n').pop()!;
     const d = this.d;
     if (!d) return '> ';
     if (this.isPc) return hostPrompt(d);
-    const n = d.name;
-    const map: Record<Mode, string> = {
-      user: '>',
-      priv: '#',
-      config: '(config)#',
-      if: '(config-if)#',
-      subif: '(config-subif)#',
-      ifrange: '(config-if-range)#',
-      line: '(config-line)#',
-      router: '(config-router)#',
-      router6: '(config-rtr)#',
-      eigrp: '(config-router)#',
-      rip: '(config-router)#',
-      vlan: '(config-vlan)#',
-      dhcp: '(dhcp-config)#',
-      stdacl: '(config-std-nacl)#',
-      extacl: '(config-ext-nacl)#',
-      radius: '(config-radius-server)#',
-      tacacs: '(config-server-tacacs)#',
-      aaagroup: d.ios?.aaa?.groups.find((g) => g.name === this.sub)?.kind === 'tacacs+' ? '(config-sg-tacacs+)#' : '(config-sg-radius)#',
-      raguard: '(config-nd-raguard)#',
-      bgp: '(config-router)#',
-      routemap: '(config-route-map)#',
-      isakmp: '(config-isakmp)#',
-      tset: '(cfg-crypto-trans)#',
-      cryptomap: '(config-crypto-map)#',
-      ipsecprof: '(ipsec-profile)#',
-      acl6: '(config-ipv6-acl)#',
-      dhcp6: '(config-dhcpv6)#',
-      telephony: '(config-telephony)#',
-      ephonedn: '(config-ephone-dn)#',
-      ephone: '(config-ephone)#',
-      dialpeer: '(config-dial-peer)#',
-    };
-    return n + map[this.mode];
+    if (this.mode === 'rom') return isSwitchType(d.type) ? 'switch: ' : `rommon ${this.romNo} > `;
+    if (!this.ready) return '';
+    const p = this.mode === 'aaagroup' ? (d.ios?.aaa?.groups.find((g) => g.name === this.sub)?.kind === 'tacacs+' ? '(config-sg-tacacs+)#' : '(config-sg-radius)#') : PROMPT[this.mode] ?? '(config)#';
+    return hostOf(d) + p;
   }
 
   /** prompt text including any lines printed before it (e.g. "User Access Verification") */
@@ -210,33 +387,74 @@ export class Session {
   }
 
   setMode(m: Mode) {
+    const was = this.mode;
     this.mode = m;
     if (m === 'priv' || m === 'user' || m === 'config') this.ifaces = [];
+    if (m === 'priv' && this.level < 2) this.level = 15;
+    if (m === 'user' && this.level > 1) this.level = 1;
+    // leaving the configuration mode is written to the log
+    if (m === 'priv' && was !== 'priv' && was !== 'user' && !this.quiet && this.d?.ios) logMessage(this.topo, this.d, `%SYS-5-CONFIG_I: Configured from console by ${this.vty ? `${this.user || 'vty' + this.vtyNo} on vty${this.vtyNo} (${this.from})` : 'console'}`);
   }
 
   commandsForMode(mode: Mode): Cmd[] {
-    const t = this.d.type;
-    return COMMANDS.filter((c) => c.modes.includes(mode) && (!c.devs || c.devs.includes(t)));
+    const d = this.d;
+    const t = d.type;
+    const list = COMMANDS.filter((c) => c.modes.includes(mode) && (!c.devs || c.devs.includes(t)));
+    const v = this.view && d.ios?.views?.find((x) => x.name === this.view);
+    if (v) return (mode === 'priv' ? COMMANDS.filter((c) => (c.modes.includes('priv') || c.modes.includes('user')) && (!c.devs || c.devs.includes(t))) : list).filter((c) => inView(v, d.ios!.views!, c, mode));
+    if (!d.ios?.privRules?.length && (this.lvl >= 15 || mode === 'user')) return list;
+    if (this.lvl >= 15) return list;
+    const all = mode === 'user' ? [...list, ...COMMANDS.filter((c) => !c.modes.includes('user') && c.modes.includes('priv') && (!c.devs || c.devs.includes(t)))] : list;
+    return all.filter((c) => levelOf(d, c, mode) <= this.lvl);
   }
 
+  // -------------------------------------------------------------------------
+  // input
+  // -------------------------------------------------------------------------
   input(raw: string): Output {
+    const live = !this.quiet && !!this.d && !this.isPc;
+    if (!this.quiet) watch(this.topo);
+    const r = this.handle(raw);
+    if (this.quiet) return r;
+    announce(this.topo);
+    const t = this.poll();
+    // a remote session that starts again closes the connection
+    if (!live && !t) return r;
+    return t ? { ...r, text: r.text ? `${r.text}\n${t}` : t } : r;
+  }
+
+  private dropRemote(): string {
+    const host = this.remote?.d ? hostOf(this.remote.d) : 'remote';
+    this.remote = null;
+    return `\n[Connection to ${host} closed by foreign host]`;
+  }
+
+  private handle(raw: string): Output {
+    this.used = netTime(this.topo);
     if (this.remote) {
-      const r = this.remote.input(raw);
-      if (this.remote.closed) {
-        const host = this.remote.d?.name;
-        this.remote = null;
-        return { text: `${r.text ? r.text + '\n' : ''}\n[Connection to ${host} closed by foreign host]` };
-      }
+      const r = this.remote.handle(raw);
+      if (this.remote?.closed) return { text: `${r.text ? r.text + '\n' : ''}${this.dropRemote()}` };
       return r;
     }
     const d = this.d;
     if (!d) return { text: '% Device no longer exists' };
+    if (this.booting) {
+      // a script does not wait: the rest of the start at once, then the line
+      const out: string[] = [];
+      while (this.booting) out.push(this.bootStep() ?? '');
+      if (!raw.trim()) return { text: out.join('\n') };
+      const r = this.handle(raw);
+      return { ...r, text: [...out, r.text].filter(Boolean).join('\n') };
+    }
     if (this.pending.length) {
       const p = this.pending.pop()!;
-      const before = this.pending.length;
-      const out = p.cb(raw);
       // callbacks may push more pending prompts; keep order (latest asked is answered first)
-      return { text: out };
+      try {
+        return { text: p.cb(raw) };
+      } catch (e) {
+        if (e instanceof CliError) return { text: e.message };
+        throw e;
+      }
     }
     if (this.isPc) {
       const line = raw.trim();
@@ -246,17 +464,25 @@ export class Session {
       return { text: out.join('\n'), clear: r === 'clear' };
     }
     if (!isIosDevice(d)) return { text: '' };
-    if (this.needLogin) {
+    if (this.mode === 'rom') return { text: this.rom(raw) };
+    if (!this.ready || this.needLogin) {
+      // RETURN opens the line; a script may type its first command at once
+      const need = this.needLogin || !!lineMethods(d, 'con');
       this.needLogin = false;
-      return { text: this.start() };
+      this.ready = true;
+      const t = this.banners();
+      this.loginFlow();
+      if (need || !raw.trim()) return { text: t.join('\n') };
     }
     // help
     const qi = raw.indexOf('?');
     if (qi >= 0) {
       const before = raw.slice(0, qi);
       const cmds = this.commandsForMode(this.mode);
-      let help = helpFor(cmds, before);
-      if (help.startsWith('% Unrecognized') && this.mode !== 'config' && !['user', 'priv'].includes(this.mode)) help = helpFor(this.commandsForMode('config'), before);
+      const ifTypes = ifTypesOf(d);
+      const exec = this.mode === 'user' || this.mode === 'priv';
+      let help = helpFor(cmds, before, { mode: exec ? '@exec' : `@${this.mode}`, ifTypes });
+      if (help.startsWith('% Unrecognized') && this.mode !== 'config' && !exec) help = helpFor(this.commandsForMode('config'), before, { mode: '@config', ifTypes });
       return { text: help, refill: before };
     }
     const line = raw.trim();
@@ -267,16 +493,40 @@ export class Session {
     return { text: out.join('\n') };
   }
 
+  private rom(raw: string): string {
+    const d = this.d;
+    const run = (r: RomResult): string => {
+      if (r.ask) {
+        const a = r.ask;
+        this.ask(a.q, false, (v) => run(a.then(v.trim())));
+        return r.text;
+      }
+      if (!r.boot) return r.text;
+      // the start is printed by poll()
+      this.restart();
+      return r.text;
+    };
+    if (raw.trim()) this.romNo++;
+    return run((isSwitchType(d.type) ? switchLoader : rommon)(this.topo, d, raw));
+  }
+
+  /** start the device of this session again */
+  restart() {
+    this.mode = 'user';
+    startAgain(this.topo, this.d);
+  }
+
   complete(raw: string): string | null {
     if (this.remote) return this.remote.complete(raw);
+    if (this.booting || this.mode === 'rom' || !this.ready) return null;
     if (this.isPc || !isIosDevice(this.d)) return null;
     return completeLine(this.commandsForMode(this.mode), raw) || (!['user', 'priv', 'config'].includes(this.mode) ? completeLine(this.commandsForMode('config'), raw) : null);
   }
 
   execute(line: string, out: string[]) {
-    // output modifiers:  | include X   | exclude X   | begin X   | section X
+    // output modifiers:  | include X   | exclude X   | begin X   | section X   | count X
     let filter: ((s: string) => string) | null = null;
-    const pipe = line.match(/^(.*?)\s+\|\s+(include|exclude|begin|section|i|e|b|s)\s+(.+)$/i);
+    const pipe = line.match(/^(.*?)\s*\|\s*(include|exclude|begin|section|count|i|e|b|s|c)\s+(.+)$/i);
     if (pipe) {
       line = pipe[1];
       const kind = pipe[2].toLowerCase()[0];
@@ -290,6 +540,7 @@ export class Session {
         const lines = text.split('\n');
         if (kind === 'i') return lines.filter((l) => re.test(l)).join('\n');
         if (kind === 'e') return lines.filter((l) => !re.test(l)).join('\n');
+        if (kind === 'c') return `Number of lines which match regexp = ${lines.filter((l) => re.test(l)).length}`;
         if (kind === 'b') {
           const k = lines.findIndex((l) => re.test(l));
           return k < 0 ? '' : lines.slice(k).join('\n');
@@ -303,10 +554,17 @@ export class Session {
         return res.join('\n');
       };
     }
+    const exec = this.mode === 'user' || this.mode === 'priv';
+    if (exec) {
+      // aliases: the ones of IOS and "alias exec NAME COMMAND"
+      const [w, ...more] = line.split(/\s+/);
+      const al = this.d.ios!.aliases?.[w.toLowerCase()] ?? ALIAS[w.toLowerCase()];
+      if (al) line = [al, ...more].join(' ');
+    }
     const local: string[] = [];
     let cmds = this.commandsForMode(this.mode);
     let m = matchLine(cmds, line);
-    if (m.kind !== 'ok' && !['user', 'priv', 'config'].includes(this.mode)) {
+    if (m.kind !== 'ok' && !exec && this.mode !== 'config') {
       const g = matchLine(this.commandsForMode('config'), line);
       if (g.kind === 'ok') {
         this.setMode('config');
@@ -324,16 +582,31 @@ export class Session {
       }
       if (m.cmd.approx) local.push('! PacketShala: this command is stored but only approximated by the simulator.');
     } else if (m.kind === 'invalid') {
-      if ((this.mode === 'user' || this.mode === 'priv') && m.pos === 0 && !line.includes(' ')) {
-        if (this.d.ios!.domainLookup) {
-          local.push(`Translating "${line}"...domain server (255.255.255.255)`, '% Unknown command or computer name, or unable to find computer address');
-          local.push('! PacketShala tip: "no ip domain-lookup" stops IOS from treating typos as host names.');
-        } else local.push('% Unknown command or computer name, or unable to find computer address');
-      } else local.push(`${' '.repeat(this.prompt().length + m.pos)}^`, "% Invalid input detected at '^' marker.");
+      if (exec && m.pos === 0 && !line.includes(' ')) this.asHost(line, local);
+      else local.push(`${' '.repeat(this.prompt().length + m.pos)}^`, "% Invalid input detected at '^' marker.");
     } else if (m.kind === 'incomplete') local.push('% Incomplete command.');
     else if (m.kind === 'ambiguous') local.push(`% Ambiguous command:  "${line}"`);
     const text = local.join('\n');
     out.push(filter ? filter(text) : text);
+  }
+
+  /** one unknown word in exec mode is the name of a host to connect to with Telnet */
+  private asHost(word: string, out: string[]) {
+    const o = this.d.ios!;
+    if (isIp(word) || o.hosts[word.toLowerCase()]) {
+      try {
+        const text = this.openVty(word, 'telnet');
+        if (text) out.push(text);
+      } catch (e) {
+        if (!(e instanceof CliError)) throw e;
+        out.push(e.message);
+      }
+      return;
+    }
+    if (o.domainLookup) {
+      out.push(`Translating "${word}"...domain server (${o.nameServers[0] ?? '255.255.255.255'})`, '% Unknown command or computer name, or unable to find computer address');
+      out.push('! PacketShala tip: "no ip domain-lookup" stops IOS from treating typos as host names.');
+    } else out.push('% Unknown command or computer name, or unable to find computer address');
   }
 
   runAsPriv(line: string, out: string[]) {
@@ -346,28 +619,70 @@ export class Session {
     }
   }
 
-  doEnable() {
+  /** run one line of the configuration mode from another mode ("vlan database") */
+  runAsConfig(line: string, out: string[]) {
+    const saved = this.mode;
+    this.mode = 'config';
+    this.execute(line, out);
+    this.mode = saved;
+  }
+
+  // -------------------------------------------------------------------------
+  // privileged mode
+  // -------------------------------------------------------------------------
+  doEnable(want = 15) {
     const ios = this.d.ios!;
-    const secret = ios.enableSecret ?? ios.enablePassword;
-    if (!secret) {
-      if (this.vty) {
-        throw new NoPw();
-      }
-      this.setMode('priv');
-      return;
+    const go = () => {
+      this.view = '';
+      this.level = want;
+      this.setMode(want > 1 ? 'priv' : 'user');
+      this.level = want;
+    };
+    if (want <= this.lvl && !this.view) return go();
+    const own = want === 15 ? { secret: ios.enableSecret, password: ios.enablePassword } : ios.enableLevels?.[want];
+    const secret = own?.secret ?? own?.password;
+    const plan = enableMethods(this.d);
+    if (!plan && !secret) {
+      if (this.vty) throw new CliError(want === 15 ? '% No password set' : '% Error in authentication.');
+      return go();
     }
     let tries = 0;
     const ask = () =>
       this.ask('Password: ', true, (pw) => {
-        if (pwOk(secret, pw)) {
-          this.setMode('priv');
+        let ok = !!secret && pwOk(secret, pw);
+        let hint = '';
+        if (plan) {
+          const r = authenticate(this.topo, this.d, this.vty ? 'vty' : 'con', this.user, pw, this.vtyNo, { methods: plan, level: want });
+          ok = r.ok;
+          if (!ok && r.hints.length) hint = `\n! PacketShala hint: ${r.hints.join('; ')}`;
+        }
+        if (ok) {
+          go();
           return '';
         }
-        if (++tries >= 3) return '% Bad secrets';
+        if (++tries >= 3) return `${plan ? '% Error in authentication.' : '% Bad secrets'}${hint}`;
         ask();
-        return '';
+        return hint.trim();
       });
     ask();
+  }
+
+  /** "enable view [NAME]": the root view needs the enable secret, another view its own secret */
+  doEnableView(name?: string) {
+    const ios = this.d.ios!;
+    if (!ios.aaaNewModel) throw new CliError('% Error: AAA must be configured.\n! PacketShala hint: enter "aaa new-model" first');
+    const v = name ? ios.views?.find((x) => x.name === name) : undefined;
+    if (name && !v) throw new CliError(`% View ${name} does not exist`);
+    const secret = v ? v.secret : (ios.enableSecret ?? ios.enablePassword);
+    if (!secret) throw new CliError(v ? '% Password not set for this view' : '% No password set\n! PacketShala hint: the root view uses the enable secret');
+    this.ask('Password: ', true, (pw) => {
+      if (!pwOk(secret, pw)) return '% Authentication failed';
+      this.view = v?.name ?? '';
+      this.level = 15;
+      this.setMode('priv');
+      if (!this.quiet) logMessage(this.topo, this.d, `%PARSER-6-VIEW_SWITCH: successfully set to view '${v?.name ?? 'root'}'.`);
+      return '';
+    });
   }
 
   doExitExec() {
@@ -376,17 +691,13 @@ export class Session {
       return;
     }
     this.setMode('user');
+    this.view = '';
+    this.user = '';
     if (lineMethods(this.d, 'con')) this.needLogin = true;
   }
-
-  afterReload() {
-    this.setMode('user');
-    if (lineMethods(this.d, 'con')) this.needLogin = true;
-  }
-
-  enterLine(kind: 'con' | 'vty' | 'aux') {
-    this.lineKind = kind;
-    this.setMode('line');
+  /** the console after "exit", or after the exec-timeout */
+  leaveText(): string {
+    return `\n\n${hostOf(this.d)} con0 is now available\n\n\nPress RETURN to get started.\n`;
   }
 
   enterInterface(name: string) {
@@ -450,7 +761,9 @@ export class Session {
     this.mode = 'ifrange';
   }
 
-  /** open an SSH / Telnet session to another device */
+  // -------------------------------------------------------------------------
+  // connections to other devices
+  // -------------------------------------------------------------------------
   /** "telnet <host> <port>": is the service on this TCP port reachable? */
   telnetPort(host: string, port: number, look: 'ios' | 'win' | 'unix'): string {
     let ip = host;
@@ -480,7 +793,9 @@ export class Session {
       `! PacketShala: TCP port ${port} on ${r.device.name} is open. Typing the commands of the protocol is not simulated.`,
     ].join('\n');
   }
-  openVty(host: string, proto: 'ssh' | 'telnet', user?: string) {
+
+  /** open an SSH / Telnet session to another device */
+  openVty(host: string, proto: 'ssh' | 'telnet', user?: string): string {
     let ip = host;
     if (!isIp(host) && !isIp6(host)) {
       const r = dnsResolve(this.topo, this.deviceId, host);
@@ -488,80 +803,145 @@ export class Session {
       if (!r.ok && !six) throw new CliError(`% Unknown host ${host} (${r.reason})`);
       ip = r.ip ?? six!;
     }
+    const own = this.d.ios ? lineOf(this.d.ios, this.vty ? 'vty' : 'con', this.vtyNo) : undefined;
+    if (own?.transportOut && own.transportOut !== 'all' && own.transportOut !== proto) throw new CliError(`% ${proto} connections not permitted from this terminal`);
+    if (own?.sessionLimit !== undefined && this.suspended.length + 1 > own.sessionLimit) throw new CliError(`% Session limit exceeded for this terminal\n! PacketShala hint: "session-limit ${own.sessionLimit}" on the line of ${this.d.name}`);
     const chk = vtyCheck(this.topo, this.deviceId, ip, proto);
     if (!chk.ok) throw new CliError(chk.msg!);
     const t = chk.target!;
-    const line = t.ios!.lineVty;
+    const port = proto === 'ssh' ? 22 : 23;
+    const src = chk.srcSeen ?? '';
+    const busy = new Set(vtyList(this.topo, t.id).map((s) => s.vtyNo));
+    let no = 0;
+    const max = vtyMax(t);
+    while (busy.has(no) || (no <= max && lineOf(t.ios!, 'vty', no).noExec)) no++;
+    if (no > max) throw new CliError(`Trying ${ip} ...\n% Connection refused by remote host\n! PacketShala hint: all ${max + 1} VTY lines of ${t.name} are in use`);
+    const line = lineOf(t.ios!, 'vty', no);
     const aaa = t.ios!.aaaNewModel;
-    const login = (u: string, pw: string) => authenticate(this.topo, t, 'vty', u, pw);
+    const login = (u: string, pw: string) => authenticate(this.topo, t, 'vty', u, pw, no);
     const why = (r: { hints: string[] }) => (r.hints.length ? `\n! PacketShala hint: ${r.hints.join('; ')}` : '');
     const quiet = loginQuietLeft(t);
     if (quiet) throw new CliError(`Trying ${ip} ...\n% Connection refused by remote host\n! PacketShala: ${t.name} is in quiet mode ("login block-for") for ${quiet} more seconds after too many failed logins`);
-    const fail = () => loginFailed(t);
-    const open = (priv: boolean) => {
+    const fail = (u: string) => loginFailed(this.topo, t, u, src, port);
+    const enter = (r: Pick<LoginResult, 'level'>, u = '') => {
       const rs = new Session(this.topo, t.id, { vty: true });
-      rs.mode = priv ? 'priv' : 'user';
+      Object.assign(rs, { vtyNo: no, from: src, user: u, proto, quiet: this.quiet });
+      const banner = proto === 'ssh' && t.ios!.banner && !line.noMotd ? `${t.ios!.banner}\n` : '';
+      const text = rs.enter(r, line);
+      this.remoteNo = this.freeNo();
       this.remote = rs;
-      return t.ios!.banner ? `${t.ios!.banner}\n` : '';
+      if (t.ios!.loginLog?.ok) logMessage(this.topo, t, `%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: ${u}] [Source: ${src}] [localport: ${port}]`);
+      return banner + text;
     };
+    // the banner of a Telnet connection comes before the login
+    const motd = `${t.ios!.banner && !line.noMotd ? `${t.ios!.banner}\n\n` : ''}${t.ios!.bannerLogin ? `${t.ios!.bannerLogin}\n\n` : ''}`;
     if (proto === 'ssh') {
       if (!user) throw new CliError('% Use: ssh -l <username> <address>');
       if (line.login !== 'local' && !aaa) throw new CliError(`% Authentication failed - ${t.name} has no local login configured for SSH\n! PacketShala hint: on ${t.name} use "line vty 0 4" + "login local" and create "username ... secret ..."`);
+      const often = (t.ios!.sshRetries ?? 3) || 1;
       let tries = 0;
       const ask = () =>
         this.ask('Password: ', true, (pw) => {
           const r = login(user, pw);
-          if (r.ok) return `${open(r.priv)}${why(r).trimStart()}`;
-          fail();
-          if (++tries >= 3 || loginQuietLeft(t)) return `% Authentication failed.${why(r)}`;
+          if (r.ok) return `${enter(r, user)}${why(r).trimStart()}`;
+          fail(user);
+          if (++tries >= often || loginQuietLeft(t)) return `% Authentication failed.${why(r)}`;
           ask();
           return `% Authentication failed, try again.${why(r)}`;
         });
       ask();
-      return;
+      return '';
     }
     // telnet
-    const plan = lineMethods(t, 'vty');
-    if (!plan) {
-      open(false);
-      return;
-    }
+    const plan = lineMethods(t, 'vty', no);
+    if (!plan) return `Trying ${ip} ...Open\n\n${motd}${enter({})}`.trimEnd();
     if (!asksUser(plan.methods)) {
       if (!aaa && !line.password) throw new CliError(`Trying ${ip} ...Open\n\nPassword required, but none set\n\n[Connection to ${ip} closed by foreign host]`);
       let tries = 0;
       const ask = () =>
         this.ask('Password: ', true, (pw) => {
-          if (login('', pw).ok) return open(false);
-          fail();
+          const r = login('', pw);
+          if (r.ok) return enter(r);
+          fail('');
           if (++tries >= 3 || loginQuietLeft(t)) return '% Bad passwords\n\n[Connection to ' + ip + ' closed by foreign host]';
           ask();
           return '';
         });
-      this.ask(`Trying ${ip} ...Open\n\nUser Access Verification\n\nPassword: `, true, (pw) => {
-        if (login('', pw).ok) return open(false);
-        fail();
+      this.ask(`Trying ${ip} ...Open\n\n${motd}User Access Verification\n\nPassword: `, true, (pw) => {
+        const r = login('', pw);
+        if (r.ok) return enter(r);
+        fail('');
         tries++;
         if (loginQuietLeft(t)) return '% Bad passwords\n\n[Connection to ' + ip + ' closed by foreign host]';
         ask();
         return '';
       });
-      return;
-    }
-    this.ask(`Trying ${ip} ...Open\n\nUser Access Verification\n\nUsername: `, false, (u) => {
-      this.ask('Password: ', true, (pw) => {
-        const r = login(u, pw);
-        if (r.ok) return `${open(r.priv)}${why(r).trimStart()}`;
-        fail();
-        return `${aaa ? '% Authentication failed' : '% Login invalid'}${why(r)}\n\n[Connection to ${ip} closed by foreign host]`;
-      });
       return '';
-    });
+    }
+    let tries = 0;
+    const askUser = (first: string) =>
+      this.ask(first, false, (u) => {
+        this.ask('Password: ', true, (pw) => {
+          const r = login(u, pw);
+          if (r.ok) return `${enter(r, u)}${why(r).trimStart()}`;
+          fail(u);
+          const text = `${aaa ? '% Authentication failed' : '% Login invalid'}${why(r)}`;
+          if (++tries >= 3 || loginQuietLeft(t)) return `${text}\n\n[Connection to ${ip} closed by foreign host]`;
+          askUser('\nUsername: ');
+          return text;
+        });
+        return '';
+      });
+    askUser(`Trying ${ip} ...Open\n\n${motd}User Access Verification\n\nUsername: `);
+    return '';
+  }
+
+  private freeNo(): number {
+    let n = 1;
+    while (this.suspended.some((x) => x.no === n)) n++;
+    return n;
+  }
+  /** Ctrl+Shift+6, x: back to the first device, the connection stays open */
+  suspend(): boolean {
+    if (!this.remote) return false;
+    const r = this.remote;
+    this.suspended.push({ no: this.remoteNo, s: r, host: hostOf(r.d), ip: r.target });
+    this.remote = null;
+    return true;
+  }
+  /** the address this VTY session was opened to */
+  get target(): string {
+    return this.d.interfaces.find((i) => i.ip)?.ip ?? hostOf(this.d);
+  }
+  resume(n?: number): string {
+    const l = this.suspended;
+    for (const x of [...l]) if (x.s.closed || !this.topo.devices[x.s.deviceId]) l.splice(l.indexOf(x), 1);
+    const k = n === undefined ? l.length - 1 : l.findIndex((x) => x.no === n);
+    if (k < 0) return n === undefined ? '% No current connection' : `% ${n} is not an open connection`;
+    const [x] = l.splice(k, 1);
+    this.remote = x.s;
+    this.remoteNo = x.no;
+    return `[Resuming connection ${x.no} to ${x.ip} ... ]`;
+  }
+  disconnect(n?: number): string {
+    const l = this.suspended;
+    const k = n === undefined ? l.length - 1 : l.findIndex((x) => x.no === n);
+    if (k < 0) return n === undefined ? '% No current connection' : `% ${n} is not an open connection`;
+    const [x] = l.splice(k, 1);
+    x.s.closed = true;
+    return `Closing connection to ${x.ip}`;
+  }
+  /** all sessions this terminal has opened, the active one last */
+  connections(): { no: number; s: Session; active: boolean }[] {
+    return [...this.suspended.map((x) => ({ no: x.no, s: x.s, active: false })), ...(this.remote ? [{ no: this.remoteNo, s: this.remote, active: true }] : [])].sort((a, b) => a.no - b.no);
   }
 }
 
-export class CliError extends Error {}
-class NoPw extends CliError {
-  constructor() {
-    super('% No password set');
-  }
+/** reload: everybody who is connected to the device loses the session */
+export function startAgain(topo: Topology, d: Device) {
+  for (const s of vtyList(topo, d.id)) s.closed = true;
+  bootDevice(topo, d, 'reload');
 }
+export { forget };
+
+export class CliError extends Error {}

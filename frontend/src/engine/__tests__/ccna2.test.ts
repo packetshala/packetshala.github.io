@@ -393,7 +393,7 @@ describe('files: flash, TFTP, FTP, SCP and SFTP', () => {
     const t = lan();
     const s = cli(t, 'R1');
     s('copy running-config flash:', 'good.cfg');
-    expect(s('dir')).toMatch(/packetshala-universalk9\.bin\n\s+2\s+-rw-\s+\d+\s+<no date>\s+good\.cfg/);
+    expect(s('dir')).toMatch(/packetshala-c2900-universalk9\S*\.bin\n\s+2\s+-rw-\s+\d+\s+<no date>\s+good\.cfg/);
     applyConfig(t, 'R1', 'interface g0/0\n shutdown\ninterface lo9\n ip address 9.9.9.9 255.255.255.255');
     s('configure replace flash:good.cfg', 'y');
     expect(runningConfig(t.devices.R1)).not.toMatch(/Loopback9/);

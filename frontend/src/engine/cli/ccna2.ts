@@ -5,14 +5,16 @@ import type { AaaServer, Device, FhrpGroup, Iface, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx, Handler } from './ios';
 import type { Session } from './session';
-import { findIface, normalizeIfName, shortIfName } from '../devices';
+import { findIface, hostOf, normalizeIfName, shortIfName } from '../devices';
 import { getState, trackIsDown } from '../compute';
 import { connectorOf, isCopperCable, isFiberCable } from '../cables';
 import { linkPhy, opticalPower, poePorts, poeSpec, portMax } from '../phy';
 import { isIp, maskToPrefix } from '../ip';
 import { key } from '../l2';
 import { aaaOf, askServer, parseMethods, serversOf } from '../aaa';
-import { dhcpRelease, dhcpRenew, sendSyslog } from '../services';
+import { dhcpRelease, dhcpRenew } from '../services';
+import { logMessage } from '../console';
+import { editLine } from './lines';
 import { type7Decode, type7Encode } from './runconfig';
 
 type Reg = (modes: string, pattern: string, handler: Handler, opts?: { devs?: string; approx?: boolean }) => void;
@@ -336,7 +338,8 @@ function registerAaa(cmd: Reg) {
   });
   cmd('config', 'no aaa new-model', (c) => {
     ios(c).aaaNewModel = false;
-    for (const l of [ios(c).lineCon, ios(c).lineVty]) delete l.aaaList;
+    editLine(ios(c), 'con', [0, 0], (l) => void delete l.aaaList);
+    editLine(ios(c), 'vty', [0, 15], (l) => void delete l.aaaList);
   });
   const methods = (c: CliCtx, a: Args): string[] | null => {
     const m = parseMethods(str(a, 'm'));
@@ -437,13 +440,14 @@ function registerAaa(cmd: Reg) {
   // lines
   cmd('line', 'login authentication <word:l>', (c, a) => {
     if (!on(c)) return;
-    const l = c.s.lineKind === 'con' ? ios(c).lineCon : ios(c).lineVty;
     const n = str(a, 'l');
-    if (n === 'default') delete l.aaaList;
-    else l.aaaList = n;
+    editLine(ios(c), c.s.lineKind, c.s.lineRange, (l) => {
+      if (n === 'default') delete l.aaaList;
+      else l.aaaList = n;
+    });
     if (n !== 'default' && !aaaOf(c.d).login[n]) c.out.push(`AAA: Warning, authentication list "${n}" is not defined for LOGIN.`);
   });
-  cmd('line', 'no login authentication [<word:l>]', (c) => void delete (c.s.lineKind === 'con' ? ios(c).lineCon : ios(c).lineVty).aaaList);
+  cmd('line', 'no login authentication [<word:l>]', (c) => editLine(ios(c), c.s.lineKind, c.s.lineRange, (l) => void delete l.aaaList));
 
   cmd('priv', 'show aaa servers', (c) => {
     const a = ios(c).aaa;
@@ -592,10 +596,7 @@ function registerL2(cmd: Reg) {
       const b = before.get(p.iface);
       if (b === p.oper) continue;
       const m = p.oper === 'on' ? [`%ILPOWER-7-DETECT: Interface ${shortIfName(p.iface)}: Power Device detected: IEEE PD`, `%ILPOWER-5-POWER_GRANTED: Interface ${shortIfName(p.iface)}: Power granted`] : p.oper === 'power-deny' ? [`%ILPOWER-5-ILPOWER_POWER_DENY: Interface ${shortIfName(p.iface)}: inline power denied. Reason: insufficient power`] : b === 'on' ? [`%ILPOWER-5-IEEE_DISCONNECT: Interface ${shortIfName(p.iface)}: PD removed`] : [];
-      for (const x of m) {
-        c.out.push(x);
-        sendSyslog(c.topo, c.d.id, x);
-      }
+      if (!c.s.quiet) for (const x of m) logMessage(c.topo, c.d, x);
     }
   };
   const setPoe = (c: CliCtx, v: 'auto' | 'never' | 'static') => {
@@ -639,7 +640,7 @@ export function duplexWarning(topo: Topology, d: Device, i: Iface): string | und
   return `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${half(st.phy.get(key(d.id, i.name))!.duplex)}), with ${pd.name} ${pi.name} (${half(st.phy.get(key(pd.id, pi.name))!.duplex)}).`;
 }
 
-function registerPhy(cmd: Reg, linkMessages: LinkMsgs) {
+function registerPhy(cmd: Reg) {
   const setPhy = (c: CliCtx, f: (i: Iface) => string | void) => {
     const st = getState(c.topo);
     const todo = ifaces(c).map((i) => ({ i, s: st.up.get(key(c.d.id, i.name)) }));
@@ -651,13 +652,9 @@ function registerPhy(cmd: Reg, linkMessages: LinkMsgs) {
     bump(c);
     for (const { i, s } of todo) {
       const now = getState(c.topo).up.get(key(c.d.id, i.name));
-      if (!i.shutdown && (!!now?.line !== !!s?.line || !!now?.proto !== !!s?.proto)) linkMessages(c, i, { line: !!s?.line, proto: !!s?.proto });
       if (now?.why && !now.line && s?.line) c.out.push(`! PacketShala hint: ${now.why}`);
       const w = duplexWarning(c.topo, c.d, i);
-      if (w) {
-        c.out.push(w);
-        sendSyslog(c.topo, c.d.id, w);
-      }
+      if (w && !c.s.quiet) logMessage(c.topo, c.d, w);
     }
   };
   cmd(IFM, 'speed {10|100|1000|auto}:s', (c, a) => setPhy(c, (i) => {
@@ -744,20 +741,17 @@ function registerPhy(cmd: Reg, linkMessages: LinkMsgs) {
   cmd(EXEC, 'show interfaces <if:if> transceiver', (c, a) => optics(c, findIface(c.d, str(a, 'if'))?.name ?? '-'));
 }
 
-export type LinkMsgs = (c: CliCtx, i: Iface, before: { line: boolean; proto: boolean }) => void;
-
 // ---------------------------------------------------------------------------
 // router as a DHCP client
 // ---------------------------------------------------------------------------
-/** ask for an address; returns the console message */
-export function dhcpClientRequest(topo: Topology, d: Device, i: Iface): string {
+/** ask for an address; returns a hint when it failed, undefined when the interface is down */
+export function dhcpClientRequest(topo: Topology, d: Device, i: Iface): string | undefined {
   const st = getState(topo).up.get(key(d.id, i.name));
-  if (!st?.line) return '';
+  if (!st?.line) return undefined;
   const r = dhcpRenew(topo, d.id, i.name);
   if (!r.ok) return `! PacketShala hint: ${shortIfName(i.name)} got no address from DHCP: ${r.message.replace(/^DHCP request failed: /, '')}`;
-  const m = `%DHCP-6-ADDRESS_ASSIGN: Interface ${i.name} assigned DHCP address ${i.ip}, mask ${i.mask}, hostname ${d.name}`;
-  sendSyslog(topo, d.id, m);
-  return `\n${m}`;
+  logMessage(topo, d, `%DHCP-6-ADDRESS_ASSIGN: Interface ${i.name} assigned DHCP address ${i.ip}, mask ${i.mask}, hostname ${hostOf(d)}`);
+  return '';
 }
 
 function registerDhcpClient(cmd: Reg) {
@@ -770,15 +764,15 @@ function registerDhcpClient(cmd: Reg) {
       delete i.lease;
       bump(c);
       const m = dhcpClientRequest(c.topo, c.d, i);
-      if (m) c.out.push(m);
-      else c.out.push(`! PacketShala: the request is sent when ${shortIfName(i.name)} comes up`);
+      if (m === undefined) c.out.push(`! PacketShala: the request is sent when ${shortIfName(i.name)} comes up`);
+      else if (m) c.out.push(m);
     }
   });
   cmd('priv', 'renew dhcp <if:if>', (c, a) => {
     const i = findIface(c.d, str(a, 'if'));
     if (!i?.dhcpClient) return void c.out.push('Interface does not have a DHCP originated address');
     const m = dhcpClientRequest(c.topo, c.d, i);
-    c.out.push(m || '% Interface is down');
+    if (m !== '') c.out.push(m ?? '% Interface is down');
   });
   cmd('priv', 'release dhcp <if:if>', (c, a) => {
     const i = findIface(c.d, str(a, 'if'));
@@ -917,11 +911,11 @@ export function showOspfInterface(topo: Topology, d: Device, only?: string): str
   return L.join('\n');
 }
 
-export function registerCcna2(cmd: Reg, h: { linkMessages: LinkMsgs; ping: PingFn; trace: TraceFn }) {
+export function registerCcna2(cmd: Reg, h: { ping: PingFn; trace: TraceFn }) {
   registerFhrp(cmd);
   registerAaa(cmd);
   registerL2(cmd);
-  registerPhy(cmd, h.linkMessages);
+  registerPhy(cmd);
   registerDhcpClient(cmd);
   registerTools(cmd, h.ping, h.trace);
 }

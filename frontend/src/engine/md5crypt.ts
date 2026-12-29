@@ -45,6 +45,9 @@ function md5(bytes: number[]): number[] {
   return out;
 }
 
+/** MD5 of a text as 32 hexadecimal digits */
+export const md5hex = (s: string): string => md5([...new TextEncoder().encode(s)]).map((x) => x.toString(16).padStart(2, '0')).join('');
+
 const ITOA = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const MAGIC = '$1$';
 const bytesOf = (s: string) => [...new TextEncoder().encode(s)];

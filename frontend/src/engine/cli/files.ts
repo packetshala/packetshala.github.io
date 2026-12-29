@@ -3,6 +3,9 @@
 // Transfers use the simulated network: the server must be reachable, its service
 // must be on and the login must be right.
 import type { Device, FileEntry, Topology } from '../types';
+import { FLASH_TOTAL, flashOf, sizeOf } from '../images';
+import { switchFiles } from '../boot';
+import { hostOf, isSwitchType } from '../devices';
 import type { Args } from './parser';
 import type { CliCtx, Handler } from './ios';
 import type { Session } from './session';
@@ -26,26 +29,29 @@ interface Loc {
   file?: string;
 }
 
+const EXEC = 'user,priv';
 const str = (a: Args, k: string) => a[k] as string;
-const IMAGE = { name: 'packetshala-universalk9.bin', size: 33591768 };
-const TOTAL = 255744000;
-
 export function flashFiles(d: Device): FileEntry[] {
-  return d.flash || [];
+  return flashOf(d);
 }
-export function putFile(list: FileEntry[], name: string, content: string) {
+export function putFile(list: FileEntry[], name: string, content: string, like?: FileEntry) {
   const f = list.find((x) => x.name === name);
-  if (f) f.content = content;
-  else list.push({ name, content });
+  const more = like?.size !== undefined ? { size: like.size, image: like.image, family: like.family } : { size: undefined, image: undefined, family: undefined };
+  if (f) Object.assign(f, { content, ...more });
+  else list.push(JSON.parse(JSON.stringify({ name, content, ...more })));
 }
-export function flashText(d: Device): string {
-  const files = flashFiles(d);
-  const L = ['Directory of flash:/', '', `    1  -rw-  ${String(IMAGE.size).padStart(10)}          <no date>  ${IMAGE.name}`];
-  files.forEach((f, k) => L.push(`${String(k + 2).padStart(5)}  -rw-  ${String(f.content.length).padStart(10)}          <no date>  ${f.name}`));
-  const used = IMAGE.size + files.reduce((n, f) => n + f.content.length, 0);
-  L.push('', `${TOTAL} bytes total (${TOTAL - used} bytes free)`);
+/** what "dir" lists: on a switch also vlan.dat and config.text */
+const listed = (d: Device): FileEntry[] => (isSwitchType(d.type) ? switchFiles(d) : flashFiles(d));
+export function flashText(d: Device, dir = ''): string {
+  const files = listed(d).filter((f) => (dir ? f.name.startsWith(dir + '/') : !f.name.includes('/')));
+  const L = [`Directory of flash:/${dir}`, ''];
+  files.forEach((f, k) => L.push(`${String(k + 1).padStart(5)}  ${f.dir ? 'drw-' : '-rw-'}  ${String(sizeOf(f)).padStart(10)}          <no date>  ${dir ? f.name.slice(dir.length + 1) : f.name}`));
+  if (!files.length) L.push('No files in directory');
+  const total = FLASH_TOTAL(d);
+  L.push('', `${total} bytes total (${freeBytes(d)} bytes free)`);
   return L.join('\n');
 }
+const freeBytes = (d: Device): number => FLASH_TOTAL(d) - listed(d).reduce((n, f) => n + sizeOf(f), 0);
 
 export function parseLoc(text: string): Loc | null {
   const t = text.trim();
@@ -68,7 +74,7 @@ export interface Store {
   reason?: string;
   dev?: Device;
   list?: () => FileEntry[];
-  put?: (name: string, content: string) => string | undefined; // error text
+  put?: (name: string, content: string, like?: FileEntry) => string | undefined; // error text
   del?: (name: string) => boolean;
 }
 
@@ -82,7 +88,7 @@ export function openStore(topo: Topology, fromId: string, proto: Remote, host: s
     ok: true,
     dev,
     list: () => files,
-    put: (n, c) => void putFile(files, n, c),
+    put: (n, c, like) => void putFile(files, n, c, like),
     del: (n) => {
       const k = files.findIndex((f) => f.name === n);
       if (k >= 0) files.splice(k, 1);
@@ -105,15 +111,15 @@ export function openStore(topo: Topology, fromId: string, proto: Remote, host: s
     const l = authenticate(topo, dev, 'vty', user, pass);
     if (!l.ok) return { ok: false, why: 'denied', dev, reason: `login of "${user}" on ${dev.name} failed` };
     if (!l.priv) return { ok: false, why: 'denied', dev, reason: `the user "${user}" needs privilege level 15 on ${dev.name}${dev.ios.aaaNewModel ? ' and "aaa authorization exec default local"' : ''}` };
-    const files = (dev.flash = dev.flash || []);
+    const files = flashOf(dev);
     return {
       ok: true,
       dev,
       list: () => [{ name: 'running-config', content: runningConfig(dev) }, ...(dev.startup ? [{ name: 'startup-config', content: runningConfig(dev, dev.startup.ios, dev.startup.ifaces, dev.startup.name) }] : []), ...files],
-      put: (n, c) => {
+      put: (n, c, like) => {
         if (n === 'running-config') applyText(topo, dev, c);
         else if (n === 'startup-config') startupFromText(topo, dev, c);
-        else putFile(files, n, c);
+        else putFile(files, n, c, like);
         return undefined;
       },
       del: (n) => {
@@ -152,7 +158,7 @@ function localText(d: Device, l: Loc): string | undefined {
   if (l.place === 'startup') return d.startup ? runningConfig(d, d.startup.ios, d.startup.ifaces, d.startup.name) : undefined;
   return flashFiles(d).find((f) => f.name === l.file)?.content;
 }
-function writeLocal(topo: Topology, d: Device, l: Loc, content: string): string {
+function writeLocal(topo: Topology, d: Device, l: Loc, content: string, like?: FileEntry): string {
   if (l.place === 'running') {
     const e = applyText(topo, d, content);
     // the text has no "no shutdown" lines, so ports that are shut down stay shut down (as on a real router)
@@ -164,8 +170,9 @@ function writeLocal(topo: Topology, d: Device, l: Loc, content: string): string 
     if (shut.length) e.push(`! PacketShala hint: ${shut.join(', ')} still ${shut.length > 1 ? 'are' : 'is'} shut down - a saved config has no "no shutdown" line, enter it yourself`);
     return e.length ? `\n${e.join('\n')}` : '';
   }
+  if (like?.image && l.place === 'startup') return '\n%Error: a software image is not a configuration';
   if (l.place === 'startup') startupFromText(topo, d, content);
-  else putFile((d.flash = d.flash || []), l.file!, content);
+  else putFile(flashFiles(d), l.file!, content, like);
   return '';
 }
 
@@ -182,7 +189,7 @@ function doCopy(c: CliCtx, a: Loc, b: Loc) {
   const up = !!far && far === b;
   const word = up ? 'Destination' : 'Source';
   const login = far && (far.place === 'scp' || far.place === 'sftp');
-  const defName = `${d.name.toLowerCase()}-confg`;
+  const defName = `${hostOf(d).toLowerCase()}-confg`;
   const qs: Question[] = [];
   if (a.place === 'flash' && !a.file) qs.push({ k: 'file', q: 'Source filename []? ', bad: (v) => (v ? null : '%Error parsing filename (No such device)') });
   if (far && !far.host) qs.push({ k: 'host', q: 'Address or name of remote host []? ', bad: (v) => (v ? null : '%Error: no remote host given') });
@@ -205,8 +212,11 @@ function doCopy(c: CliCtx, a: Loc, b: Loc) {
         restoreStartup(topo(), d, true);
         return copied(text.length);
       }
-      const e = writeLocal(topo(), d, dst, text);
-      return `${copied(text.length)}${e}`;
+      const like = src.place === 'flash' ? flashFiles(d).find((f) => f.name === src.file) : undefined;
+      const n = like ? sizeOf(like) : text.length;
+      if (dst.place === 'flash' && n > freeBytes(d)) return `%Error copying ${url(src)} (Not enough space on device)`;
+      const e = writeLocal(topo(), d, dst, text, like);
+      return `Copy in progress...${'C'.repeat(Math.min(30, 1 + Math.floor(n / 1200000)))}\n${copied(n)}${e}`;
     }
     const f = up ? dst : src;
     f.host = far.host ?? x.host;
@@ -222,14 +232,20 @@ function doCopy(c: CliCtx, a: Loc, b: Loc) {
     if (text === undefined) return `%Error opening ${url(src)} (No such file or directory)`;
     const s = openStore(topo(), d.id, f.place as Remote, ip, user, pass);
     if (!s.ok) return `%Error opening ${url(f)} (${s.why === 'denied' ? 'Permission denied' : 'Timed out'})\n! PacketShala hint: ${s.reason}${f.place === 'ftp' && s.why === 'denied' ? ' - set "ip ftp username" and "ip ftp password", or use ftp://user:password@host/file' : ''}`;
+    const marks = (n: number) => '!'.repeat(Math.max(1, Math.min(68, Math.floor(n / 500000))));
     if (up) {
-      s.put!(dst.file!, text);
-      return `${f.place === 'tftp' ? 'Writing running-config...!!' : `Writing ${dst.file} !!`}\n[OK - ${text.length} bytes]\n\n${copied(text.length)}`;
+      const like = src.place === 'flash' ? flashFiles(d).find((x) => x.name === src.file) : undefined;
+      const n = like ? sizeOf(like) : text.length;
+      s.put!(dst.file!, text, like);
+      return `${f.place === 'tftp' ? `Writing ${src.file ?? 'running-config'}...!${marks(n)}` : `Writing ${dst.file} !${marks(n)}`}\n[OK - ${n} bytes]\n\n${copied(n)}`;
     }
     const got = s.list!().find((y) => y.name === src.file);
     if (!got) return `%Error opening ${url(src)} (No such file or directory)\n! PacketShala hint: ${s.dev!.name} has ${s.list!().length ? s.list!().map((y) => y.name).join(', ') : 'no files'}`;
-    const e = writeLocal(topo(), d, dst, got.content);
-    return `Accessing ${url(src)}...\nLoading ${src.file} from ${ip}: !\n[OK - ${got.content.length} bytes]\n\n${copied(got.content.length)}${e}`;
+    const n = sizeOf(got);
+    if (dst.place === 'flash' && n > freeBytes(d)) return `%Error copying ${url(src)} (Not enough space on device)\n! PacketShala hint: the file has ${n} bytes, ${freeBytes(d)} are free - delete an old file first`;
+    if (got.image && dst.place === 'running') return `%Error: ${got.name} is a software image, not a configuration`;
+    const e = writeLocal(topo(), d, dst, got.content, got);
+    return `Accessing ${url(src)}...\nLoading ${src.file} from ${ip}: ${marks(n)}\n[OK - ${n} bytes]\n\n${copied(n)}${e}`;
   });
   if (t) c.out.push(t);
 }
@@ -247,10 +263,47 @@ export function registerFiles(cmd: Reg) {
   cmd('priv', `copy <word:a> ${to}`, go);
   cmd('priv', 'copy <word:a> <word:b>', go);
   cmd('priv', 'dir [<word:f>]', (c, a) => {
-    const l = a.f ? parseLoc(str(a, 'f')) : { place: 'flash' as const };
-    if (/^nvram:/i.test((a.f as string) ?? '')) return void c.out.push('Directory of nvram:/', '', ...(c.d.startup ? ['    1  -rw-        startup-config'] : ['No files in directory']));
-    if (l?.place !== 'flash') return void c.out.push(`%Error opening ${a.f}: (No such device)`);
-    c.out.push(flashText(c.d));
+    const w = (a.f as string) ?? '';
+    const l = w && !/^\/all$/i.test(w) ? parseLoc(/:/.test(w) ? w : `flash:${w}`) : { place: 'flash' as const, file: undefined };
+    if (/^nvram:/i.test(w)) return void c.out.push('Directory of nvram:/', '', ...(c.d.startup ? [`  238  -rw-  ${String(runningConfig(c.d, c.d.startup.ios, c.d.startup.ifaces, c.d.startup.name).length).padStart(10)}          <no date>  startup-config`] : ['No files in directory']), '', '262136 bytes total');
+    if (l?.place !== 'flash') return void c.out.push(`%Error opening ${w}: (No such device)`);
+    const f = l.file?.replace(/\/$/, '');
+    if (f && !listed(c.d).some((x) => x.name === f)) return void c.out.push(`%Error opening flash:/${f} (No such file or directory)`);
+    if (f && !listed(c.d).find((x) => x.name === f)!.dir) return void c.out.push(`Directory of flash:/${f}`, '', `    1  -rw-  ${String(sizeOf(listed(c.d).find((x) => x.name === f)!)).padStart(10)}          <no date>  ${f}`, '', `${FLASH_TOTAL(c.d)} bytes total (${freeBytes(c.d)} bytes free)`);
+    c.out.push(flashText(c.d, f));
+  });
+  cmd('priv', 'mkdir [<word:f>]', (c, a) => {
+    askAll(c.s, [{ k: 'n', q: `Create directory filename [${((a.f as string) ?? '').replace(/^flash:\/?/i, '')}]? `, def: ((a.f as string) ?? '').replace(/^flash:\/?/i, '') }], (x) => {
+      const n = x.n.replace(/^flash:\/?/i, '');
+      if (!n) return '%Error creating dir flash: (No name given)';
+      if (flashFiles(c.s.d).some((f) => f.name === n)) return `%Error Creating dir flash:/${n} (Can't create a file that exists)`;
+      flashFiles(c.s.d).push({ name: n, content: '', size: 0, dir: true });
+      return `Created dir flash:/${n}`;
+    });
+  });
+  cmd('priv', 'rmdir [<word:f>]', (c, a) => {
+    const def = ((a.f as string) ?? '').replace(/^flash:\/?/i, '');
+    askAll(c.s, [{ k: 'n', q: `Remove directory filename [${def}]? `, def }, { k: 'ok', q: `Delete flash:/${def}? [confirm]` }], (x) => {
+      if (/^n/i.test(x.ok)) return '';
+      const list = flashFiles(c.s.d);
+      const k = list.findIndex((f) => f.dir && f.name === x.n);
+      if (k < 0) return `%Error Removing dir flash:/${x.n} (No such file or directory)`;
+      if (list.some((f) => f.name.startsWith(x.n + '/'))) return `%Error Removing dir flash:/${x.n} (Directory not empty)`;
+      list.splice(k, 1);
+      return `Removed dir flash:/${x.n}`;
+    });
+  });
+  cmd('priv', 'rename <word:f> <word:g>', (c, a) => {
+    const [from2, to2] = [str(a, 'f'), str(a, 'g')].map((x) => x.replace(/^flash:\/?/i, ''));
+    const f = flashFiles(c.d).find((x) => x.name === from2);
+    if (c.d.savedConfig?.[from2] && to2 === 'config.text') {
+      c.d.startup = c.d.savedConfig[from2];
+      delete c.d.savedConfig[from2];
+    } else if (from2 === 'config.text' && isSwitchType(c.d.type) && c.d.startup) {
+      c.d.savedConfig = { ...(c.d.savedConfig ?? {}), [to2]: c.d.startup };
+      c.d.startup = null;
+    } else if (f) f.name = to2;
+    else return void c.out.push(`%Error renaming flash:/${from2} (No such file or directory)`);
   });
   const flashArg = (c: CliCtx, a: Args): string | null => {
     const l = parseLoc(str(a, 'f')) ?? { place: 'flash' as const, file: str(a, 'f') };
@@ -265,20 +318,38 @@ export function registerFiles(cmd: Reg) {
     if (!f) return;
     askAll(c.s, [{ k: 'n', q: `Delete filename [${f}]? `, def: f }, { k: 'ok', q: `Delete flash:/${f}? [confirm]` }], (x) => {
       if (/^n/i.test(x.ok)) return '';
-      if (x.n === IMAGE.name) return '! PacketShala: the software image is not deleted - without it a real device does not start.';
-      const list = flashFiles(c.d);
+      const d = c.s.d;
+      if (isSwitchType(d.type) && x.n === 'vlan.dat') {
+        if (!switchFiles(d).some((y) => y.name === 'vlan.dat')) return '%Error deleting flash:/vlan.dat (No such file or directory)';
+        d.noVlanDat = true;
+        return '! PacketShala: the VLANs are gone after the next "reload"';
+      }
+      if (isSwitchType(d.type) && x.n === 'config.text' && d.startup) {
+        d.startup = null;
+        return '';
+      }
+      const list = flashFiles(d);
       const k = list.findIndex((y) => y.name === x.n);
       if (k < 0) return `%Error deleting flash:/${x.n} (No such file or directory)`;
-      list.splice(k, 1);
-      return '';
+      if (list[k].dir) return `%Error deleting flash:/${x.n} (Is a directory)`;
+      const [gone] = list.splice(k, 1);
+      if (gone.image && d.ios!.secure?.image) {
+        list.splice(k, 0, gone);
+        return `%Error deleting flash:/${x.n} (the image is protected by "secure boot-image")`;
+      }
+      return gone.image && !list.some((y) => y.image && y.family === gone.family) ? `! PacketShala: this was the software image. The device runs until the next start, then it stops in ${isSwitchType(d.type) ? 'the boot loader (switch:)' : 'ROMMON'}. Copy an image to flash: before you reload.` : '';
     });
   });
   cmd('priv', 'more <word:f>', (c, a) => {
     const f = flashArg(c, a);
     if (!f) return;
-    const t = flashFiles(c.d).find((y) => y.name === f)?.content;
-    c.out.push(t ?? `%Error opening flash:/${f} (No such file or directory)`);
+    const e = flashFiles(c.d).find((y) => y.name === f);
+    if (e?.image) return void c.out.push(`! PacketShala: ${f} is a software image (${sizeOf(e)} bytes), not a text`);
+    c.out.push(e?.content ?? `%Error opening flash:/${f} (No such file or directory)`);
   });
+  cmd('priv', 'more nvram:startup-config', (c) => c.out.push(c.d.startup ? runningConfig(c.d, c.d.startup.ios, c.d.startup.ifaces, c.d.startup.name) : '%Error opening nvram:/startup-config (No such file or directory)'));
+  cmd('priv', 'more system:running-config', (c) => c.out.push(runningConfig(c.d)));
+  cmd(EXEC, 'pwd', (c) => c.out.push('flash:'));
   cmd('priv', 'configure replace <word:f>', (c, a) => {
     const f = flashArg(c, a);
     if (!f) return;
@@ -299,6 +370,11 @@ export function registerFiles(cmd: Reg) {
   cmd('config', 'ip ftp username <word:u>', (c, a) => void (c.d.ios!.ftpUser = str(a, 'u')));
   cmd('config', 'ip ftp password <word:p>', (c, a) => void (c.d.ios!.ftpPass = str(a, 'p')));
   cmd('config', 'ip ftp password 7 <word:p>', (c, a) => void (c.d.ios!.ftpPass = plain7(str(a, 'p'))));
+  cmd('config', '[no] ip ftp passive', (c, a) => {
+    const o = c.d.ios!;
+    o.extraLines = o.extraLines.filter((x) => x !== 'ip ftp passive');
+    if (!a.kw?.has('no')) o.extraLines.push('ip ftp passive');
+  }, { approx: true });
   cmd('config', 'no ip ftp {username|password}:w', (c, a) => void delete c.d.ios![str(a, 'w') === 'username' ? 'ftpUser' : 'ftpPass']);
 }
 

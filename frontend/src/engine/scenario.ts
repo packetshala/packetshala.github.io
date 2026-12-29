@@ -46,6 +46,7 @@ export const ERR = /^Bad mask|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inc
 export function applyConfig(topo: Topology, deviceId: string, script: string): string[] {
   const s = new Session(topo, deviceId);
   s.mode = 'config';
+  s.quiet = true; // no messages about links and neighbours for every line of a script
   const errors: string[] = [];
   for (const raw of script.split('\n')) {
     const line = raw.trim();

@@ -164,7 +164,6 @@ export function PhysicalTab({ dev }: { dev: Device }) {
     } else {
       mutate((t) => powerOn(t, t.devices[dev.id]));
       if (isIos) {
-        getSession(topo, dev.id).afterReload();
         toast(`${dev.name} booted ${dev.startup ? 'from startup-config' : 'with an empty configuration (no startup-config was saved)'}`, dev.startup ? 'ok' : 'info');
       } else toast(`${dev.name} powered on`, 'ok');
     }

@@ -39,6 +39,8 @@ export interface PortSecurity {
   macs: string[]; // static + sticky secure MACs (part of config)
   learned: string[]; // dynamically learned secure MACs (runtime)
   violations: number;
+  aging?: { time?: number; type?: 'absolute' | 'inactivity'; static?: boolean };
+  last?: string; // MAC address that caused the last violation
 }
 
 export interface Iface {
@@ -79,6 +81,23 @@ export interface Iface {
   stpPortPriority?: number;
   stpGuard?: 'root' | 'loop'; // "spanning-tree guard root|loop"
   bpdufilter?: boolean;
+  stpVlan?: Record<number, { cost?: number; prio?: number }>; // "spanning-tree vlan 10 cost 5"
+  stpLink?: 'point-to-point' | 'shared'; // "spanning-tree link-type"
+  portfastTrunk?: boolean; // "spanning-tree portfast trunk"
+  noPortfast?: boolean; // "spanning-tree portfast disable" (against the global default)
+  noBpduguard?: boolean; // "spanning-tree bpduguard disable"
+  protectedPort?: boolean; // "switchport protected"
+  blockUnknown?: ('unicast' | 'multicast')[]; // "switchport block unicast"
+  dhcpRate?: number; // "ip dhcp snooping limit rate"
+  arpRate?: number; // "ip arp inspection limit rate" (0 = none)
+  verifySource?: 'ip' | 'ip-mac'; // "ip verify source [port-security]"
+  udld?: 'enable' | 'aggressive';
+  mlsTrust?: 'cos' | 'dscp' | 'phone'; // "mls qos trust ..."
+  mlsCos?: number;
+  aclMac?: string; // "mac access-group"
+  chanProto?: 'lacp' | 'pagp';
+  lacpPrio?: number;
+  noMdix?: boolean; // "no mdix auto"
   channelGroup?: { id: number; mode: ChannelMode };
   dhcpSnoopTrust?: boolean;
   arpInspTrust?: boolean;
@@ -91,9 +110,34 @@ export interface Iface {
   encapNative?: boolean;
   vlanId?: number; // SVI
   helpers?: string[];
+  secondary?: { ip: string; mask: string }[]; // "ip address A M secondary"
+  bia?: string; // burned-in address, when "mac-address" has changed the MAC address
+  ifMtu?: number; // "mtu"
+  arpTimeout?: number; // seconds
+  noProxyArp?: boolean;
+  noSplitHorizon?: boolean;
+  noUnreach?: boolean; // "no ip unreachables"
+  noRedirects?: boolean;
+  directedBroadcast?: boolean;
+  noLldpTx?: boolean;
+  noLldpRx?: boolean;
+  keepaliveSec?: number; // serial and Ethernet keepalive (0 = "no keepalive")
+  holdQueue?: { in?: number; out?: number };
+  loadInterval?: number;
+  noLinkLog?: boolean; // "no logging event link-status"
+  since?: number; // network time of the last change of the line protocol
   aclIn?: string;
   aclOut?: string;
   nat?: 'inside' | 'outside';
+  ospfIf?: { pid: number; area: number }; // "ip ospf 1 area 0"
+  ospfMtuIgnore?: boolean;
+  ospfRetrans?: number;
+  ospfDelay?: number;
+  eigrpHello?: Record<number, number>; // AS -> seconds
+  eigrpHold?: Record<number, number>;
+  ripSend?: (1 | 2)[]; // "ip rip send version 2"
+  ripRecv?: (1 | 2)[];
+  urpf?: 'rx' | 'any'; // "ip verify unicast source reachable-via rx"
   ospfCost?: number;
   ospfPriority?: number;
   ospfHello?: number;
@@ -155,6 +199,16 @@ export interface LineCfg {
   accessClass6?: string; // "ipv6 access-class"
   execTimeout?: string;
   aaaList?: string; // "login authentication <list>" (AAA)
+  privilege?: number; // "privilege level N": level right after the login
+  transportOut?: 'all' | 'ssh' | 'telnet' | 'none';
+  accessClassOut?: string;
+  sync?: boolean; // "logging synchronous"
+  history?: number;
+  sessionLimit?: number;
+  noExec?: boolean; // "no exec"
+  noMotd?: boolean; // "no motd-banner"
+  port?: { speed?: number; data?: number; parity?: string; stop?: string; flow?: string }; // console settings
+  extra?: string[]; // lines that are only stored
 }
 
 export interface AaaServer {
@@ -185,6 +239,37 @@ export interface StaticRoute {
   nextHop?: string;
   iface?: string;
   ad: number;
+  name?: string;
+  permanent?: boolean; // stays in the table when the interface goes down
+  track?: number; // object of "ip sla" / "track"
+  tag?: number;
+}
+
+/** "logging ..." commands; a number is the lowest severity (0 emergencies ... 7 debugging), false = switched off */
+export interface LogCfg {
+  off?: boolean; // "no logging on"
+  console?: number | false;
+  monitor?: number | false;
+  buffer?: number | false;
+  size?: number;
+  trap?: number | false;
+  facility?: string;
+  source?: string; // "logging source-interface"
+  userinfo?: boolean;
+}
+/** "privilege exec level 5 show running-config" */
+export interface PrivRule {
+  mode: string; // exec, configure, interface, line, router
+  level: number;
+  cmd: string;
+  all?: boolean;
+}
+/** role based CLI: "parser view NAME" */
+export interface ParserView {
+  name: string;
+  secret?: string;
+  superview?: boolean;
+  cmds: { mode: string; how: 'include' | 'exclude' | 'include-exclusive'; all?: boolean; cmd: string }[];
 }
 
 export interface StaticRoute6 {
@@ -214,6 +299,8 @@ export interface RipProcess {
   redist?: Redist[];
   defaultMetric?: number;
   distance?: number;
+  maxPaths?: number;
+  timers?: [number, number, number, number]; // update, invalid, hold down, flush
 }
 
 export interface EigrpProcess {
@@ -224,6 +311,10 @@ export interface EigrpProcess {
   passiveDefault?: boolean;
   autoSummary?: boolean;
   variance?: number;
+  weights?: [number, number, number, number, number]; // K1..K5 ("metric weights 0 1 0 1 0 0")
+  stub?: string[]; // "eigrp stub connected summary"
+  maxPaths?: number;
+  noLog?: boolean;
   redist?: Redist[];
   defaultMetric?: EigrpSeed;
   distance?: [number, number]; // internal, external
@@ -319,6 +410,7 @@ export interface OspfProcess {
   distance?: { intra?: number; inter?: number; ext?: number };
   summaries?: { ip: string; mask: string; notAdvertise?: boolean }[]; // "summary-address" (external routes)
   maxPaths?: number;
+  noLog?: boolean; // "no log-adjacency-changes"
 }
 
 export interface AclEntry {
@@ -356,6 +448,18 @@ export interface DhcpPool {
   domain?: string;
   lease?: number;
   tftp?: string; // option 150: call manager of the IP phones
+  gws?: string[]; // further default routers
+  dnsMore?: string[]; // further DNS servers
+  netbios?: string[];
+  nodeType?: string;
+  options?: string[]; // "option 43 ascii ..."
+  boot?: string; // "bootfile"
+  next?: string; // "next-server"
+  leaseTime?: [number, number, number]; // days, hours, minutes
+  leaseForever?: boolean;
+  host?: { ip: string; mask: string }; // a pool for one client: fixed address
+  clientId?: string; // "client-identifier 0100.d0ba.8e74.02"
+  hw?: string; // "hardware-address"
 }
 
 export interface NatConfig {
@@ -440,6 +544,15 @@ export interface IosConfig {
   vlans: Record<number, { name: string; shutdown?: boolean }>;
   stpMode: 'pvst' | 'rapid-pvst';
   stpPriority: Record<number, number>;
+  stpTimers?: Record<number, { hello?: number; fwd?: number; age?: number }>; // "spanning-tree vlan 1 forward-time 10"
+  stpOff?: number[]; // "no spanning-tree vlan 10"
+  macAging?: number; // "mac address-table aging-time" (seconds, default 300)
+  arpValidate?: string[]; // "ip arp inspection validate src-mac dst-mac ip"
+  arpAcls?: Record<string, { action: 'permit' | 'deny'; ip: string; wild: string; mac: string; macWild: string }[]>; // "arp access-list"
+  arpFilter?: Record<string, string>; // VLAN -> ARP access list
+  srcBindings?: { mac: string; vlan: number; ip: string; port: string }[]; // "ip source binding"
+  macStatics?: { mac: string; vlan: number; port?: string }[]; // without a port: "drop"
+  macAcls?: Record<string, { action: 'permit' | 'deny'; src: string; srcWild: string; dst: string; dstWild: string; hits: number }[]>;
   dhcpPools: DhcpPool[];
   dhcpExcluded: { start: string; end: string }[];
   dhcpSnooping: boolean;
@@ -451,7 +564,7 @@ export interface IosConfig {
   nameServers: string[];
   ntpServers: string[];
   loggingHosts: string[];
-  snmpCommunities: { name: string; mode: 'RO' | 'RW' }[];
+  snmpCommunities: { name: string; mode: 'RO' | 'RW'; acl?: string }[];
   cdpRun: boolean;
   lldpRun: boolean;
   ipv6Routing: boolean;
@@ -475,17 +588,67 @@ export interface IosConfig {
   vtpMode?: string;
   vtpDomain?: string;
   vtpRev?: number; // VTP configuration revision
-  extraLines: string[];
-  tel?: TelCfg; // accepted-but-not-simulated global commands (shown in running-config)
+  extraLines: string[]; // accepted-but-not-simulated global commands (shown in running-config)
+  tel?: TelCfg;
+  vtyAlt?: { a: number; b: number; cfg: LineCfg }[]; // VTY lines that are configured differently from lineVty
+  vtyMax?: number; // highest VTY line (default: router 4, switch 15)
+  lineAux?: LineCfg;
+  log?: LogCfg;
+  zone?: { name: string; h: number; m: number }; // "clock timezone"
+  summer?: { name: string; min?: number; rule?: string[]; from?: number; to?: number }; // "clock summer-time"
+  bannerLogin?: string;
+  bannerExec?: string;
+  enableLevels?: Record<number, { secret?: string; password?: string }>; // "enable secret level 5 ..."
+  privRules?: PrivRule[];
+  views?: ParserView[];
+  aliases?: Record<string, string>; // "alias exec c configure terminal"
+  bootSystem?: string[];
+  secure?: { image?: boolean; config?: boolean }; // "secure boot-image", "secure boot-config"
+  http?: boolean; // "ip http server"
+  https?: boolean;
+  noDhcpService?: boolean; // "no service dhcp"
+  archive?: { path?: string; max?: number; write?: boolean; period?: number; n?: number };
+  sshFixed?: boolean; // "ip ssh version 1" or 2 was entered
+  sshTimeout?: number;
+  sshRetries?: number;
+  sshSource?: string;
+  telnetSource?: string;
+  ntp?: { master?: number; auth?: boolean; keys?: { id: number; key: string }[]; trusted?: number[]; serverKeys?: Record<string, number>; prefer?: string; calendar?: boolean; source?: string };
+  snmp?: SnmpCfg;
+  defaultNetworks?: string[]; // "ip default-network"
+  arps?: { ip: string; mac: string }[]; // "arp 10.0.0.2 0001.4312.ab01 arpa"
+  noForwardUdp?: number[]; // "no ip forward-protocol udp N"
+  forwardUdp?: number[];
+  cdpTimer?: number;
+  cdpHold?: number;
+  lldpTimer?: number;
+  lldpHold?: number;
+  loginDelay?: number;
+  loginLog?: { ok?: boolean; fail?: boolean }; // "login on-success log"
+  quietAcl?: string;
   loginBlock?: { blockFor: number; attempts: number; within: number }; // login block-for (seconds)
   minPasswordLength?: number; // security passwords min-length
+  dhcpPing?: number; // "ip dhcp ping packets"
+  natTimeout?: { all?: number; tcp?: number; udp?: number; icmp?: number; dns?: number }; // seconds
   noIpClassless?: boolean; // "no ip classless": classful route lookup (default route not used for unknown subnets of a known major network)
+}
+
+export interface SnmpCfg {
+  location?: string;
+  contact?: string;
+  chassis?: string;
+  traps?: string[]; // "snmp-server enable traps ..."
+  hosts?: { ip: string; version: string; community: string; kind: 'traps' | 'informs' }[];
+  views?: { name: string; oid: string; how: 'included' | 'excluded' }[];
+  groups?: { name: string; level: 'noauth' | 'auth' | 'priv'; read?: string; write?: string; acl?: string }[];
+  users?: { name: string; group: string; auth?: string; authKey?: string; priv?: string; privKey?: string }[];
 }
 
 export interface HostConfig {
   dhcp: boolean;
   gateway?: string;
   dns?: string;
+  dnsMore?: string[]; // further DNS servers from DHCP
   ipv6?: string; // static "2001:DB8:1::10/64"
   ipv6Mode?: 'off' | 'static' | 'auto'; // auto = SLAAC
   ipv6Gateway?: string;
@@ -499,6 +662,10 @@ export type DnsType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'PTR' | 'TXT';
 export interface FileEntry {
   name: string;
   content: string;
+  size?: number; // bytes, when it is not the length of the content (software images)
+  image?: string; // software version of an image
+  family?: string; // hardware the image is made for: "2900", "2960" ...
+  dir?: boolean;
 }
 
 export interface WirelessClientCfg {
@@ -519,7 +686,7 @@ export interface ServerServices {
   http: { enabled: boolean; https: boolean; page: string };
   ftp: { enabled: boolean; users: { name: string; password: string }[]; files?: FileEntry[] };
   tftp: { enabled: boolean; files: FileEntry[] };
-  ntp: { enabled: boolean };
+  ntp: { enabled: boolean; offset?: number; key?: { id: number; pw: string } }; // offset: ms from the clock of this computer
   syslog: { enabled: boolean; logs: string[] };
   // added later: missing in old project files
   ssh?: { enabled: boolean; users: { name: string; password: string }[]; files: FileEntry[] }; // SSH server: SCP and SFTP file copy
@@ -609,12 +776,15 @@ export interface ArpEntry {
   ip: string;
   mac: string;
   iface: string;
+  t?: number; // network time of the last use
+  fixed?: boolean; // "arp IP MAC arpa"
 }
 
 export interface MacEntry {
   vlan: number;
   mac: string;
   port: string;
+  t?: number; // network time of the last frame
 }
 
 export interface NatEntry {
@@ -624,6 +794,8 @@ export interface NatEntry {
   outsideLocal: string;
   outsideGlobal: string;
   static?: boolean;
+  t?: number; // network time of the last packet
+  made?: number;
 }
 
 export interface DhcpLease {
@@ -631,6 +803,15 @@ export interface DhcpLease {
   mac: string;
   pool: string;
   clientId: string;
+  end?: number; // network time at which the lease ends (undefined = infinite)
+  manual?: boolean; // reserved address
+}
+
+/** a clock that showed v at the network time "at" */
+export interface ClockRun {
+  v: number;
+  at: number;
+  src?: 'set' | 'ntp' | 'calendar';
 }
 
 export interface Runtime {
@@ -638,9 +819,31 @@ export interface Runtime {
   mac: MacEntry[];
   nat: NatEntry[];
   leases: DhcpLease[];
-  snoopBindings: { mac: string; ip: string; vlan: number; port: string }[];
+  snoopBindings: { mac: string; ip: string; vlan: number; port: string; end?: number }[];
   log: string[];
+  logNo?: number; // "service sequence-numbers"
   natPortCounter: number;
+  boot?: number; // network time of the last start
+  why?: string; // reason of the last start
+  clock?: ClockRun; // software clock, when it was set
+  cal?: ClockRun; // hardware calendar
+  dbg?: string[]; // debugging that is switched on
+  rom?: boolean; // stopped in ROMMON / the boot loader of a switch: no IOS runs
+  romVars?: Record<string, string>;
+  reloadAt?: number; // "reload in 10": network time
+  routeAt?: Record<string, number>; // network time since which a route is in the table
+  nbrAt?: Record<string, number>; // ... and since which a neighbour is up
+  names?: Record<string, string>; // names a DNS server has answered
+  snmp?: { in: number; bad: number; get: number; set: number; out: number; trap: number }; // counters of the SNMP agent
+  image?: string; // name of the software image that runs
+  imageVer?: string;
+  dhcpStat?: Record<string, number>; // DHCP server messages
+  conflicts?: { ip: string; how: 'Ping' | 'Gratuitous ARP'; t: number }[];
+  cdpStat?: number; // frames sent, for "show cdp traffic"
+  vtpStat?: { sent: number; recv: number };
+  natStat?: { hits: number; miss: number; expired: number };
+  tcn?: Record<number, { n: number; t: number; port?: string }>; // spanning tree topology changes per VLAN
+  dai?: Record<number, { fwd: number; drop: number; dhcpDrop: number; aclDrop: number; dhcpOk: number; aclOk: number }>; // Dynamic ARP Inspection per VLAN
   nd?: ArpEntry[]; // IPv6 neighbour cache (NDP)
   ctr?: Record<string, IfCounters>; // frames of simulated traffic per interface
   aaa?: Record<string, { req: number; ok: number; no: number; to: number }>; // AAA requests per server
@@ -681,6 +884,7 @@ export interface Device {
   id: string;
   type: DeviceType;
   name: string; // hostname / display name
+  hostname?: string; // only when it is not the display name: "Router" after a start without a configuration
   model: string;
   x: number;
   y: number;
@@ -700,7 +904,13 @@ export interface Device {
   notes?: string;
   hw?: import('./hardware').HwState; // routers/switches: model, installed modules, power
   poePowered?: boolean; // access point / camera / phone: no power adapter, the switch must supply PoE
-  flash?: FileEntry[]; // files copied to flash: (besides the software image)
+  flash?: FileEntry[]; // files on flash: (a PC: its own files)
+  flashReady?: boolean; // the software image has been put on flash:
+  confReg?: number; // configuration register for the next start (default 0x2102)
+  regNow?: number; // register the device was started with
+  secured?: StartupSnapshot; // "secure boot-config"
+  noVlanDat?: boolean; // vlan.dat was deleted: the VLANs are gone after the next start
+  savedConfig?: Record<string, StartupSnapshot>; // switch: a renamed config.text (password recovery)
 }
 
 export interface LinkEnd {
@@ -751,6 +961,8 @@ export interface Topology {
   shapes?: Shape[];
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter
+  time?: number; // simulated time in ms
+  live?: boolean; // the time runs: ports need their 30 seconds, tables age ...
   mission?: boolean; // a lab, ticket or exam: "show interfaces" does not name the fault
 }
 

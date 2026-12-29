@@ -6,6 +6,7 @@
 // PAP: the peer sends "ppp pap sent-username <u> password <p>"; the authenticator
 // must have "username <u> password <p>". The first method listed is used.
 import type { Device, Iface } from './types';
+import { hostOf } from './devices';
 
 const encOf = (i: Iface) => i.encap ?? 'hdlc';
 
@@ -14,8 +15,8 @@ function authProblem(auth: Device, ai: Iface, peer: Device, pi: Iface): string |
   if (!m) return undefined;
   const tag = `PPP ${m.toUpperCase()} authentication failed (${auth.name} ${ai.name} checks ${peer.name})`;
   if (m === 'chap') {
-    const mine = auth.ios?.users.find((u) => u.name === peer.name);
-    const theirs = peer.ios?.users.find((u) => u.name === auth.name);
+    const mine = auth.ios?.users.find((u) => u.name === hostOf(peer));
+    const theirs = peer.ios?.users.find((u) => u.name === hostOf(auth));
     if (!mine) return `${tag}: ${auth.name} needs "username ${peer.name} password ..." (the peer's hostname)`;
     if (!theirs) return `${tag}: ${peer.name} needs "username ${auth.name} password ..." with the same password`;
     if ((mine.password ?? '') !== (theirs.password ?? '')) return `${tag}: the passwords in "username ${peer.name}" on ${auth.name} and "username ${auth.name}" on ${peer.name} are different`;

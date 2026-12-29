@@ -131,7 +131,6 @@ function PoweredOff({ dev, onPhysical }: { dev: Device; onPhysical: () => void }
           variant="ok"
           onClick={() => {
             mutate((t) => powerOn(t, t.devices[dev.id]));
-            if (isIosDevice(dev)) getSession(topo, dev.id).afterReload();
           }}
         >
           <Power size={14} /> Power on

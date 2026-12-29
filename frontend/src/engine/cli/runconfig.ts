@@ -2,12 +2,18 @@
 import { voiceLines } from './voice';
 import type { Device, Iface, IosConfig } from '../types';
 import { entryText } from '../acl';
-import { isSwitchType } from '../devices';
+import { hostOf, ifOrder, isSwitchType } from '../devices';
 import { type5 } from '../md5crypt';
 import { aaaLines, fhrpLines, l2ExtraLines } from './ccna2';
 import { bgpLines, mapLines, ospfAreaLines, ospfIfaceLines, redistLine } from './routing';
 import { cryptoLines, tunnelLines } from './vpn';
 import { services6Lines, ifaceServices6 } from './services2';
+import { privLines } from './levels';
+import { ifaceMoreLines, poolLines } from './ipmore';
+import { arpEntry } from './switching2';
+import { vtyRuns } from './lines';
+import { SEVERITY } from '../console';
+import { shortVersion } from '../images';
 
 const XLAT = 'dsfd;kfoA,.iyewrkldJKDHSUBsgvca69834ncxv9873254k;fg87';
 
@@ -58,7 +64,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   }
   if (sw && !i.switchport && (i.kind === 'eth' || i.kind === 'portchannel')) L.push(' no switchport');
   if (i.dhcpClient) L.push(' ip address dhcp');
-  else if (i.ip && i.mask) L.push(` ip address ${i.ip} ${i.mask}`);
+  else if (i.ip && i.mask) L.push(...(i.secondary ?? []).map((x) => ` ip address ${x.ip} ${x.mask} secondary`), ` ip address ${i.ip} ${i.mask}`);
   else if (!(sw && i.switchport && i.kind !== 'vlan') && d.type !== 'wrouter') L.push(' no ip address');
   for (const h of i.helpers || []) L.push(` ip helper-address ${h}`);
   if (i.aclIn) L.push(` ip access-group ${i.aclIn} in`);
@@ -69,6 +75,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.ospfHello) L.push(` ip ospf hello-interval ${i.ospfHello}`);
   if (i.ospfDead) L.push(` ip ospf dead-interval ${i.ospfDead}`);
   L.push(...ospfIfaceLines(i));
+  L.push(...ifaceMoreLines(d, i));
   if (i.dhcpSnoopTrust) L.push(' ip dhcp snooping trust');
   if (i.arpInspTrust) L.push(' ip arp inspection trust');
   L.push(...ifaceLines6(i), ...ifaceServices6(i));
@@ -94,47 +101,61 @@ function ifaceLines(d: Device, i: Iface): string[] {
   return L;
 }
 
-export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[] = d.interfaces, name = d.name): string {
+export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[] = d.interfaces, name = hostOf(d)): string {
   const L: string[] = [];
-  L.push('Building configuration...', '', `Current configuration : ${1000 + ifaces.length * 37} bytes`, '!', 'version 15.7');
-  for (const x of ios.extraLines) if (/^(no )?service timestamps /.test(x)) L.push(x);
+  L.push('Building configuration...', '', 'Current configuration : 0 bytes', '!', `version ${shortVersion(d)}`);
+  const service = (x: string) => /^(no )?service /.test(x);
+  const stp = (x: string) => isSwitchType(d.type) && x.startsWith('spanning-tree ');
+  for (const x of ios.extraLines) if (service(x)) L.push(x);
+  if (ios.noDhcpService) L.push('no service dhcp');
   L.push(ios.servicePwdEnc ? 'service password-encryption' : 'no service password-encryption', '!', `hostname ${name}`, '!');
-  if (ios.enableSecret) L.push(`enable secret 5 ${type5(ios.enableSecret)}`);
-  if (ios.enablePassword) L.push(`enable password ${pwLine(ios, ios.enablePassword)}`);
-  if (ios.enableSecret || ios.enablePassword) L.push('!');
+  for (const b of ios.bootSystem ?? []) L.push(`boot system ${b}`);
+  if (ios.bootSystem?.length) L.push('!');
+  const before = L.length;
   if (ios.minPasswordLength) L.push(`security passwords min-length ${ios.minPasswordLength}`);
+  L.push(...logTop(ios));
+  if (ios.enableSecret) L.push(`enable secret 5 ${type5(ios.enableSecret)}`);
+  for (const [n, x] of Object.entries(ios.enableLevels ?? {})) if (x.secret) L.push(`enable secret level ${n} 5 ${type5(x.secret)}`);
+  if (ios.enablePassword) L.push(`enable password ${pwLine(ios, ios.enablePassword)}`);
+  for (const [n, x] of Object.entries(ios.enableLevels ?? {})) if (x.password) L.push(`enable password level ${n} ${pwLine(ios, x.password)}`);
+  if (L.length > before) L.push('!');
   if (ios.loginBlock) L.push(`login block-for ${ios.loginBlock.blockFor} attempts ${ios.loginBlock.attempts} within ${ios.loginBlock.within}`);
+  if (ios.loginDelay) L.push(`login delay ${ios.loginDelay}`);
+  if (ios.quietAcl) L.push(`login quiet-mode access-class ${ios.quietAcl}`);
+  if (ios.loginLog?.fail) L.push('login on-failure log');
+  if (ios.loginLog?.ok) L.push('login on-success log');
   const aaa = aaaLines(d.ios === ios ? d : { ...d, ios });
   if (aaa.top.length) L.push(...aaa.top, '!');
   for (const e of ios.dhcpExcluded) L.push(`ip dhcp excluded-address ${e.start}${e.end !== e.start ? ' ' + e.end : ''}`);
   if (ios.dhcpExcluded.length) L.push('!');
-  for (const p of ios.dhcpPools) {
-    L.push(`ip dhcp pool ${p.name}`);
-    if (p.network) L.push(` network ${p.network} ${p.mask}`);
-    if (p.defaultRouter) L.push(` default-router ${p.defaultRouter}`);
-    if (p.dns) L.push(` dns-server ${p.dns}`);
-    if (p.domain) L.push(` domain-name ${p.domain}`);
-    if (p.lease) L.push(` lease ${p.lease}`);
-    if (p.tftp) L.push(` option 150 ip ${p.tftp}`);
-    L.push('!');
-  }
+  if (ios.dhcpPing !== undefined) L.push(`ip dhcp ping packets ${ios.dhcpPing}`, '!');
+  for (const p of ios.dhcpPools) L.push(...poolLines(p), '!');
   if (ios.dhcpSnooping) {
     if (ios.dhcpSnoopingVlans.length) L.push(`ip dhcp snooping vlan ${ios.dhcpSnoopingVlans.join(',')}`);
     L.push('ip dhcp snooping', '!');
   }
-  if (ios.arpInspectionVlans.length) L.push(`ip arp inspection vlan ${ios.arpInspectionVlans.join(',')}`, '!');
+  if (ios.arpInspectionVlans.length) L.push(`ip arp inspection vlan ${ios.arpInspectionVlans.join(',')}`);
+  if (ios.arpValidate?.length) L.push(`ip arp inspection validate ${ios.arpValidate.join(' ')}`);
+  for (const [v, n] of Object.entries(ios.arpFilter ?? {})) L.push(`ip arp inspection filter ${n} vlan ${v}`);
+  for (const b of ios.srcBindings ?? []) L.push(`ip source binding ${b.mac} vlan ${b.vlan} ${b.ip} interface ${b.port}`);
+  if (L.at(-1) !== '!') L.push('!');
   if (!ios.domainLookup) L.push('no ip domain-lookup');
   if (ios.domainName) L.push(`ip domain-name ${ios.domainName}`);
   for (const n of ios.nameServers) L.push(`ip name-server ${n}`);
   for (const [h, ip] of Object.entries(ios.hosts)) L.push(`ip host ${h} ${ip}`);
   if (d.type === 'l3switch' && ios.ipRouting) L.push('ip routing');
   if (ios.ipv6Routing) L.push('ipv6 unicast-routing');
-  if (ios.rsaBits && ios.sshVersion) L.push(`ip ssh version ${ios.sshVersion}`);
-  L.push('!');
+  if (ios.rsaBits && ios.sshVersion && (ios.sshVersion === 2 || ios.sshFixed)) L.push(`ip ssh version ${ios.sshVersion}`);
+  if (ios.sshTimeout !== undefined) L.push(`ip ssh time-out ${ios.sshTimeout}`);
+  if (ios.sshRetries !== undefined) L.push(`ip ssh authentication-retries ${ios.sshRetries}`);
+  if (ios.sshSource) L.push(`ip ssh source-interface ${ios.sshSource}`);
+  if (ios.telnetSource) L.push(`ip telnet source-interface ${ios.telnetSource}`);
+  L.push('!', ...viewLines(ios));
   for (const u of ios.users) {
     const pr = u.privilege !== 1 ? ` privilege ${u.privilege}` : '';
-    if (u.secret) L.push(`username ${u.name}${pr} secret 5 ${type5(u.password || '')}`);
-    else L.push(`username ${u.name}${pr} password ${pwLine(ios, u.password || '')}`);
+    if (u.password === undefined) L.push(`username ${u.name}${pr}`);
+    else if (u.secret) L.push(`username ${u.name}${pr} secret 5 ${type5(u.password)}`);
+    else L.push(`username ${u.name}${pr} password ${pwLine(ios, u.password)}`);
   }
   if (ios.users.length) L.push('!');
   if (ios.scpServer) L.push('ip scp server enable');
@@ -144,14 +165,22 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   for (const [n, p] of Object.entries(ios.raGuardPolicies || {})) L.push(`ipv6 nd raguard policy ${n}`, ` device-role ${p.role}`, ...(p.trusted ? [' trusted-port'] : []), '!');
   if (ios.vtpMode) L.push(`vtp mode ${ios.vtpMode}`);
   if (ios.vtpDomain) L.push(`vtp domain ${ios.vtpDomain}`);
+  // the VLANs are part of the configuration only when VTP does not carry them
+  if (isSwitchType(d.type) && ios.vtpMode === 'transparent') for (const [v, x] of Object.entries(ios.vlans)) if (v !== '1') L.push('!', `vlan ${v}`, ...(x.name === `VLAN${v.padStart(4, '0')}` ? [] : [` name ${x.name}`]), ...(x.shutdown ? [' shutdown'] : []));
   if (isSwitchType(d.type)) {
     L.push(`spanning-tree mode ${ios.stpMode}`, 'spanning-tree extend system-id');
+    for (const x of ios.extraLines) if (stp(x)) L.push(x);
     for (const [v, p] of Object.entries(ios.stpPriority)) L.push(`spanning-tree vlan ${v} priority ${p}`);
+    for (const [v, x] of Object.entries(ios.stpTimers ?? {})) {
+      if (x.hello !== undefined) L.push(`spanning-tree vlan ${v} hello-time ${x.hello}`);
+      if (x.fwd !== undefined) L.push(`spanning-tree vlan ${v} forward-time ${x.fwd}`);
+      if (x.age !== undefined) L.push(`spanning-tree vlan ${v} max-age ${x.age}`);
+    }
     L.push('!');
   }
   const vpn = cryptoLines(ios);
   if (vpn.length) L.push(...vpn, '!');
-  for (const i of ifaces) {
+  for (const i of ifOrder(d, ifaces)) {
     L.push(`interface ${i.name}`);
     L.push(...ifaceLines(d, i));
     L.push('!');
@@ -159,7 +188,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   for (const o of ios.ospf) {
     L.push(`router ospf ${o.pid}`);
     if (o.routerId) L.push(` router-id ${o.routerId}`);
-    L.push(' log-adjacency-changes');
+    if (!o.noLog) L.push(' log-adjacency-changes');
     if (o.refBw) L.push(` auto-cost reference-bandwidth ${o.refBw}`);
     L.push(...ospfAreaLines(o));
     if (o.passiveDefault) {
@@ -177,7 +206,16 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   }
   for (const s of ios.nat.statics) L.push(s.proto ? `ip nat inside source static ${s.proto} ${s.local} ${s.lport} ${s.iface ? 'interface ' + s.iface : s.global} ${s.gport}` : `ip nat inside source static ${s.local} ${s.global}`);
   if (d.type !== 'switch') L.push(ios.noIpClassless ? 'no ip classless' : 'ip classless');
-  for (const r of ios.staticRoutes) L.push(`ip route ${r.prefix} ${r.mask}${r.iface ? ' ' + r.iface : ''}${r.nextHop ? ' ' + r.nextHop : ''}${r.ad !== 1 ? ' ' + r.ad : ''}`);
+  for (const n of ios.defaultNetworks ?? []) L.push(`ip default-network ${n}`);
+  if (ios.http) L.push('ip http server');
+  if (ios.https) L.push('ip http secure-server');
+  if (ios.noForwardUdp?.length === 8) L.push('no ip forward-protocol udp');
+  else for (const n of ios.noForwardUdp ?? []) L.push(`no ip forward-protocol udp ${n}`);
+  for (const n of ios.forwardUdp ?? []) L.push(`ip forward-protocol udp ${n}`);
+  for (const r of ios.staticRoutes) L.push(`ip route ${r.prefix} ${r.mask}${r.iface ? ' ' + r.iface : ''}${r.nextHop ? ' ' + r.nextHop : ''}${r.ad !== 1 ? ' ' + r.ad : ''}${r.tag !== undefined ? ` tag ${r.tag}` : ''}${r.name ? ` name ${r.name}` : ''}${r.track !== undefined ? ` track ${r.track}` : ''}${r.permanent ? ' permanent' : ''}`);
+  for (const a of ios.arps ?? []) L.push(`arp ${a.ip} ${a.mac} ARPA`);
+  if (ios.macAging !== undefined) L.push(`mac address-table aging-time ${ios.macAging}`);
+  for (const m of ios.macStatics ?? []) L.push(`mac address-table static ${m.mac} vlan ${m.vlan} ${m.port ? `interface ${m.port}` : 'drop'}`);
   if (ios.defaultGateway) L.push(`ip default-gateway ${ios.defaultGateway}`);
   L.push('!');
   L.push(...globalLines6(d));
@@ -195,35 +233,137 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     }
   }
   if (Object.keys(ios.acls).length) L.push('!');
+  for (const [n, l] of Object.entries(ios.arpAcls ?? {})) L.push(`arp access-list ${n}`, ...l.map((e) => ` ${arpEntry(e)}`), '!');
   L.push(...voiceLines(ios));
   if (aaa.servers.length) L.push(...aaa.servers, '!');
-  for (const x of ios.extraLines) if (!x.startsWith('__') && !/^(no )?service timestamps /.test(x)) L.push(x);
-  for (const s of ios.snmpCommunities) L.push(`snmp-server community ${s.name} ${s.mode}`);
-  for (const l of ios.loggingHosts) L.push(`logging host ${l}`);
+  for (const x of ios.extraLines) if (!x.startsWith('__') && !service(x) && !stp(x)) L.push(x);
+  L.push(...logBottom(ios), ...snmpLines(ios));
   if (!ios.cdpRun) L.push('no cdp run');
+  if (ios.cdpTimer) L.push(`cdp timer ${ios.cdpTimer}`);
+  if (ios.cdpHold) L.push(`cdp holdtime ${ios.cdpHold}`);
   if (ios.lldpRun) L.push('lldp run');
+  if (ios.lldpTimer) L.push(`lldp timer ${ios.lldpTimer}`);
+  if (ios.lldpHold) L.push(`lldp holdtime ${ios.lldpHold}`);
+  if (ios.bannerExec) L.push(`banner exec ^C${ios.bannerExec}^C`);
+  if (ios.bannerLogin) L.push(`banner login ^C${ios.bannerLogin}^C`);
   if (ios.banner) L.push(`banner motd ^C${ios.banner}^C`);
-  L.push('!');
+  for (const [n, x] of Object.entries(ios.aliases ?? {})) L.push(`alias exec ${n} ${x}`);
+  L.push(...privLines(ios), '!');
   const line = (title: string, l: IosConfig['lineCon']) => {
     L.push(title);
-    if (l.execTimeout) L.push(` exec-timeout ${l.execTimeout}`);
-    if (l.password) L.push(` password ${pwLine(ios, l.password)}`);
+    if (l.sessionLimit !== undefined) L.push(` session-limit ${l.sessionLimit}`);
     if (l.accessClass) L.push(` access-class ${l.accessClass} in`);
+    if (l.accessClassOut) L.push(` access-class ${l.accessClassOut} out`);
+    if (l.execTimeout) L.push(` exec-timeout ${l.execTimeout}`);
+    if (l.privilege !== undefined) L.push(` privilege level ${l.privilege}`);
+    if (l.password) L.push(` password ${pwLine(ios, l.password)}`);
     if (l.accessClass6) L.push(` ipv6 access-class ${l.accessClass6} in`);
+    if (l.sync) L.push(' logging synchronous');
     if (ios.aaaNewModel) {
       if (l.aaaList) L.push(` login authentication ${l.aaaList}`);
     } else if (l.login === 'login') L.push(' login');
     else if (l.login === 'local') L.push(' login local');
+    if (l.history !== undefined) L.push(l.history ? ` history size ${l.history}` : ' no history');
+    if (l.noExec) L.push(' no exec');
+    if (l.noMotd) L.push(' no motd-banner');
     if (title.startsWith('line vty') && l.transport !== 'all') L.push(` transport input ${l.transport}`);
+    if (l.transportOut) L.push(` transport output ${l.transportOut === 'all' ? 'all' : l.transportOut}`);
+    const p = l.port ?? {};
+    if (p.speed !== undefined) L.push(` speed ${p.speed}`);
+    if (p.data) L.push(` databits ${p.data}`);
+    if (p.parity) L.push(` parity ${p.parity}`);
+    if (p.stop) L.push(` stopbits ${p.stop}`);
+    if (p.flow) L.push(` flowcontrol ${p.flow}`);
+    for (const x of l.extra ?? []) L.push(` ${x}`);
   };
   line('line con 0', ios.lineCon);
-  L.push('!', 'line aux 0', '!');
-  line('line vty 0 4', ios.lineVty);
-  line('line vty 5 15', ios.lineVty);
   L.push('!');
-  for (const n of ios.ntpServers) L.push(`ntp server ${n}`);
-  L.push('!', 'end');
+  if (!isSwitchType(d.type)) {
+    line('line aux 0', ios.lineAux ?? { login: 'none', transport: 'none' });
+    L.push('!');
+  }
+  for (const r of vtyRuns(d, ios)) line(r.a === r.b ? `line vty ${r.a}` : `line vty ${r.a} ${r.b}`, r.cfg);
+  L.push('!', ...ntpLines(ios), '!', 'end');
+  const k = L.indexOf('Current configuration : 0 bytes');
+  L[k] = `Current configuration : ${L.slice(k + 1).reduce((n, x) => n + x.length + 1, 0)} bytes`;
   return L.join('\n');
+}
+
+const lvl = (n: number) => SEVERITY[n];
+function logTop(o: IosConfig): string[] {
+  const c = o.log ?? {};
+  const L: string[] = [];
+  if (c.off) L.push('no logging on');
+  if (c.buffer === false) L.push('no logging buffered');
+  else if (c.size || c.buffer !== undefined) L.push(`logging buffered${c.size ? ' ' + c.size : ''}${c.buffer !== undefined && c.buffer !== 7 ? ' ' + lvl(c.buffer) : ''}`);
+  if (c.console === false) L.push('no logging console');
+  else if (c.console !== undefined) L.push(`logging console ${lvl(c.console)}`);
+  if (c.monitor === false) L.push('no logging monitor');
+  else if (c.monitor !== undefined) L.push(`logging monitor ${lvl(c.monitor)}`);
+  if (c.userinfo) L.push('logging userinfo');
+  if (o.zone) L.push(`clock timezone ${o.zone.name} ${Object.is(o.zone.h, -0) ? '-0' : o.zone.h} ${o.zone.m}`);
+  const s = o.summer;
+  if (s) {
+    const D = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const p = (r: string[]) => `${r[0]} ${D[Number(r[1])]} ${M[Number(r[2])]} ${r[3]}:${r[4]}`;
+    const dt = (x: number) => {
+      const t = new Date(x);
+      return `${M[t.getUTCMonth()]} ${t.getUTCDate()} ${t.getUTCFullYear()} ${t.getUTCHours()}:${String(t.getUTCMinutes()).padStart(2, '0')}`;
+    };
+    L.push(`clock summer-time ${s.name} ${s.from ? `date ${dt(s.from)} ${dt(s.to!)}` : `recurring${s.rule ? ` ${p(s.rule)} ${p(s.rule.slice(5))}${s.min ? ' ' + s.min : ''}` : ''}`}`);
+  }
+  return L;
+}
+function logBottom(o: IosConfig): string[] {
+  const c = o.log ?? {};
+  const L: string[] = [];
+  if (c.trap === false) L.push('no logging trap');
+  else if (c.trap !== undefined && c.trap !== 6) L.push(`logging trap ${lvl(c.trap)}`);
+  if (c.facility) L.push(`logging facility ${c.facility}`);
+  if (c.source) L.push(`logging source-interface ${c.source}`);
+  for (const h of o.loggingHosts) L.push(`logging host ${h}`);
+  return L;
+}
+function snmpLines(o: IosConfig): string[] {
+  const s = o.snmp ?? {};
+  const L: string[] = [];
+  for (const g of s.groups ?? []) L.push(`snmp-server group ${g.name} v3 ${g.level}${g.read ? ` read ${g.read}` : ''}${g.write ? ` write ${g.write}` : ''}${g.acl ? ` access ${g.acl}` : ''}`);
+  for (const v of s.views ?? []) L.push(`snmp-server view ${v.name} ${v.oid} ${v.how}`);
+  for (const c of o.snmpCommunities) L.push(`snmp-server community ${c.name} ${c.mode}${c.acl ? ' ' + c.acl : ''}`);
+  for (const u of s.users ?? []) L.push(`snmp-server user ${u.name} ${u.group} v3${u.auth ? ` auth ${u.auth} ${u.authKey}` : ''}${u.priv ? ` priv ${u.priv} ${u.privKey}` : ''}`);
+  if (s.location) L.push(`snmp-server location ${s.location}`);
+  if (s.contact) L.push(`snmp-server contact ${s.contact}`);
+  if (s.chassis) L.push(`snmp-server chassis-id ${s.chassis}`);
+  for (const t of s.traps ?? []) L.push(`snmp-server enable traps${t ? ' ' + t : ''}`);
+  for (const h of s.hosts ?? []) L.push(`snmp-server host ${h.ip}${h.kind === 'informs' ? ' informs' : ''}${h.version === '1' ? '' : ` version ${h.version}`} ${h.community}`);
+  return L;
+}
+function ntpLines(o: IosConfig): string[] {
+  const n = o.ntp ?? {};
+  const L: string[] = [];
+  for (const k of n.keys ?? []) L.push(`ntp authentication-key ${k.id} md5 ${type7Encode(k.key)} 7`);
+  if (n.auth) L.push('ntp authenticate');
+  for (const k of n.trusted ?? []) L.push(`ntp trusted-key ${k}`);
+  if (n.source) L.push(`ntp source ${n.source}`);
+  if (n.master) L.push(`ntp master ${n.master}`);
+  if (n.calendar) L.push('ntp update-calendar');
+  for (const s of o.ntpServers) L.push(`ntp server ${s}${n.serverKeys?.[s] !== undefined ? ` key ${n.serverKeys[s]}` : ''}${n.prefer === s ? ' prefer' : ''}`);
+  return L;
+}
+function viewLines(o: IosConfig): string[] {
+  const L: string[] = [];
+  for (const v of o.views ?? []) {
+    L.push(`parser view ${v.name}${v.superview ? ' superview' : ''}`);
+    if (v.secret) L.push(` secret 5 ${type5(v.secret)}`);
+    for (const c of v.cmds) L.push(c.mode === 'view' ? ` view ${c.cmd}` : ` commands ${c.mode} ${c.how}${c.all ? ' all' : ''} ${c.cmd}`);
+    L.push('!');
+  }
+  const a = o.archive;
+  if (a) L.push('archive', ...(a.path ? [` path ${a.path}`] : []), ...(a.max ? [` maximum ${a.max}`] : []), ...(a.write ? [' write-memory'] : []), ...(a.period ? [` time-period ${a.period}`] : []), '!');
+  if (o.secure?.image) L.push('secure boot-image');
+  if (o.secure?.config) L.push('secure boot-config');
+  return L;
 }
 
 function ifaceLines6(i: Iface): string[] {
@@ -262,6 +402,8 @@ function ripLines(d: Device): string[] {
   if (!p) return [];
   const L = ['router rip'];
   if (p.version) L.push(` version ${p.version}`);
+  if (p.timers) L.push(` timers basic ${p.timers.join(' ')}`);
+  if (p.maxPaths) L.push(` maximum-paths ${p.maxPaths}`);
   if (p.passiveDefault) {
     L.push(' passive-interface default');
     for (const x of p.passive) L.push(` no passive-interface ${x}`);
@@ -290,6 +432,10 @@ function eigrpLines(d: Device): string[] {
     if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric.join(' ')}`);
     if (p.distance) L.push(` distance eigrp ${p.distance.join(' ')}`);
     if (p.variance && p.variance > 1) L.push(` variance ${p.variance}`);
+    if (p.maxPaths) L.push(` maximum-paths ${p.maxPaths}`);
+    if (p.weights) L.push(` metric weights 0 ${p.weights.join(' ')}`);
+    if (p.stub) L.push(` eigrp stub ${p.stub.join(' ')}`);
+    if (p.noLog) L.push(' no eigrp log-neighbor-changes');
     L.push(p.autoSummary ? ' auto-summary' : ' no auto-summary');
     L.push('!');
   }

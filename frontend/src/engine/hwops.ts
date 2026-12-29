@@ -2,7 +2,7 @@
 import type { Device, Topology } from './types';
 import { ifaceMaker, isIosDevice } from './devices';
 import { hwModel, hwModule, hwOf, moduleFits, reconcileInterfaces } from './hardware';
-import { restoreStartup } from './cli/ios';
+import { bootDevice } from './boot';
 
 export function powerOff(topo: Topology, d: Device) {
   const hw = hwOf(d);
@@ -20,7 +20,7 @@ export function powerOn(topo: Topology, d: Device) {
   const hw = hwOf(d);
   if (!hw) return;
   d.hw = { ...hw, off: false };
-  if (d.ios && isIosDevice(d)) restoreStartup(topo, d, false);
+  if (d.ios && isIosDevice(d)) bootDevice(topo, d, 'power-on');
   topo.rev++;
 }
 

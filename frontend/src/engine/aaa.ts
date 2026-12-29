@@ -5,6 +5,7 @@
 import type { AaaConfig, AaaServer, Device, Topology } from './types';
 import { findIface } from './devices';
 import { appRequest } from './sim';
+import { lineOf } from './cli/lines';
 import { pwOk } from './md5crypt';
 
 export function aaaOf(d: Device): AaaConfig {
@@ -15,9 +16,9 @@ export function aaaOf(d: Device): AaaConfig {
 export type LineKind = 'con' | 'vty' | 'aux';
 
 /** method list used by a line: null = the line does not ask for a login */
-export function lineMethods(d: Device, kind: LineKind): { methods: string[]; list: string } | null {
+export function lineMethods(d: Device, kind: LineKind, no = 0): { methods: string[]; list: string } | null {
   const ios = d.ios!;
-  const line = kind === 'con' ? ios.lineCon : kind === 'vty' ? ios.lineVty : undefined;
+  const line = kind === 'aux' ? undefined : lineOf(ios, kind, no);
   if (!ios.aaaNewModel) {
     if (!line || line.login === 'none') return null;
     return line.login === 'local' ? { methods: ['local'], list: '' } : { methods: ['line'], list: '' };
@@ -28,6 +29,11 @@ export function lineMethods(d: Device, kind: LineKind): { methods: string[]; lis
   if (name !== 'default') return { methods: [], list: name };
   // "aaa new-model" without a default list: VTY lines use the local users, the console is open
   return kind === 'vty' ? { methods: ['local'], list: 'default' } : null;
+}
+
+/** "aaa authentication enable default ...": the methods of the enable command, when they are configured */
+export function enableMethods(d: Device): string[] | undefined {
+  return d.ios!.aaaNewModel ? d.ios!.aaa?.enable : undefined;
 }
 
 /** the prompt of the first method: "enable" and "line" ask for a password only */
@@ -90,22 +96,24 @@ export function askServer(topo: Topology, d: Device, s: AaaServer, user: string,
 export interface LoginResult {
   ok: boolean;
   method?: string;
-  priv: boolean; // straight to privileged mode
+  priv: boolean; // level 15: straight to privileged mode
+  level?: number; // privilege level of the user, when it has one
   hints: string[]; // what happened (PacketShala explanation)
 }
 
 /** try the methods in order; the next one is used only when a method gives no answer */
-export function authenticate(topo: Topology, d: Device, kind: LineKind, user: string, pw: string): LoginResult {
+export function authenticate(topo: Topology, d: Device, kind: LineKind, user: string, pw: string, no = 0, enable?: { methods: string[]; level: number }): LoginResult {
   const ios = d.ios!;
-  const plan = lineMethods(d, kind);
-  const line = kind === 'con' ? ios.lineCon : ios.lineVty;
+  const plan = enable ? { methods: enable.methods, list: 'enable' } : lineMethods(d, kind, no);
+  const line = lineOf(ios, kind, no);
   const hints: string[] = [];
   if (!plan) return { ok: true, priv: false, hints };
   if (!plan.methods.length) hints.push(`the line uses the list "${plan.list}", but there is no "aaa authentication login ${plan.list} ..."`);
   for (const m of plan.methods) {
     if (m === 'none') return { ok: true, method: m, priv: false, hints };
     if (m === 'enable' || m === 'line') {
-      const want = m === 'line' ? line.password : (ios.enableSecret ?? ios.enablePassword);
+      const lvl = enable && enable.level < 15 ? ios.enableLevels?.[enable.level] : undefined;
+      const want = m === 'line' ? line.password : lvl ? (lvl.secret ?? lvl.password) : (ios.enableSecret ?? ios.enablePassword);
       if (!want) {
         hints.push(m === 'line' ? 'the line has no password' : 'no enable secret is set');
         continue;
@@ -121,16 +129,17 @@ export function authenticate(topo: Topology, d: Device, kind: LineKind, user: st
       }
       if (!pwOk(u.password, pw)) return { ok: false, method: m, priv: false, hints: [...hints, 'wrong password for the local user'] };
       // with AAA the privilege level of the user counts only after "aaa authorization exec default local"
-      const lvl15 = u.privilege >= 15;
-      const priv = lvl15 && (!ios.aaaNewModel || (kind === 'vty' && !!ios.aaa?.exec?.includes('local')));
-      if (lvl15 && !priv && kind === 'vty') hints.push('privilege 15 of a local user needs "aaa authorization exec default local" when "aaa new-model" is on');
-      return { ok: true, method: m, priv, hints };
+      const own = u.privilege !== 1;
+      const use = own && (!ios.aaaNewModel || (kind === 'vty' && !!ios.aaa?.exec?.includes('local')));
+      if (own && !use && kind === 'vty') hints.push(`privilege ${u.privilege} of a local user needs "aaa authorization exec default local" when "aaa new-model" is on`);
+      return { ok: true, method: m, priv: use && u.privilege >= 15, level: use ? u.privilege : undefined, hints };
     }
     if (m.startsWith('group ')) {
       const list = serversOf(d, m);
       if (!list.length) hints.push(`"${m}" has no server`);
       for (const s of list) {
-        const r = askServer(topo, d, s, user, pw);
+        // RADIUS has no enable command: the router asks for the user $enab15$
+        const r = askServer(topo, d, s, enable && s.kind === 'radius' ? `$enab${enable.level}$` : user, pw);
         if (r.answer === 'accept') {
           if (ios.aaa?.acct) account(topo, d, s, user, 'start');
           return { ok: true, method: m, priv: false, hints };

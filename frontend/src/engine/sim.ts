@@ -840,6 +840,8 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
     if (port === 67 && d.ios.dhcpPools.length) return { ok: true };
     if (d.ios.tel?.on && (port === 69 || port === (d.ios.tel.port ?? 2000) || port === 1720)) return { ok: true }; // call manager for IP phones
     if (port === 53 && d.ios.extraLines.includes('ip dns server')) return { ok: true };
+    if (port === 123 && (d.ios.ntp?.master || d.ios.ntpServers.length)) return { ok: true };
+    if ((port === 80 && d.ios.http) || (port === 443 && d.ios.https)) return { ok: true };
     return no(`${d.name}: connection refused on port ${port}`);
   }
   if (d.type === 'ipphone' && (port >= 16384 || port === 2000)) return { ok: true }; // voice (RTP) and its call manager

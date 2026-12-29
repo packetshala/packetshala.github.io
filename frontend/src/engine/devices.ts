@@ -1,3 +1,4 @@
+import { withImages } from './images';
 import { defaultHw, hasHardware, hwModel, hardwarePorts, portsDriven, type HwState } from './hardware';
 import type { Device, DeviceType, Iface, IfaceKind, IosConfig, Runtime, ServerServices, Topology } from './types';
 
@@ -38,6 +39,10 @@ export function isIosDevice(d: Device | DeviceType): boolean {
   const t = typeof d === 'string' ? d : d.type;
   return t === 'router' || t === 'switch' || t === 'l3switch' || t === 'firewall';
 }
+/** hostname of a device (its name on the canvas, unless it was reset to "Router") */
+export const hostOf = (d: Device): string => d.hostname ?? d.name;
+export const factoryName = (t: DeviceType): string => (t === 'firewall' ? 'ciscoasa' : isSwitchType(t) ? 'Switch' : 'Router');
+
 export function isSwitchType(t: DeviceType) {
   return t === 'switch' || t === 'l3switch';
 }
@@ -238,7 +243,7 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
   }
   if (isHostType(type)) d.host = { dhcp: type === 'ipphone' };
   if (type === 'laptop' || isMobile(type)) d.wifi = {};
-  if (type === 'server') d.services = defaultServices();
+  if (type === 'server') d.services = withImages(defaultServices());
   if (type === 'firewall') {
     d.firewall = { rules: [] };
   }
@@ -348,6 +353,20 @@ export function getDevice(topo: Topology, idOrName: string): Device | undefined 
 
 export function sortIfaces(list: Iface[]): Iface[] {
   return [...list];
+}
+
+/** the order of "show ip interface brief" and of the running-config: a sub-interface stands under its port */
+export function ifOrder(d: Device, list: Iface[] = d.interfaces): Iface[] {
+  const rank = { eth: 0, serial: 0, wireless: 0, subif: 0, portchannel: 1, loopback: 2, vlan: 3, tunnel: 4 };
+  const at = new Map(list.map((i, k) => [i.name, k]));
+  const num = (n: string) => Number(/(\d+)$/.exec(n)?.[1] ?? 0);
+  return [...list].sort((a, b) => {
+    if (rank[a.kind] !== rank[b.kind]) return rank[a.kind] - rank[b.kind];
+    if (rank[a.kind]) return num(a.name) - num(b.name);
+    const [pa, pb] = [a.parent ?? a.name, b.parent ?? b.name];
+    if (pa !== pb) return (at.get(pa) ?? 999) - (at.get(pb) ?? 999);
+    return (a.parent ? num(a.name) + 1 : 0) - (b.parent ? num(b.name) + 1 : 0);
+  });
 }
 
 export function isPhysical(i: Iface): boolean {

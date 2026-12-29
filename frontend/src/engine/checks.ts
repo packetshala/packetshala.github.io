@@ -271,6 +271,7 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
       if (c.via && /username/i.test(s.prompt())) s.input(c.user);
       out = s.input(c.password).text;
       const r = s.remote;
+      if (r) r.closed = true; // the VTY line is free for the next check
       if (no) return { pass: !r, detail: 'the login was accepted' };
       if (r && c.priv && r.mode !== 'priv') return { pass: false, detail: 'the login works, but starts in user mode (>)' };
       return { pass: !!r, detail: r ? undefined : out || 'authentication failed' };

@@ -10,6 +10,8 @@ import { newMsg, pduOf, sameWay, showFlood, showPath, step, type SimCtx } from '
 import { appRequest6 } from './sim6';
 import { dns6Of, getState6, globalsOf } from './compute6';
 import { fmt6, isIp6, parse6 } from './ip6';
+import { logMessage, onSyslog, severityOf } from './console';
+import { clockOf, netTime, setClock, stampOf } from './time';
 
 export interface DhcpResult {
   ok: boolean;
@@ -374,6 +376,7 @@ export function dnsResolve(topo: Topology, devId: string, name: string, depth = 
   const r = askDns(topo, devId, dnsServer);
   if (!r.ok || !r.device) return { ok: false, server: dnsServer, reason: `DNS request to ${dnsServer} timed out (${r.reason})`, steps: dnsSteps(r, name, 'A', '') };
   const ip = dnsLookupOnServer(topo, r.device, name, dnsServer);
+  if (ip && d.ios) (d.runtime.names = d.runtime.names ?? {})[name.toLowerCase()] = ip;
   let more: SimStep[] = [];
   // DNS servers forward unknown names to their own DNS server (forwarder), like a real resolver
   if (!ip && depth < 2 && r.device.services?.dns.enabled && r.device.host?.dns && r.device.host.dns !== dnsServer) {
@@ -443,24 +446,88 @@ export function tftpPut(topo: Topology, devId: string, serverIp: string, file: s
   return { ok: true };
 }
 
-export function ntpStatus(topo: Topology, devId: string): { synced: boolean; server?: string; reason?: string } {
-  const d = topo.devices[devId];
-  for (const s of d.ios?.ntpServers || []) {
-    const r = appRequest(topo, devId, s, 'udp', 123, 'NTP', { commit: false });
-    if (r.ok) return { synced: true, server: s };
-    return { synced: false, server: s, reason: r.reason };
-  }
-  return { synced: false, reason: 'no NTP server configured' };
+export interface NtpPeer {
+  ip: string;
+  ok: boolean;
+  stratum: number;
+  ref: string;
+  time?: number; // clock of that server (UTC)
+  reason?: string;
+}
+export interface NtpState {
+  synced: boolean;
+  server?: string;
+  stratum: number;
+  ref?: string;
+  time?: number;
+  reason?: string;
+  peers: NtpPeer[];
 }
 
-export function sendSyslog(topo: Topology, devId: string, msg: string) {
+/** does a device get its time from an NTP server? A synchronised router is a server for others too. */
+export function ntpStatus(topo: Topology, devId: string, depth = 0): NtpState {
   const d = topo.devices[devId];
-  d.runtime.log.push(msg);
-  if (d.runtime.log.length > 200) d.runtime.log.splice(0, d.runtime.log.length - 200);
-  for (const h of d.ios?.loggingHosts || []) {
-    const r = appRequest(topo, devId, h, 'udp', 514, 'Syslog', { commit: false });
-    if (r.ok && r.device?.services) r.device.services.syslog.logs.push(`${new Date().toLocaleTimeString()} ${d.name}: ${msg}`);
+  const cfg = d.ios?.ntp ?? {};
+  const peers: NtpPeer[] = [];
+  for (const ip of d.ios?.ntpServers || []) {
+    const bad = (reason: string): NtpPeer => ({ ip, ok: false, stratum: 16, ref: '.INIT.', reason });
+    const r = appRequest(topo, devId, ip, 'udp', 123, 'NTP', { commit: false, source: cfg.source });
+    if (!r.ok || !r.device) {
+      peers.push(bad(r.reason ?? 'no answer'));
+      continue;
+    }
+    const s = r.device;
+    const kid = cfg.serverKeys?.[ip];
+    if (kid !== undefined) {
+      const mine = cfg.keys?.find((k) => k.id === kid);
+      const theirs = s.services ? (s.services.ntp.key ? { id: s.services.ntp.key.id, key: s.services.ntp.key.pw } : undefined) : s.ios?.ntp?.keys?.find((k) => k.id === kid);
+      const why = !mine ? `"ntp authentication-key ${kid} md5 ..." is missing` : cfg.auth && !cfg.trusted?.includes(kid) ? `"ntp trusted-key ${kid}" is missing` : !theirs || theirs.id !== kid ? `${s.name} does not know the key ${kid}` : theirs.key !== mine.key ? `the key ${kid} is not the same on ${s.name}` : '';
+      if (why) {
+        peers.push(bad(`NTP authentication: ${why}`));
+        continue;
+      }
+    }
+    if (s.services) {
+      peers.push({ ip, ok: true, stratum: 1, ref: '127.127.1.1', time: Date.now() + (s.services.ntp.offset ?? 0) });
+      continue;
+    }
+    // another router: a master, or one that is synchronised itself
+    const up = depth < 6 ? ntpStatus(topo, s.id, depth + 1) : undefined;
+    if (!up?.synced) peers.push(bad(`${s.name} is not synchronised itself (stratum 16)`));
+    else peers.push({ ip, ok: true, stratum: up.stratum, ref: up.server ?? '127.127.1.1', time: up.time });
   }
+  const best = peers.filter((p) => p.ok).sort((a, b) => Number(b.ip === cfg.prefer) - Number(a.ip === cfg.prefer) || a.stratum - b.stratum)[0];
+  if (best) return { synced: true, server: best.ip, stratum: best.stratum + 1, ref: best.ip, time: best.time, peers };
+  if (cfg.master) return { synced: true, stratum: cfg.master, ref: '127.127.1.1', time: clockOf(topo, d), peers };
+  return { synced: false, stratum: 16, server: peers[0]?.ip, reason: peers[0]?.reason ?? 'no NTP server configured', peers };
 }
+
+/** take over the time of the NTP server */
+export function ntpSync(topo: Topology, d: Device): NtpState | undefined {
+  if (!d.ios?.ntpServers.length) return undefined;
+  const s = ntpStatus(topo, d.id);
+  if (s.synced && s.server && s.time !== undefined) {
+    setClock(topo, d, s.time, 'ntp');
+    if (d.ios.ntp?.calendar) d.runtime.cal = { v: s.time, at: netTime(topo) };
+  }
+  return s;
+}
+
+/** a device writes a log message (kept for the callers that only know the id) */
+export function sendSyslog(topo: Topology, devId: string, msg: string) {
+  logMessage(topo, topo.devices[devId], msg);
+}
+/** ... and the syslog servers get it, when it is important enough ("logging trap", default informational) */
+onSyslog((topo, d, msg) => {
+  const o = d.ios;
+  if (!o?.loggingHosts.length || o.log?.trap === false || severityOf(msg) > (o.log?.trap ?? 6)) return;
+  for (const h of o.loggingHosts) {
+    const r = appRequest(topo, d.id, h, 'udp', 514, 'Syslog', { commit: false, source: o.log?.source });
+    const logs = r.ok ? r.device?.services?.syslog.logs : undefined;
+    if (!logs) continue;
+    logs.push(`${new Date().toLocaleTimeString()} ${d.name}: ${stampOf(topo, d, 'log')}${msg}`);
+    if (logs.length > 500) logs.splice(0, logs.length - 500);
+  }
+});
 
 export { deviceOwning };

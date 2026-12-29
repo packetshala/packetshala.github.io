@@ -230,7 +230,7 @@ export function getSession(topo: Topology, deviceId: string): Session {
   if (!s || s.topo !== topo) {
     if (s && s.topo !== topo) s.setTopology(topo);
     if (!s) {
-      s = new Session(topo, deviceId);
+      s = new Session(topo, deviceId, { window: true });
       sessions.set(deviceId, s);
     }
   }

@@ -59,12 +59,10 @@ function registerTunnel(cmd: Reg) {
   });
   tun('no tunnel protection', (i) => void (i.tunProtect = undefined));
   tun('no tunnel protection ipsec profile <word:p>', (i) => void (i.tunProtect = undefined));
-  cmd('if', 'ip tcp adjust-mss <num:n:500-1460>', () => {}, { devs: RT, approx: true });
 }
 const lineUp = (c: CliCtx, i: Iface) => !!getState(c.topo).up.get(key(c.d.id, i.name))?.proto;
 function tunnelMessage(c: CliCtx, i: Iface, before: boolean) {
-  const after = lineUp(c, i);
-  if (after !== before) c.out.push(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${after ? 'up' : 'down'}`);
+  void before;
   const t = getState(c.topo).tunnels.get(key(c.d.id, i.name));
   if (t?.recursive) c.out.push(`%TUN-5-RECURDOWN: ${i.name} temporarily disabled due to recursive routing`);
 }

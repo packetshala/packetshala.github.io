@@ -44,7 +44,7 @@ export interface ChannelInfo {
 export interface StpPortInfo {
   port: string;
   role: 'Root' | 'Desg' | 'Altn' | 'Back';
-  state: 'FWD' | 'BLK';
+  state: 'FWD' | 'BLK' | 'LIS' | 'LRN';
   cost: number;
   prio: number;
   num: number;
@@ -77,6 +77,7 @@ export interface Route {
   metric: number;
   nh: RouteNH[];
   tag?: number; // tag of an external route
+  cand?: boolean; // candidate default ("ip default-network")
   ibgp?: boolean; // learned from an iBGP neighbour
 }
 export interface OspfIf {
@@ -430,7 +431,7 @@ export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) {
     if (!isSwitchType(d.type)) continue;
     for (const i of d.interfaces) {
-      if (!i.bpduguard || !i.switchport || i.bpdufilter) continue;
+      if (!i.switchport || i.bpdufilter || !bpduguardOn(d, i)) continue;
       if (farEnds(topo, st, d.id, i.name).some((p) => isSwitchType(p.dev.type) && p.iface.switchport && !p.iface.shutdown && !p.iface.bpdufilter)) bpduErr.add(key(d.id, i.name));
     }
   }
@@ -476,7 +477,8 @@ export function computeState(topo: Topology): DerivedState {
         }
         if (st.off.has(d.id)) {
           line = false;
-          if (!d.hw?.off) why = `${d.name} has no power: it waits for PoE from the switch port`;
+          if (d.runtime.rom) why = `${d.name} has not started: it waits in ${isSwitchType(d.type) ? 'its boot loader (switch:)' : 'ROMMON'}`;
+          else if (!d.hw?.off) why = `${d.name} has no power: it waits for PoE from the switch port`;
         }
         st.up.set(key(d.id, i.name), { admin, line, proto: line && proto, err: err ? 'err-disabled' : undefined, why });
       } else if (i.kind === 'loopback') {
@@ -684,6 +686,18 @@ export function computeState(topo: Topology): DerivedState {
   return st;
 }
 
+/** PortFast works on this port: set on the port, or by "spanning-tree portfast default" on an access port */
+export function portfastOn(d: Device, i: Iface | undefined, trunk: boolean): boolean {
+  if (!i) return false;
+  if (trunk) return !!i.portfastTrunk;
+  return !!i.portfast || !!i.portfastTrunk || (!i.noPortfast && !!d.ios?.extraLines.includes('spanning-tree portfast default'));
+}
+/** BPDU guard of a port: its own setting, or "spanning-tree portfast bpduguard default" on a PortFast port */
+export function bpduguardOn(d: Device, i: Iface): boolean {
+  if (i.bpduguard) return true;
+  return !i.noBpduguard && !!d.ios?.extraLines.includes('spanning-tree portfast bpduguard default') && portfastOn(d, i, i.swMode === 'trunk');
+}
+
 function computeStp(topo: Topology, st: DerivedState) {
   const bridges = Object.values(topo.devices).filter((d) => isSwitchType(d.type));
   if (!bridges.length) return;
@@ -699,9 +713,10 @@ function computeStp(topo: Topology, st: DerivedState) {
     if (ch) return ch.bundled.find((m) => st.up.get(key(d.id, m))?.line);
     return port;
   };
-  const costOf = (d: Device, port: string) => {
+  const costOf = (d: Device, port: string, v: number) => {
     const i = findIface(d, port);
-    if (i?.stpCost) return i.stpCost;
+    const own = i?.stpVlan?.[v]?.cost ?? i?.stpCost;
+    if (own) return own;
     const ch = st.channels.get(key(d.id, port));
     if (ch) {
       const bw = ch.bundled.reduce((s, m) => s + (findIface(d, m)?.bandwidth || 0), 0);
@@ -709,6 +724,12 @@ function computeStp(topo: Topology, st: DerivedState) {
     }
     return portCost(i?.bandwidth || 100000);
   };
+  const prioOf = (d: Device, port: string, v: number) => {
+    const i = findIface(d, port);
+    return i?.stpVlan?.[v]?.prio ?? i?.stpPortPriority ?? 128;
+  };
+  /** port identifier: priority first, then the number */
+  const pidOf = (d: Device, port: string, v: number) => prioOf(d, port, v) * 1000 + portNum(d, port);
   const untaggedVlan = (d: Device, port: string): number | undefined => {
     const o = st.oper.get(key(d.id, port));
     if (!o) return undefined;
@@ -810,10 +831,10 @@ function computeStp(topo: Topology, st: DerivedState) {
             if (yc === undefined) continue;
             const xd = topo.devices[x];
             const cand = {
-              c: yc + costOf(xd, e.px),
+              c: yc + costOf(xd, e.px, v),
               bid: info.get(e.y)!,
-              pid: portNum(topo.devices[e.y], e.py),
-              myPid: portNum(xd, e.px),
+              pid: pidOf(topo.devices[e.y], e.py, v),
+              myPid: pidOf(xd, e.px, v),
               port: e.px,
             };
             if (
@@ -845,8 +866,8 @@ function computeStp(topo: Topology, st: DerivedState) {
     }
     function isDesignated(e: Edge): boolean {
       if (rootPort.get(e.x) === e.px) return false;
-      const a = { c: rootCost.get(e.x) ?? 0, bid: info.get(e.x)!, pid: portNum(topo.devices[e.x], e.px) };
-      const b = { c: rootCost.get(e.y) ?? 0, bid: info.get(e.y)!, pid: portNum(topo.devices[e.y], e.py) };
+      const a = { c: rootCost.get(e.x) ?? 0, bid: info.get(e.x)!, pid: pidOf(topo.devices[e.x], e.px, v) };
+      const b = { c: rootCost.get(e.y) ?? 0, bid: info.get(e.y)!, pid: pidOf(topo.devices[e.y], e.py, v) };
       return a.c < b.c || (a.c === b.c && (cmpBid(a.bid, b.bid) < 0 || (cmpBid(a.bid, b.bid) === 0 && a.pid < b.pid)));
     }
     const vlanInfo: StpVlan = { vlan: v, bridges: new Map() };
@@ -860,19 +881,19 @@ function computeStp(topo: Topology, st: DerivedState) {
         const g = guard.get(`${b.id}|${p}|${v}`);
         if (g) {
           st.blocked.add(`${b.id}|${p}|${v}`);
-          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p), prio: ifc?.stpPortPriority ?? 128, num: portNum(b, p), edge: false, inconsistent: true, why: g });
+          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge: false, inconsistent: true, why: g });
           st.warnings.push(g === 'ROOT_Inc' ? `%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.` : `%SPANTREE-2-LOOPGUARD_BLOCK: Loop guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.`);
           continue;
         }
         const role: StpPortInfo['role'] = rootPort.get(b.id) === p ? 'Root' : !lost.length ? 'Desg' : lost.every((e) => e.y === b.id) ? 'Back' : 'Altn';
-        const state = role === 'Altn' || role === 'Back' ? 'BLK' : 'FWD';
+        const state: StpPortInfo['state'] = role === 'Altn' || role === 'Back' ? 'BLK' : 'FWD';
         if (state === 'BLK') st.blocked.add(`${b.id}|${p}|${v}`);
-        ports.push({ port: p, role, state, cost: costOf(b, p), prio: ifc?.stpPortPriority ?? 128, num: portNum(b, p), edge: !!ifc?.portfast && !mine.length });
+        ports.push({ port: p, role, state, cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge: portfastOn(b, ifc, st.oper.get(key(b.id, p))?.mode === 'trunk') && !mine.length });
       }
       // inconsistent ports (shown as blocked)
       for (const p of st.l2Ports.get(b.id) || []) {
         if (st.inconsistent.has(`${b.id}|${p}|${v}`)) {
-          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p), prio: 128, num: portNum(b, p), edge: false, inconsistent: true, why: 'PVID_Inc' });
+          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge: false, inconsistent: true, why: 'PVID_Inc' });
         }
       }
       vlanInfo.bridges.set(b.id, { dev: b.id, prio: bi.prio, mac: bi.mac, rootCost: rootCost.get(b.id) ?? 0, rootPort: rootPort.get(b.id), rootDev: rootOf.get(b.id) || b.id, ports });
