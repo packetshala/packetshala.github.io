@@ -21,6 +21,10 @@ export interface TunnelInfo {
 
 export const tunnelIfaces = (d: Device): Iface[] => (deviceRoutes(d) ? d.interfaces.filter((i) => i.kind === 'tunnel') : []);
 const modeOf = (i: Iface) => i.tunMode ?? 'gre';
+/** 6to4 and ISATAP: the IPv4 address of the other end is a part of the IPv6 address */
+export const isAuto = (i: Iface) => i.tunMode === '6to4' || i.tunMode === 'isatap';
+/** protocol of the outer packet */
+export const outerProto = (i: Iface): 'gre' | 'esp' | 'ipv6' => (modeOf(i) === 'ipsec' || i.tunProtect ? 'esp' : modeOf(i) === 'gre' ? 'gre' : 'ipv6');
 
 export function tunnelSource(d: Device, st: DerivedState, i: Iface): string | undefined {
   if (!i.tunSource) return undefined;
@@ -33,7 +37,7 @@ export function tunnelSource(d: Device, st: DerivedState, i: Iface): string | un
 export function tunnelFor(d: Device, st: DerivedState, src: string, dst: string, k: number | undefined, mode: string): { iface?: Iface; why?: string } {
   const all = tunnelIfaces(d).filter((i) => !i.shutdown);
   if (!all.length) return { why: `${d.name} has no tunnel interface` };
-  const m = all.filter((i) => tunnelSource(d, st, i) === dst && i.tunDest === src);
+  const m = all.filter((i) => tunnelSource(d, st, i) === dst && (isAuto(i) || i.tunDest === src));
   if (!m.length) return { why: `${d.name} has no tunnel with "tunnel source" ${dst} and "tunnel destination ${src}"` };
   const same = m.filter((i) => modeOf(i) === mode);
   if (!same.length) return { why: `the tunnel mode is not the same on both ends (${mode} / ${modeOf(m[0])})` };
@@ -55,8 +59,9 @@ export function resolveTunnels(topo: Topology, st: DerivedState): boolean {
       if (i.shutdown) t.why = 'administratively down';
       else if (st.off.has(d.id)) t.why = `${d.name} has no power`;
       else if (!i.tunSource) t.why = '"tunnel source" is missing';
-      else if (!i.tunDest) t.why = '"tunnel destination" is missing';
+      else if (!i.tunDest && !isAuto(i)) t.why = '"tunnel destination" is missing';
       else if (!t.src) t.why = `the tunnel source ${i.tunSource} is down or has no IP address`;
+      else if (!i.tunDest) t.up = true;
       else {
         const eg = tableEgress(d, st, i.tunDest);
         if (!eg) t.why = `no route to the tunnel destination ${i.tunDest}`;
@@ -71,11 +76,11 @@ export function resolveTunnels(topo: Topology, st: DerivedState): boolean {
   }
   // the other end
   for (const [k, t] of next) {
-    if (!t.up) continue;
+    if (!t.up || !t.dst) continue;
     const [dev, ifn] = k.split('|');
     const d = topo.devices[dev];
     const i = findIface(d, ifn)!;
-    const gre = (src: string, dst: string, reply: boolean): Packet => ({ src, dst, proto: modeOf(i) === 'ipsec' || i.tunProtect ? 'esp' : 'gre', ttl: 255, key: i.tunKey, reply: reply || undefined });
+    const gre = (src: string, dst: string, reply: boolean): Packet => ({ src, dst, proto: outerProto(i), ttl: 255, key: i.tunKey, reply: reply || undefined });
     const fwd = probe(topo, st, d, gre(t.src!, t.dst!, false));
     if (!fwd.ok) t.problem = `the tunnel packets do not reach ${t.dst}: ${fwd.reason}`;
     else {

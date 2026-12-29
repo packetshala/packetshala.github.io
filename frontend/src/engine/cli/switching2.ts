@@ -1,6 +1,9 @@
 // More commands of a switch: filters of "show" commands (VLAN, MAC table, interfaces, EtherChannel,
 // spanning tree), spanning tree per VLAN, port security, protected ports, ARP inspection with
 // access lists, static bindings, the old "vlan database" mode.
+import { instanceOf, isMst, stpGroups } from '../stp';
+import { MST_KEY } from '../stptime';
+import { registerMst } from './mst';
 import type { Device, Iface, PortSecurity, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx } from './ios';
@@ -8,7 +11,7 @@ import type { Reg } from './routing';
 import { storeLine } from './ccna2';
 import { keep } from './keep';
 import * as S from './show';
-import { stpTimer } from './show';
+import { stpProto, stpTimer, stpType } from './show';
 import { getState, type ChannelInfo } from '../compute';
 import { findIface, isSwitchType, shortIfName } from '../devices';
 import { farEnds, key } from '../l2';
@@ -355,21 +358,21 @@ function registerChannels(cmd: Reg) {
 // ---------------------------------------------------------------------------
 // spanning tree
 // ---------------------------------------------------------------------------
-const vl = (v: number) => `VLAN${String(v).padStart(4, '0')}`;
 function stpDetail(topo: Topology, d: Device, only?: { vlan?: number; port?: string }): string {
   const st = getState(topo);
   const out: string[] = [];
-  for (const [v, info] of [...st.stp].sort((a, b) => a[0] - b[0])) {
-    if (only?.vlan !== undefined && v !== only.vlan) continue;
-    const b = info.bridges.get(d.id);
-    if (!b?.ports.length) continue;
-    const root = info.bridges.get(b.rootDev)!;
+  const mst = isMst(d);
+  for (const { id: v, name, info } of stpGroups(st, d)) {
+    if (only?.vlan !== undefined && v !== (mst ? instanceOf(d.ios!.mst, only.vlan) : only.vlan)) continue;
+    const b = info.bridges.get(d.id)!;
+    if (!b.ports.length) continue;
+    const root = info.bridges.get(b.rootDev) ?? st.stp.get(1)?.bridges.get(b.rootDev) ?? b;
     const t = stpTimer(topo.devices[b.rootDev], v);
-    const rp = b.ports.find((p) => p.role === 'Root');
-    const n = d.runtime.tcn?.[v] ?? { n: 0, t: 0 };
+    const rp = b.ports.find((p) => p.port === b.rootPort);
+    const n = d.runtime.tcn?.[mst ? MST_KEY + v : v] ?? { n: 0, t: 0 };
     if (!only?.port)
       out.push(
-        ` ${vl(v)} is executing the ${d.ios?.stpMode === 'rapid-pvst' ? 'rstp' : 'ieee'} compatible Spanning Tree Protocol`,
+        ` ${name} is executing the ${stpProto(d)} compatible Spanning Tree Protocol`,
         `  Bridge Identifier has priority ${b.prio - v}, sysid ${v}, address ${b.mac}`,
         `  Configured hello time ${stpTimer(d, v).hello}, max age ${stpTimer(d, v).age}, forward delay ${stpTimer(d, v).fwd}, transmit hold-count 6`,
         b.rootDev === d.id ? '  We are the root of the spanning tree' : `  Current root has priority ${root.prio}, address ${root.mac}\n  Root port is ${rp?.num ?? '-'} (${b.rootPort}), cost of root path is ${b.rootCost}`,
@@ -383,10 +386,10 @@ function stpDetail(topo: Topology, d: Device, only?: { vlan?: number; port?: str
     for (const p of [...b.ports].sort((a, c) => a.num - c.num)) {
       if (only?.port && p.port !== only.port) continue;
       const i = findIface(d, p.port);
-      const role = { Root: 'root', Desg: 'designated', Altn: 'alternate', Back: 'backup' }[p.role];
+      const role = { Root: 'root', Desg: 'designated', Altn: 'alternate', Back: 'backup', Mstr: 'master' }[p.role];
       const state = { FWD: 'forwarding', BLK: p.inconsistent ? 'broken' : 'blocking', LIS: 'listening', LRN: 'learning' }[p.state];
       out.push(
-        ` Port ${p.num} (${p.port}) of ${vl(v)} is ${role} ${state}`,
+        ` Port ${p.num} (${p.port}) of ${name} is ${role} ${state}`,
         `   Port path cost ${p.cost}, Port priority ${p.prio}, Port Identifier ${p.prio}.${p.num}.`,
         `   Designated root has priority ${root.prio}, address ${root.mac}`,
         `   Designated bridge has priority ${p.role === 'Desg' ? b.prio : root.prio}, address ${p.role === 'Desg' ? b.mac : root.mac}`,
@@ -416,18 +419,18 @@ function registerStp(cmd: Reg) {
     return [...l.slice(0, k + 2), l.at(-1)].join('\n');
   });
   sh('blockedports', (c) => {
-    const rows = [...getState(c.topo).stp].sort((a, b) => a[0] - b[0]).map(([v, m]) => ({ v, l: (m.bridges.get(c.d.id)?.ports ?? []).filter((p) => p.state === 'BLK').map((p) => shortIfName(p.port)) })).filter((x) => x.l.length);
-    return ['Name                 Blocked Interfaces List', '-------------------- ------------------------------------', ...rows.map((r) => `${pad(vl(r.v), 21)}${r.l.join(', ')}`), '', `Number of blocked ports (segments) in the system : ${rows.reduce((n, r) => n + r.l.length, 0)}`].join('\n');
+    const rows = stpGroups(getState(c.topo), c.d).map((g) => ({ v: g.name, l: g.info.bridges.get(c.d.id)!.ports.filter((p) => p.state === 'BLK').map((p) => shortIfName(p.port)) })).filter((x) => x.l.length);
+    return ['Name                 Blocked Interfaces List', '-------------------- ------------------------------------', ...rows.map((r) => `${pad(r.v, 21)}${r.l.join(', ')}`), '', `Number of blocked ports (segments) in the system : ${rows.reduce((n, r) => n + r.l.length, 0)}`].join('\n');
   });
   const face = (c: CliCtx, a: Args, f: (i: Iface) => string) => {
     const i = findIface(c.d, str(a, 'if'));
     return i ? f(i) : '% Invalid interface';
   };
   const portRows = (c: CliCtx, i: Iface) => {
-    const L = ['Vlan             Role Sts Cost      Prio.Nbr Type', '---------------- ---- --- --------- -------- --------------------------------'];
-    for (const [v, m] of [...getState(c.topo).stp].sort((x, y) => x[0] - y[0])) {
-      const p = m.bridges.get(c.d.id)?.ports.find((x) => x.port === i.name);
-      if (p) L.push(`${pad(vl(v), 17)}${pad(p.role, 5)}${pad(p.state, 4)}${pad(p.cost, 10)}${pad(`${p.prio}.${p.num}`, 9)}${p.inconsistent ? `P2p *${p.why ?? 'PVID_Inc'}` : p.edge ? 'P2p Edge' : i.stpLink === 'shared' ? 'Shr' : 'P2p'}`);
+    const L = [`${pad(isMst(c.d) ? 'Mst Instance' : 'Vlan', 17)}Role Sts Cost      Prio.Nbr Type`, '---------------- ---- --- --------- -------- --------------------------------'];
+    for (const g of stpGroups(getState(c.topo), c.d)) {
+      const p = g.info.bridges.get(c.d.id)!.ports.find((x) => x.port === i.name);
+      if (p) L.push(`${pad(g.name, 17)}${pad(p.role, 5)}${pad(p.state, 4)}${pad(p.cost, 10)}${pad(`${p.prio}.${p.num}`, 9)}${stpType(c.d, p)}`);
     }
     return L.length > 2 ? L.join('\n') : `no spanning tree info available for ${i.name}`;
   };
@@ -435,30 +438,31 @@ function registerStp(cmd: Reg) {
   sh('interface <if:if> detail', (c, a) => face(c, a, (i) => stpDetail(c.topo, c.d, { port: i.name })));
   sh('interface <if:if> portfast', (c, a) => face(c, a, (i) => {
     const L: string[] = [];
-    for (const [v, m] of getState(c.topo).stp) {
-      const p = m.bridges.get(c.d.id)?.ports.find((x) => x.port === i.name);
-      if (p) L.push(`${pad(vl(v), 20)}${p.edge ? 'enabled' : 'disabled'}`);
+    for (const g of stpGroups(getState(c.topo), c.d)) {
+      const p = g.info.bridges.get(c.d.id)!.ports.find((x) => x.port === i.name);
+      if (p) L.push(`${pad(g.name, 20)}${p.edge ? 'enabled' : 'disabled'}`);
     }
     return L.join('\n') || `no spanning tree info available for ${i.name}`;
   }));
+  /** one line for every VLAN, or for every instance */
+  const groups = (c: CliCtx, only?: number) => stpGroups(getState(c.topo), c.d).filter((g) => only === undefined || g.id === (isMst(c.d) ? instanceOf(ios(c).mst, only) : only));
+  const first = (c: CliCtx) => (isMst(c.d) ? 'MST Instance' : 'Vlan        ');
   const rootTable = (c: CliCtx, only?: number) => {
-    const L = ['                                        Root    Hello Max Fwd', 'Vlan                   Root ID          Cost    Time  Age Dly  Root Port', '---------------- -------------------- --------- ----- --- ---  ------------'];
-    for (const [v, m] of [...getState(c.topo).stp].sort((x, y) => x[0] - y[0])) {
-      const b = m.bridges.get(c.d.id);
-      if (!b || (only !== undefined && v !== only)) continue;
-      const r = m.bridges.get(b.rootDev)!;
+    const L = ['                                        Root    Hello Max Fwd', `${first(c)}           Root ID          Cost    Time  Age Dly  Root Port`, '---------------- -------------------- --------- ----- --- ---  ------------'];
+    for (const { id: v, name, info: m } of groups(c, only)) {
+      const b = m.bridges.get(c.d.id)!;
+      const r = m.bridges.get(b.rootDev) ?? getState(c.topo).stp.get(1)?.bridges.get(b.rootDev) ?? b;
       const t = stpTimer(c.topo.devices[b.rootDev], v);
-      L.push(`${pad(vl(v), 17)}${lpad(r.prio, 5)} ${pad(r.mac, 14)} ${lpad(b.rootCost, 9)}${lpad(t.hello, 6)}${lpad(t.age, 5)}${lpad(t.fwd, 4)}  ${b.rootPort ? shortIfName(b.rootPort) : ''}`);
+      L.push(`${pad(name, 17)}${lpad(r.prio, 5)} ${pad(r.mac, 14)} ${lpad(b.rootCost, 9)}${lpad(t.hello, 6)}${lpad(t.age, 5)}${lpad(t.fwd, 4)}  ${b.rootPort ? shortIfName(b.rootPort) : ''}`);
     }
     return L.join('\n');
   };
   const bridgeTable = (c: CliCtx, only?: number) => {
-    const L = ['                                                   Hello  Max  Fwd', 'Vlan                         Bridge ID              Time  Age  Dly  Protocol', '---------------- --------------------------------- -----  ---  ---  --------'];
-    for (const [v, m] of [...getState(c.topo).stp].sort((x, y) => x[0] - y[0])) {
-      const b = m.bridges.get(c.d.id);
-      if (!b || (only !== undefined && v !== only)) continue;
+    const L = ['                                                   Hello  Max  Fwd', `${first(c)}                 Bridge ID              Time  Age  Dly  Protocol`, '---------------- --------------------------------- -----  ---  ---  --------'];
+    for (const { id: v, name, info: m } of groups(c, only)) {
+      const b = m.bridges.get(c.d.id)!;
       const t = stpTimer(c.d, v);
-      L.push(`${pad(vl(v), 17)}${lpad(b.prio, 5)} (${lpad(b.prio - v, 5)}, ${lpad(v, 3)}) ${pad(b.mac, 15)}${lpad(t.hello, 6)}${lpad(t.age, 5)}${lpad(t.fwd, 5)}  ${c.d.ios?.stpMode === 'rapid-pvst' ? 'rstp' : 'ieee'}`);
+      L.push(`${pad(name, 17)}${lpad(b.prio, 5)} (${lpad(b.prio - v, 5)}, ${lpad(v, 3)}) ${pad(b.mac, 15)}${lpad(t.hello, 6)}${lpad(t.age, 5)}${lpad(t.fwd, 5)}  ${stpProto(c.d)}`);
     }
     return L.join('\n');
   };
@@ -508,6 +512,12 @@ function registerStp(cmd: Reg) {
   flag('spanning-tree portfast bpduguard default');
   flag('spanning-tree loopguard default');
   flag('spanning-tree uplinkfast');
+  flag('spanning-tree pathcost method long');
+  cmd('config', 'spanning-tree pathcost method short', (c) => {
+    storeLine(c, 'spanning-tree pathcost method long', false);
+    bump(c);
+  }, { devs: SW });
+  registerMst(cmd);
   flag('spanning-tree backbonefast');
   cmd('config', 'spanning-tree portfast edge default', (c) => {
     storeLine(c, 'spanning-tree portfast default');
@@ -859,7 +869,7 @@ function registerVlanDb(cmd: Reg) {
     if (vtpMode(c.d) === 'client') return void c.out.push('VTP VLAN configuration not allowed when device is in CLIENT mode.');
     const o = ios(c);
     const fresh = !o.vlans[v];
-    o.vlans[v] = { ...(o.vlans[v] ?? {}), name: name ?? o.vlans[v]?.name ?? vl(v) };
+    o.vlans[v] = { ...(o.vlans[v] ?? {}), name: name ?? o.vlans[v]?.name ?? `VLAN${String(v).padStart(4, '0')}` };
     c.out.push(fresh ? `VLAN ${v} added:` : `VLAN ${v} modified:`, `    Name: ${o.vlans[v].name}`);
     vtpChanged(c.d);
     bump(c);

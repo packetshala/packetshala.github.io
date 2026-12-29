@@ -179,9 +179,9 @@ function run(s: Session, line: string, out: string[]): string | void {
       }
       if (!isIp(host) && !isIp6(host) && !dnsResolve(s.topo, d.id, host).ok) host = dnsResolve6(s.topo, d.id, host) ?? host;
       if (isIp6(host)) {
-        const r = ping6(s.topo, d.id, host, count);
+        const r = ping6(s.topo, d.id, host, count, o.size !== 32 ? { size: o.size + 48 } : {});
         const ip6 = r.dstIp.toLowerCase();
-        out.push('', `Pinging ${ip6} with 32 bytes of data:`, '');
+        out.push('', `Pinging ${ip6} with ${o.size} bytes of data:`, '');
         for (const x of r.results) out.push(x === '!' ? `Reply from ${ip6}: time<1ms` : 'Request timed out.');
         const okN = r.results.filter((x) => x === '!').length;
         out.push('', `Ping statistics for ${ip6}:`, `    Packets: Sent = ${count}, Received = ${okN}, Lost = ${count - okN} (${Math.round(((count - okN) / count) * 100)}% loss),`);

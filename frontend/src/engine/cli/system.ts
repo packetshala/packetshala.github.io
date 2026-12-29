@@ -371,6 +371,7 @@ function registerClock(cmd: Reg) {
     if (t === null) return;
     const old = showClock(c.topo, c.d);
     setClock(c.topo, c.d, t, 'set');
+    c.topo.rev++; // time ranges
     if (!c.s.quiet) logMessage(c.topo, c.d, `%SYS-6-CLOCKUPDATE: System clock has been updated from ${old.replace(/^\*/, '')} to ${showClock(c.topo, c.d)}, configured from ${c.s.vty ? `vty${c.s.vtyNo} (${c.s.from})` : 'console by console'}.`);
   });
   cmd(EXEC, 'show clock', (c) => {
@@ -532,6 +533,13 @@ export const DEBUGS: [string, string][] = [
   ['tunnel', 'Tunnel Interface debugging is on'],
   ['ipv6 icmp', 'ICMP packet debugging is on'],
   ['ipv6 nd', 'ICMP Neighbor Discovery events debugging is on'],
+  ['ip policy', 'Policy routing debugging is on'],
+  ['ip sla trace', 'IPSLA-INFRA_TRACE: debugging for all operations'],
+  ['ipv6 nat', 'IPv6 NAT-PT debugging is on'],
+  ['ipv6 rip', 'RIP Routing Protocol debugging is on'],
+  ['ipv6 ospf hello', 'OSPFv3 hello events debugging is on'],
+  ['ipv6 ospf adj', 'OSPFv3 adjacency events debugging is on'],
+  ['ipv6 ospf events', 'OSPFv3 events debugging is on'],
 ];
 /** kinds that exist only on a switch or only on a router */
 const ONLY: Record<string, string> = { 'spanning-tree events': SW, 'sw-vlan packets': SW, 'sw-vlan vtp events': SW };

@@ -38,7 +38,7 @@ export type Check =
   | { kind: 'dns'; from: string; name: string; ip?: string; label?: string }
   | { kind: 'http'; from: string; url: string; expect?: boolean; label?: string }
   | { kind: 'ssh'; from: string; to: string; user: string; password: string; via?: 'telnet'; priv?: boolean; expect?: boolean; label?: string }
-  | { kind: 'fhrp'; device: string; iface: string; group: number; role: 'active' | 'standby'; proto?: 'hsrp' | 'vrrp'; label?: string }
+  | { kind: 'fhrp'; device: string; iface: string; group: number; role: 'active' | 'standby'; proto?: 'hsrp' | 'vrrp' | 'glbp'; label?: string }
   | { kind: 'record'; from: string; name: string; type: DnsType; value?: string; label?: string }
   | { kind: 'file'; device: string; where: 'tftp' | 'ftp' | 'ssh' | 'flash'; regex: string; label?: string }
   | { kind: 'ip6'; device: string; prefix: string; expect?: boolean; label?: string }

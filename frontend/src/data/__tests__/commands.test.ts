@@ -48,6 +48,15 @@ it('every reference example runs in PacketShala', () => {
       view: ['enable', 'configure terminal', 'aaa new-model', 'parser view T'],
       archive: ['enable', 'configure terminal', 'archive'],
       arpacl: ['enable', 'configure terminal', 'arp access-list T'],
+      rip6: ['enable', 'configure terminal', 'ipv6 unicast-routing', 'ipv6 router rip T'],
+      eigrp6: ['enable', 'configure terminal', 'ipv6 unicast-routing', 'ipv6 router eigrp 1'],
+      keychain: ['enable', 'configure terminal', 'key chain T'],
+      keyid: ['enable', 'configure terminal', 'key chain T', 'key 1'],
+      sla: ['enable', 'configure terminal', 'ip sla 1'],
+      track: ['enable', 'configure terminal', 'track 1 list boolean and'],
+      timerange: ['enable', 'configure terminal', 'time-range T'],
+      vrf: ['enable', 'configure terminal', 'ip vrf T'],
+      mst: ['enable', 'configure terminal', 'spanning-tree mst configuration'],
     };
     if (r.cmd === 'clock rate' || r.cmd === 'encapsulation ppp') pre.if = ['enable', 'configure terminal', 'interface s0/1/0'];
     if (r.cmd === 'ppp authentication') pre.if = ['enable', 'configure terminal', 'interface s0/1/0', 'encapsulation ppp'];

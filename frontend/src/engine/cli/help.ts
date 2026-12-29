@@ -8,7 +8,7 @@ for (const l of TEXTS.split('\n')) {
   if (k > 0) HELP.set(l.slice(0, k), l.slice(k + 1));
 }
 /** modes that share their commands: "@subif" uses the texts of "@if" */
-const SAME: Record<string, string> = { '@subif': '@if', '@ifrange': '@if', '@extacl': '@stdacl', '@router6': '@router' };
+const SAME: Record<string, string> = { '@subif': '@if', '@ifrange': '@if', '@extacl': '@stdacl', '@router6': '@router', '@eigrp6': '@eigrp', '@rip6': '@rip' };
 
 function find(path: string[], word: string): string | undefined {
   // "no ip route": the texts of "ip route"

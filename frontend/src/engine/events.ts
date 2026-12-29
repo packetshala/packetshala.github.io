@@ -1,6 +1,7 @@
 // Messages that devices print because the network has changed: links, line protocol,
 // neighbours of the routing protocols, HSRP, spanning tree, duplicate addresses.
 // The calculated state before and after a change is compared; every device prints its part.
+import { stpGroups } from './stp';
 import type { Device, Iface, Topology } from './types';
 import { getState, type DerivedState, type Route } from './compute';
 import { getState6, type State6 } from './compute6';
@@ -8,12 +9,12 @@ import { findIface, isIosDevice, isSwitchType, shortIfName } from './devices';
 import { farEnds, key, l3Peers } from './l2';
 import { debugging, debugLine, logMessage } from './console';
 import { netTime } from './time';
-import { maskToPrefix } from './ip';
+import { ipToInt, maskToPrefix } from './ip';
 import { recordNeighbour } from './exchange';
 
 const last = new WeakMap<Topology, DerivedState>();
 const last6 = new WeakMap<Topology, State6>();
-const has6 = (topo: Topology) => Object.values(topo.devices).some((d) => d.ios?.ospf6?.length || d.interfaces.some((i) => i.ospf6));
+const has6 = (topo: Topology) => Object.values(topo.devices).some((d) => d.ios?.ospf6?.length || d.ios?.eigrp6?.length || d.interfaces.some((i) => i.ospf6 || i.eigrp6));
 
 /** remember how the network looks now, if nobody has done it yet */
 export function watch(topo: Topology) {
@@ -34,7 +35,7 @@ export function announce(topo: Topology): boolean {
   if (before === now) return false;
   last.set(topo, now);
   if (!before) return false;
-  noteTimes(topo, before, now);
+  noteTimes(topo, before, now, last6.get(topo), has6(topo) ? getState6(topo) : undefined);
   for (const d of Object.values(topo.devices)) {
     if (!d.ios || !isIosDevice(d) || now.off.has(d.id)) continue;
     const say = (m: string) => logMessage(topo, d, m);
@@ -56,7 +57,7 @@ export function announce(topo: Topology): boolean {
 
 const rk = (r: Route) => `${r.prefix}/${r.mask}`;
 /** since when a route is in the table, a neighbour is up and an interface has its state ("show ip route", "show ip eigrp neighbors") */
-function noteTimes(topo: Topology, before: DerivedState, now: DerivedState) {
+function noteTimes(topo: Topology, before: DerivedState, now: DerivedState, before6: State6 | undefined, now6: State6 | undefined) {
   const t = netTime(topo);
   for (const d of Object.values(topo.devices)) {
     if (!d.ios) continue;
@@ -69,15 +70,17 @@ function noteTimes(topo: Topology, before: DerivedState, now: DerivedState) {
     };
     const routes = (st: DerivedState) => new Map((st.routes.get(d.id) ?? []).filter((r) => r.code !== 'C' && r.code !== 'L').map((r) => [rk(r), `${r.code}|${r.metric}|${r.nh.map((h) => h.ip ?? h.iface).join()}`] as const));
     put('routeAt', routes(before), routes(now));
-    const nbrs = (st: DerivedState) => {
+    const nbrs = (st: DerivedState, s6: State6 | undefined) => {
       const m = new Map<string, string>();
+      for (const n of s6?.ospf.get(d.id)?.nbrs ?? []) m.set(`ospf6|${n.iface}|${n.rid}`, n.state.split('/')[0]);
+      for (const n of s6?.eigrp.get(d.id)?.nbrs ?? []) m.set(`eigrp|${n.iface}|${n.ip}`, 'up');
       for (const n of st.ospf.get(d.id)?.nbrs ?? []) m.set(`ospf|${n.iface}|${n.rid}`, n.state.split('/')[0]);
       for (const n of st.eigrp?.get(d.id)?.nbrs ?? []) m.set(`eigrp|${n.iface}|${n.ip}`, 'up');
       for (const n of st.bgp?.get(d.id)?.nbrs ?? []) m.set(`bgp|${n.ip}`, n.state);
-      for (const i of d.interfaces) for (const h of st.hsrp.get(key(d.id, i.name)) ?? []) m.set(`${h.proto}|${i.name}|${h.group}`, h.state);
+      for (const i of d.interfaces) for (const h of st.hsrp.get(key(d.id, i.name)) ?? []) m.set(`${h.proto}|${i.name}|${h.group}${h.v6 ? '|6' : ''}`, h.state);
       return m;
     };
-    put('nbrAt', nbrs(before), nbrs(now));
+    put('nbrAt', nbrs(before, before6), nbrs(now, now6));
     for (const i of d.interfaces) if (!!before.up.get(key(d.id, i.name))?.proto !== !!now.up.get(key(d.id, i.name))?.proto) i.since = t;
   }
 }
@@ -161,10 +164,18 @@ function neighbours(topo: Topology, d: Device, before: DerivedState, now: Derive
   for (const n of g2) if (n.state === 'Established' && !est(g1, n.ip)) say(`%BGP-5-ADJCHANGE: neighbor ${n.ip} Up`);
   // HSRP, VRRP
   for (const i of d.interfaces) {
-    if (!i.standby?.length && !i.vrrp?.length) continue;
+    if (!i.standby?.length && !i.vrrp?.length && !i.glbp?.length) continue;
     const h1 = before.hsrp.get(key(d.id, i.name)) ?? [];
     for (const h of now.hsrp.get(key(d.id, i.name)) ?? []) {
-      const o = h1.find((x) => x.group === h.group && x.proto === h.proto);
+      const o = h1.find((x) => x.group === h.group && x.proto === h.proto && x.v6 === h.v6);
+      if (h.proto === 'glbp') {
+        if (o?.state !== h.state) say(`%GLBP-6-STATECHANGE: ${i.name} Grp ${h.group} state ${o?.state ?? 'Speak'} -> ${h.state}`);
+        for (const f of h.fwd ?? []) {
+          const [a, b] = [o?.fwd?.find((x) => x.n === f.n)?.dev === d.id, f.dev === d.id];
+          if (a !== b) say(`%GLBP-6-FWDSTATECHANGE: ${i.name} Grp ${h.group} Fwd ${f.n} state ${a ? 'Active' : 'Listen'} -> ${b ? 'Active' : 'Listen'}`);
+        }
+        continue;
+      }
       if (o?.state === h.state) continue;
       if (h.proto === 'vrrp') {
         const w = (s: string) => (s === 'Active' ? 'Master' : 'Backup');
@@ -176,7 +187,7 @@ function neighbours(topo: Topology, d: Device, before: DerivedState, now: Derive
   void topo;
 }
 
-/** OSPFv3 neighbours */
+/** OSPFv3 and EIGRP neighbours of IPv6 */
 function neighbours6(topo: Topology) {
   const before = last6.get(topo);
   if (!before && !has6(topo)) return;
@@ -184,12 +195,25 @@ function neighbours6(topo: Topology) {
   last6.set(topo, now);
   const full = (s: string) => s.startsWith('FULL');
   for (const d of Object.values(topo.devices)) {
+    if (!d.ios) continue;
+    const [e1, e2] = [before?.eigrp.get(d.id), now.eigrp.get(d.id)];
+    if (!d.ios.eigrp6?.[0]?.noLog) {
+      const has = (l: { iface: string; ip: string }[] | undefined, n: { iface: string; ip: string }) => l?.some((x) => x.iface === n.iface && x.ip === n.ip);
+      const line = (as: number, n: { iface: string; ip: string }, what: string) => logMessage(topo, d, `%DUAL-5-NBRCHANGE: EIGRP-IPv6 ${as}: Neighbor ${n.ip} (${n.iface}) is ${what}`);
+      for (const n of e1?.nbrs ?? []) if (!has(e2?.nbrs, n)) line(e1!.asn, n, `down: ${!getState(topo).up.get(key(d.id, n.iface))?.proto ? 'interface down' : e2 ? 'holding time expired' : 'manually cleared'}`);
+      for (const n of e2?.nbrs ?? []) if (!has(e1?.nbrs, n)) line(e2!.asn, n, 'up: new adjacency');
+    }
     const [a, b] = [before?.ospf.get(d.id), now.ospf.get(d.id)];
-    if (!d.ios || !(a?.nbrs.length || b?.nbrs.length)) continue;
+    if (d.ios.ospf6?.[0]?.noLog || !(a?.nbrs.length || b?.nbrs.length)) continue;
     const say = (rid: string, i: string, what: string) => logMessage(topo, d, `%OSPFv3-5-ADJCHG: Process ${b?.pid ?? a?.pid}, Nbr ${rid} on ${i} from ${what}`);
     const same = (x: { iface: string; rid: string }, y: { iface: string; rid: string }) => x.iface === y.iface && x.rid === y.rid;
     for (const n of a?.nbrs ?? []) if (full(n.state) && !b?.nbrs.some((x) => same(x, n) && full(x.state))) say(n.rid, n.iface, `FULL to DOWN, Neighbor Down: ${getState(topo).up.get(key(d.id, n.iface))?.proto ? 'Dead timer expired' : 'Interface down or detached'}`);
-    for (const n of b?.nbrs ?? []) if (full(n.state) && !a?.nbrs.some((x) => same(x, n) && full(x.state))) say(n.rid, n.iface, 'LOADING to FULL, Loading Done');
+    for (const n of b?.nbrs ?? []) {
+      if (!full(n.state) || a?.nbrs.some((x) => same(x, n) && full(x.state))) continue;
+      const f = (t: string) => `OSPFv3-${b!.pid}-IPv6 ADJ   ${shortIfName(n.iface)}: ${t}`;
+      for (const what of ['ipv6 ospf adj', 'ipv6 ospf events']) if (debugging(d, what)) for (const l of [`2 Way Communication to ${n.rid}, state 2WAY`, `NBR Negotiation Done. We are the ${ipToInt(b!.rid!) > ipToInt(n.rid) ? 'MASTER' : 'SLAVE'}`, `Exchange Done with ${n.rid}`, `Synchronized with ${n.rid}, state FULL`]) debugLine(topo, d, f(l));
+      say(n.rid, n.iface, 'LOADING to FULL, Loading Done');
+    }
   }
 }
 
@@ -249,12 +273,16 @@ function switching(topo: Topology, d: Device, before: DerivedState, now: Derived
   }
   const guard = (st: DerivedState) => {
     const out = new Map<string, string>();
-    for (const [v, m] of st.stp) for (const p of m.bridges.get(d.id)?.ports ?? []) if (p.why === 'ROOT_Inc' || p.why === 'LOOP_Inc') out.set(`${p.port}|${v}`, p.why);
+    for (const g of stpGroups(st, d)) for (const p of g.info.bridges.get(d.id)!.ports) if (p.why === 'ROOT_Inc' || p.why === 'LOOP_Inc') out.set(`${p.port}|${g.name}`, p.why);
     return out;
   };
   const [g1, g2] = [guard(before), guard(now)];
-  for (const [k, w] of g2) if (!g1.has(k)) say(`%SPANTREE-2-${w === 'ROOT_Inc' ? 'ROOTGUARD' : 'LOOPGUARD'}_BLOCK: ${w === 'ROOT_Inc' ? 'Root' : 'Loop'} guard blocking port ${k.split('|')[0]} on ${vl(k.split('|')[1])}.`);
-  for (const [k, w] of g1) if (!g2.has(k)) say(`%SPANTREE-2-${w === 'ROOT_Inc' ? 'ROOTGUARD' : 'LOOPGUARD'}_UNBLOCK: ${w === 'ROOT_Inc' ? 'Root' : 'Loop'} guard unblocking port ${k.split('|')[0]} on ${vl(k.split('|')[1])}.`);
+  for (const [k, w] of g2) if (!g1.has(k)) say(`%SPANTREE-2-${w === 'ROOT_Inc' ? 'ROOTGUARD' : 'LOOPGUARD'}_BLOCK: ${w === 'ROOT_Inc' ? 'Root' : 'Loop'} guard blocking port ${k.split('|')[0]} on ${k.split('|')[1]}.`);
+  for (const [k, w] of g1) if (!g2.has(k)) say(`%SPANTREE-2-${w === 'ROOT_Inc' ? 'ROOTGUARD' : 'LOOPGUARD'}_UNBLOCK: ${w === 'ROOT_Inc' ? 'Root' : 'Loop'} guard unblocking port ${k.split('|')[0]} on ${k.split('|')[1]}.`);
+  // PVST simulation of an MST switch
+  const sim = (st: DerivedState) => st.warnings.filter((w) => w.startsWith(`%SPANTREE-2-PVSTSIM_FAIL: ${d.name}: `)).map((w) => w.replace(`${d.name}: `, ''));
+  const old = sim(before);
+  for (const w of sim(now)) if (!old.includes(w)) say(w);
   // EtherChannel members
   for (const i of d.interfaces) {
     if (!i.channelGroup) continue;
@@ -343,11 +371,9 @@ function debugState(topo: Topology, d: Device, before: DerivedState, now: Derive
     if (i.encap === 'ppp') pppDebug(topo, d, i, before, now, say);
   }
   if (isSwitchType(d.type) && debugging(d, 'spanning-tree events'))
-    for (const [v, m] of now.stp) {
-      const a = before.stp.get(v)?.bridges.get(d.id);
-      const b = m.bridges.get(d.id);
-      if (!b) continue;
-      const w = `VLAN${String(v).padStart(4, '0')}`;
+    for (const { id, name: w, info } of stpGroups(now, d)) {
+      const a = (w.startsWith('MST') ? before.mst : before.stp).get(id)?.bridges.get(d.id);
+      const b = info.bridges.get(d.id)!;
       if (a && a.rootDev !== b.rootDev && b.rootDev === d.id) say('spanning-tree events', [`STP: ${w} we are the spanning tree root`]);
       else if (a && (a.rootDev !== b.rootDev || a.rootPort !== b.rootPort) && b.rootPort) say('spanning-tree events', [`STP: ${w} new root port ${shortIfName(b.rootPort)}, cost ${b.rootCost}`]);
       for (const p of b.ports) {

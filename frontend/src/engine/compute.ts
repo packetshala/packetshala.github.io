@@ -2,8 +2,10 @@
 // link/interface status, DTP trunk negotiation, EtherChannel bundling,
 // per-VLAN spanning tree, OSPF adjacencies + SPF, and routing tables.
 // Results are cached per topology revision.
+import { computeStp, portfastOn } from './stp';
+import { syncTimeRanges } from './timerange';
 import { isConsoleCable } from './cables';
-import type { Device, FhrpGroup, Iface, Link, OspfProcess, SwMode, Topology } from './types';
+import type { Device, FhrpGroup, Iface, Link, OspfProcess, StaticRoute, SwMode, Topology } from './types';
 import { computeRouting } from './routing';
 import { syncVtp } from './vtp';
 import type { BgpDev } from './bgp';
@@ -17,8 +19,9 @@ import type { RipDev } from './rip';
 import { serialProtoProblem } from './ppp';
 import { linkPhy, unpowered, type LinkPhy, type PhyPort } from './phy';
 import { stpClock, topologyChange } from './stptime';
-import { canWait, markStarted } from './elect';
+import { markStarted } from './elect';
 import { netTime } from './time';
+import { electFhrp } from './fhrp';
 
 export interface IfStatus {
   admin: boolean;
@@ -46,14 +49,15 @@ export interface ChannelInfo {
 }
 export interface StpPortInfo {
   port: string;
-  role: 'Root' | 'Desg' | 'Altn' | 'Back';
+  role: 'Root' | 'Desg' | 'Altn' | 'Back' | 'Mstr';
   state: 'FWD' | 'BLK' | 'LIS' | 'LRN';
   cost: number;
   prio: number;
   num: number;
   edge: boolean;
   inconsistent?: boolean;
-  why?: 'PVID_Inc' | 'ROOT_Inc' | 'LOOP_Inc'; // reason of the inconsistent state
+  why?: 'PVID_Inc' | 'ROOT_Inc' | 'LOOP_Inc' | 'PVST_Inc'; // reason of the inconsistent state
+  bound?: 'PVST' | 'RSTP'; // MST: the switch at the other end is not in the region
 }
 export interface StpBridge {
   dev: string;
@@ -63,6 +67,9 @@ export interface StpBridge {
   rootPort?: string;
   rootDev: string;
   ports: StpPortInfo[];
+  region?: string; // MST0: the regional root
+  inner?: number; // MST0: cost inside the region
+  hops?: number; // MST: remaining hops
 }
 export interface StpVlan {
   vlan: number;
@@ -162,6 +169,7 @@ export interface DerivedState {
   channels: Map<string, ChannelInfo>;
   vlansActive: Map<string, Set<number>>;
   stp: Map<number, StpVlan>;
+  mst: Map<number, StpVlan>; // instances of the switches in the mode MST
   blocked: Set<string>;
   inconsistent: Set<string>;
   routes: Map<string, Route[]>;
@@ -170,6 +178,8 @@ export interface DerivedState {
   ospfDb?: { sum: Map<number, { prefix: string; mask: string; adv: string; cost: number }[]>; asbr: Map<number, { id: string; adv: string; cost: number }[]>; ext: OspfExtLsa[]; nssa: Map<number, OspfExtLsa[]> };
   bgp?: Map<string, BgpDev>;
   tunnels: Map<string, TunnelInfo>; // key dev|iface
+  vrfRoutes: Map<string, Route[]>; // dev|VRF
+  sla: Map<string, boolean>; // dev|N: results of "ip sla" in a network without time
   ike: Map<string, IkeResult>; // result of the IPsec negotiation per crypto map entry
   segs: Map<string, { device: string; iface: string }[]>; // layer-3 neighbours of an interface (cache)
   eigrp?: Map<string, EigrpDev>;
@@ -185,7 +195,11 @@ export interface HsrpInfo {
   vip: string;
   priority: number;
   state: 'Active' | 'Standby' | 'Listen' | 'Init'; // VRRP master = Active, VRRP backup = Standby / Listen
-  proto: 'hsrp' | 'vrrp';
+  proto: 'hsrp' | 'vrrp' | 'glbp';
+  v6?: boolean; // HSRP for IPv6
+  /** GLBP: the virtual MAC addresses, and the device that forwards for each of them (home = MAC address of the first owner) */
+  fwd?: { n: number; mac: string; home: string; dev: string; ip?: string; weight: number; offer: boolean }[];
+  members?: { mac: string; ip: string; dev: string }[];
   base: number; // configured priority, before tracking lowers it
   activePrio?: number;
   standbyPrio?: number;
@@ -286,23 +300,11 @@ function wirelessLinks(topo: Topology): Link[] {
   return out;
 }
 
-function portCost(bwKbps: number): number {
-  if (bwKbps >= 10000000) return 2;
-  if (bwKbps >= 1000000) return 4;
-  if (bwKbps >= 100000) return 19;
-  return 100;
-}
-
 export function ospfCost(i: Iface, proc?: OspfProcess): number {
   if (i.ospfCost) return i.ospfCost;
   if (i.kind === 'loopback') return 1;
   const ref = (proc?.refBw || 100) * 1000;
   return Math.max(1, Math.floor(ref / i.bandwidth));
-}
-
-function cmpBid(a: { prio: number; mac: string }, b: { prio: number; mac: string }) {
-  if (a.prio !== b.prio) return a.prio - b.prio;
-  return a.mac < b.mac ? -1 : a.mac > b.mac ? 1 : 0;
 }
 
 export function deviceRoutes(d: Device): boolean {
@@ -316,119 +318,35 @@ export function deviceRoutes(d: Device): boolean {
 // ---------------------------------------------------------------------------
 /** is the object / interface followed by "track" down? */
 export function trackIsDown(d: Device, st: DerivedState, t: { obj?: number; iface?: string }): boolean {
-  let ifn = t.iface;
-  let what: 'line-protocol' | 'ip routing' = 'line-protocol';
-  if (t.obj !== undefined) {
-    const o = d.ios?.tracks?.find((x) => x.id === t.obj);
-    if (!o) return false;
-    ifn = o.iface;
-    what = o.what;
-  }
-  const i = ifn ? findIface(d, ifn) : undefined;
-  if (!i) return true;
-  return !st.up.get(key(d.id, i.name))?.proto || (what === 'ip routing' && !i.ip);
+  if (t.obj !== undefined) return objectIsDown(d, st, t.obj, 0);
+  const i = t.iface ? findIface(d, t.iface) : undefined;
+  return !i || !st.up.get(key(d.id, i.name))?.proto;
 }
-
-/** priority after object tracking */
-export function fhrpPriority(d: Device, st: DerivedState, g: FhrpGroup): number {
-  let p = g.priority;
-  for (const t of g.track || []) if (trackIsDown(d, st, t)) p -= t.dec;
-  return Math.max(0, p);
-}
-
-export function fhrpMac(proto: 'hsrp' | 'vrrp', group: number, version: 1 | 2): string {
-  if (proto === 'vrrp') return `0000.5e00.01${group.toString(16).padStart(2, '0')}`;
-  return version === 2 ? `0000.0c9f.f${group.toString(16).padStart(3, '0')}` : `0000.0c07.ac${group.toString(16).padStart(2, '0')}`;
-}
-
-type FhrpMem = NonNullable<Device['runtime']['fhrp']>;
-/** the router with this address says goodbye (interface shut down, group or address removed), it is not just silent */
-function saysGoodbye(topo: Topology, ip: string, proto: 'hsrp' | 'vrrp', group: number): boolean {
-  for (const d of Object.values(topo.devices))
-    for (const i of d.interfaces) if (i.ip === ip) return !!i.shutdown || !(proto === 'hsrp' ? i.standby : i.vrrp)?.some((g) => g.group === group && g.ip);
-  return true;
-}
-
-function electFhrp(topo: Topology, st: DerivedState) {
-  const memory = new Map<string, FhrpMem>();
-  const now = netTime(topo);
-  for (const d of Object.values(topo.devices)) {
-    for (const i of d.interfaces) {
-      if (!(i.standby?.length || i.vrrp?.length) || !i.ip || !st.up.get(key(d.id, i.name))?.proto) continue;
-      const fl = l2Flood(topo, st, d.id, i.name, { srcMac: i.mac, kind: 'bcast' });
-      const list: HsrpInfo[] = [];
-      for (const proto of ['hsrp', 'vrrp'] as const) {
-        for (const g of (proto === 'hsrp' ? i.standby : i.vrrp) || []) {
-          if (!g.ip) continue;
-          // a VRRP router that owns the virtual address always has priority 255
-          const own = (ip: string, x: FhrpGroup) => proto === 'vrrp' && ip === x.ip;
-          const remembers = (x: Device, ifn: string) => x.runtime.fhrp?.[`${ifn}|${proto}|${g.group}`];
-          const me = { dev: d.id, ip: i.ip, base: own(i.ip, g) ? 255 : g.priority, prio: own(i.ip, g) ? 255 : fhrpPriority(d, st, g), pre: g.preempt, mem: remembers(d, i.name) };
-          const members = [me];
-          for (const e of fl.endpoints) {
-            const pd = topo.devices[e.device];
-            const pi = findIface(pd, e.iface);
-            const pg = (proto === 'hsrp' ? pi?.standby : pi?.vrrp)?.find((x) => x.group === g.group && x.ip === g.ip);
-            if (!pi?.ip || !pg || (pg.auth ?? '') !== (g.auth ?? '') || (proto === 'hsrp' && (pi.standbyVersion ?? 1) !== (i.standbyVersion ?? 1))) continue;
-            members.push({ dev: pd.id, ip: pi.ip, base: own(pi.ip, pg) ? 255 : pg.priority, prio: own(pi.ip, pg) ? 255 : fhrpPriority(pd, st, pg), pre: pg.preempt, mem: remembers(pd, pi.name) });
-          }
-          const by = (f: 'prio' | 'base') => [...members].sort((a, b) => b[f] - a[f] || ipToInt(b.ip) - ipToInt(a.ip));
-          // The router with the best configured priority became active first. When tracking lowers
-          // its priority, another router takes over only if that router may preempt.
-          const best = by('prio')[0];
-          const first = by('base')[0];
-          let active: typeof me | undefined = best !== first && !best.pre ? first : best;
-          // The active router stays active until it fails or a better one with "preempt" comes.
-          const cur = by('prio').find((m) => m.mem?.s === 'Active');
-          let silent: { ip: string; until: number } | undefined;
-          if (cur) active = best !== cur && best.pre ? best : cur;
-          else {
-            const lost = members.find((m) => m.mem?.act)?.mem;
-            if (lost) {
-              // the others wait for the hold time before the standby router takes over
-              const until = lost.until ?? now + (proto === 'hsrp' ? (g.timers?.[1] ?? 10) : 3 * (g.timers?.[0] ?? 1) + (256 - me.prio) / 256) * 1000;
-              const next = members.find((m) => m.mem?.s === 'Standby') ?? best;
-              if (canWait(topo) && now < until && !saysGoodbye(topo, lost.act!, proto, g.group)) {
-                silent = { ip: lost.act!, until };
-                active = undefined;
-              } else active = best !== next && best.pre ? best : next;
-            }
-          }
-          const rest = by('prio').filter((m) => m !== active);
-          const standby = silent ? members.find((m) => m.mem?.s === 'Standby') : rest[0];
-          const state = me === active ? 'Active' : me === standby ? 'Standby' : 'Listen';
-          list.push({
-            group: g.group,
-            vip: g.ip,
-            priority: me.prio,
-            state,
-            activeIp: active?.ip ?? silent?.ip,
-            standbyIp: standby?.ip,
-            vmac: fhrpMac(proto, g.group, i.standbyVersion ?? 1),
-            proto,
-            base: me.base,
-            activePrio: active?.prio,
-            standbyPrio: standby?.prio,
-            ...(silent ? { silent: silent.until } : {}),
-          });
-          if (!memory.has(d.id)) memory.set(d.id, {});
-          memory.get(d.id)![`${i.name}|${proto}|${g.group}`] = { s: state, act: active?.ip ?? silent?.ip, ...(silent ? { until: silent.until } : {}) };
-        }
-      }
-      st.hsrp.set(key(d.id, i.name), list);
-    }
-  }
-  if (!topo.live) return;
-  for (const d of Object.values(topo.devices)) {
-    const m = memory.get(d.id);
-    if (m) d.runtime.fhrp = m;
-    else delete d.runtime.fhrp;
+function objectIsDown(d: Device, st: DerivedState, id: number, depth: number): boolean {
+  const o = d.ios?.tracks?.find((x) => x.id === id);
+  if (!o || depth > 5) return false;
+  const i = o.iface ? findIface(d, o.iface) : undefined;
+  const part = (x: { id: number; not?: boolean }) => objectIsDown(d, st, x.id, depth + 1) !== !!x.not;
+  switch (o.what) {
+    // "ip sla": the last answer of the probe; a probe that has never run is down
+    case 'reachability':
+    case 'state':
+      return (st.sla.has(`${d.id}|${o.sla}`) ? st.sla.get(`${d.id}|${o.sla}`) : d.runtime.sla?.[o.sla!]?.ok) !== true;
+    case 'route':
+      return !(st.routes.get(d.id) || []).some((r) => r.prefix === o.prefix && r.mask === o.mask && r.code !== 'L');
+    case 'and':
+      return (o.objs ?? []).some(part);
+    case 'or':
+      return (o.objs ?? []).every(part);
+    default:
+      return !i || !st.up.get(key(d.id, i.name))?.proto || (o.what === 'ip routing' && !i.ip);
   }
 }
 
 // ---------------------------------------------------------------------------
 export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) if (d.type === 'wrouter') syncWRouter(d);
+  syncTimeRanges(topo);
 
   const st: DerivedState = {
     rev: topo.rev,
@@ -441,12 +359,15 @@ export function computeState(topo: Topology): DerivedState {
     channels: new Map(),
     vlansActive: new Map(),
     stp: new Map(),
+    mst: new Map(),
     blocked: new Set(),
     inconsistent: new Set(),
     routes: new Map(),
     ospf: new Map(),
     tunnels: new Map(),
     ike: new Map(),
+    sla: new Map(),
+    vrfRoutes: new Map(),
     segs: new Map(),
     hsrp: new Map(),
     phy: new Map(),
@@ -721,6 +642,7 @@ export function computeState(topo: Topology): DerivedState {
 
   // ---- routing protocols, redistribution and tunnels
   computeRouting(topo, st);
+  for (const d of Object.values(topo.devices)) if (deviceRoutes(d)) for (const v of d.ios?.vrfs ?? []) st.vrfRoutes.set(`${d.id}|${v.name}`, buildBaseRoutes(d, st, null, v.name));
 
   // ---- warnings: duplicate IPs
   const seen = new Map<string, string>();
@@ -737,237 +659,17 @@ export function computeState(topo: Topology): DerivedState {
   return st;
 }
 
-/** PortFast works on this port: set on the port, or by "spanning-tree portfast default" on an access port */
-export function portfastOn(d: Device, i: Iface | undefined, trunk: boolean): boolean {
-  if (!i) return false;
-  if (trunk) return !!i.portfastTrunk;
-  return !!i.portfast || !!i.portfastTrunk || (!i.noPortfast && !!d.ios?.extraLines.includes('spanning-tree portfast default'));
-}
 /** BPDU guard of a port: its own setting, or "spanning-tree portfast bpduguard default" on a PortFast port */
 export function bpduguardOn(d: Device, i: Iface): boolean {
   if (i.bpduguard) return true;
   return !i.noBpduguard && !!d.ios?.extraLines.includes('spanning-tree portfast bpduguard default') && portfastOn(d, i, i.swMode === 'trunk');
 }
 
-function computeStp(topo: Topology, st: DerivedState) {
-  const bridges = Object.values(topo.devices).filter((d) => isSwitchType(d.type));
-  const clock = stpClock(topo);
-  if (!bridges.length) return void clock?.end();
-  const allVlans = new Set<number>();
-  for (const b of bridges) for (const v of st.vlansActive.get(b.id) || []) allVlans.add(v);
-  const baseMac = (d: Device) => d.interfaces.find((i) => i.kind === 'vlan')?.mac || d.interfaces[0].mac;
-  const portNum = (d: Device, port: string) => {
-    if (port.startsWith('Port-channel')) return 64 + Number(port.replace('Port-channel', ''));
-    return d.interfaces.findIndex((i) => i.name === port) + 1;
-  };
-  const physOf = (d: Device, port: string) => {
-    const ch = st.channels.get(key(d.id, port));
-    if (ch) return ch.bundled.find((m) => st.up.get(key(d.id, m))?.line);
-    return port;
-  };
-  const costOf = (d: Device, port: string, v: number) => {
-    const i = findIface(d, port);
-    const own = i?.stpVlan?.[v]?.cost ?? i?.stpCost;
-    if (own) return own;
-    const ch = st.channels.get(key(d.id, port));
-    if (ch) {
-      const bw = ch.bundled.reduce((s, m) => s + (findIface(d, m)?.bandwidth || 0), 0);
-      return bw >= 2000000 ? 3 : bw >= 200000 ? 12 : 19;
-    }
-    return portCost(i?.bandwidth || 100000);
-  };
-  const prioOf = (d: Device, port: string, v: number) => {
-    const i = findIface(d, port);
-    return i?.stpVlan?.[v]?.prio ?? i?.stpPortPriority ?? 128;
-  };
-  /** port identifier: priority first, then the number */
-  const pidOf = (d: Device, port: string, v: number) => prioOf(d, port, v) * 1000 + portNum(d, port);
-  const untaggedVlan = (d: Device, port: string): number | undefined => {
-    const o = st.oper.get(key(d.id, port));
-    if (!o) return undefined;
-    return o.mode === 'access' ? o.access : o.native;
-  };
-
-  // PVID / native VLAN inconsistency detection (per link, once)
-  const linkPeers = new Map<string, { b: Device; bp: string }[]>(); // switches on the same cable, or behind the same hub
-  const cfgOf = (d: Device, port: string) => findIface(d, port);
-  for (const d of bridges) {
-    for (const port of st.l2Ports.get(d.id) || []) {
-      const phys = physOf(d, port);
-      if (!phys || !st.up.get(key(d.id, phys))?.line) continue;
-      const peers: { b: Device; bp: string }[] = [];
-      let p: ReturnType<typeof farEnds>[number] | undefined;
-      for (const x of farEnds(topo, st, d.id, phys)) {
-        if (!isSwitchType(x.dev.type) || !x.iface.switchport || !st.up.get(key(x.dev.id, x.iface.name))?.line) continue;
-        peers.push({ b: x.dev, bp: st.bundle.get(key(x.dev.id, x.iface.name)) || x.iface.name });
-        if (x.direct) p = x;
-      }
-      linkPeers.set(key(d.id, port), peers);
-      if (!p) continue;
-      const pport = peers[0].bp;
-      const ua = untaggedVlan(d, port);
-      const ub = untaggedVlan(p.dev, pport);
-      if (ua !== undefined && ub !== undefined && ua !== ub) {
-        st.inconsistent.add(`${d.id}|${port}|${ua}`);
-        st.inconsistent.add(`${d.id}|${port}|${ub}`);
-        const msg = `%SPANTREE-2-RECV_PVID_ERR / %CDP-4-NATIVE_VLAN_MISMATCH: ${d.name} ${port} (VLAN ${ua}) <-> ${p.dev.name} ${pport} (VLAN ${ub})`;
-        if (!st.warnings.includes(msg) && !st.warnings.some((w) => w.includes(`${p.dev.name} ${pport} (VLAN ${ub}) <-> ${d.name}`)))
-          st.warnings.push(msg);
-      }
-    }
-  }
-
-  // "spanning-tree guard": ports that are blocked because of the BPDUs they get (or miss)
-  const guard = new Map<string, 'ROOT_Inc' | 'LOOP_Inc'>();
-  for (const v of [...allVlans].sort((a, b) => a - b)) {
-    const inV = bridges.filter((b) => st.vlansActive.get(b.id)?.has(v));
-    const info = new Map<string, { prio: number; mac: string; ports: string[] }>();
-    for (const b of inV) {
-      const prio = (b.ios?.stpPriority[v] ?? 32768) + v;
-      const ports = (st.l2Ports.get(b.id) || []).filter((p) => {
-        const phys = physOf(b, p);
-        return phys && st.up.get(key(b.id, phys))?.line && carry(st, b.id, p, v) !== undefined;
-      });
-      info.set(b.id, { prio, mac: baseMac(b), ports });
-    }
-    type Edge = { x: string; px: string; y: string; py: string };
-    let edges: Edge[] = [];
-    for (const b of inV) {
-      for (const p of info.get(b.id)!.ports) {
-        for (const lp of linkPeers.get(key(b.id, p)) || []) {
-        if (!info.get(lp.b.id)?.ports.includes(lp.bp)) continue;
-        if (st.inconsistent.has(`${b.id}|${p}|${v}`)) continue;
-        if (carry(st, b.id, p, v) !== carry(st, lp.b.id, lp.bp, v)) continue;
-        // BPDU filter: no BPDUs pass this link, so both ends think that no switch is there
-        const mine = cfgOf(b, p);
-        const theirs = cfgOf(lp.b, lp.bp);
-        if (mine?.bpdufilter || theirs?.bpdufilter) {
-          if (mine?.stpGuard === 'loop' && !mine.bpdufilter) guard.set(`${b.id}|${p}|${v}`, 'LOOP_Inc');
-          continue;
-        }
-        edges.push({ x: b.id, px: p, y: lp.b.id, py: lp.bp });
-        }
-      }
-    }
-    // components + root election
-    const rootCost = new Map<string, number>();
-    const rootPort = new Map<string, string>();
-    const rootOf = new Map<string, string>();
-    const sorted = [...inV].sort((a, b) => cmpBid(info.get(a.id)!, info.get(b.id)!));
-    const elect = () => {
-    rootCost.clear();
-    rootPort.clear();
-    rootOf.clear();
-    for (const r of sorted) {
-      if (rootOf.has(r.id)) continue;
-      // BFS component
-      const comp = [r.id];
-      rootOf.set(r.id, r.id);
-      for (let i = 0; i < comp.length; i++) {
-        for (const e of edges) {
-          if (e.x === comp[i] && !rootOf.has(e.y)) {
-            rootOf.set(e.y, r.id);
-            comp.push(e.y);
-          }
-        }
-      }
-      rootCost.set(r.id, 0);
-      for (let iter = 0; iter < comp.length + 1; iter++) {
-        let changed = false;
-        for (const x of comp) {
-          if (x === r.id) continue;
-          let best: { c: number; bid: { prio: number; mac: string }; pid: number; myPid: number; port: string } | null = null;
-          for (const e of edges) {
-            if (e.x !== x) continue;
-            const yc = rootCost.get(e.y);
-            if (yc === undefined) continue;
-            const xd = topo.devices[x];
-            const cand = {
-              c: yc + costOf(xd, e.px, v),
-              bid: info.get(e.y)!,
-              pid: pidOf(topo.devices[e.y], e.py, v),
-              myPid: pidOf(xd, e.px, v),
-              port: e.px,
-            };
-            if (
-              !best ||
-              cand.c < best.c ||
-              (cand.c === best.c && (cmpBid(cand.bid, best.bid) < 0 || (cmpBid(cand.bid, best.bid) === 0 && (cand.pid < best.pid || (cand.pid === best.pid && cand.myPid < best.myPid)))))
-            )
-              best = cand;
-          }
-          if (best && (rootCost.get(x) !== best.c || rootPort.get(x) !== best.port)) {
-            rootCost.set(x, best.c);
-            rootPort.set(x, best.port);
-            changed = true;
-          }
-        }
-        if (!changed) break;
-      }
-    }
-    };
-    elect();
-    // root guard: a port that would get a better BPDU than the own one must stay a designated port
-    for (let n = 0; n < inV.length * 2; n++) {
-      // the port next to the unwanted root acts first; after that the other ports do not see its BPDUs any more
-      const bad = edges.filter((e) => cfgOf(topo.devices[e.x], e.px)?.stpGuard === 'root' && !isDesignated(e)).sort((a, b) => (rootCost.get(a.y) ?? 0) - (rootCost.get(b.y) ?? 0))[0];
-      if (!bad) break;
-      guard.set(`${bad.x}|${bad.px}|${v}`, 'ROOT_Inc');
-      edges = edges.filter((e) => !(e.x === bad.x && e.px === bad.px) && !(e.y === bad.x && e.py === bad.px));
-      elect();
-    }
-    function isDesignated(e: Edge): boolean {
-      if (rootPort.get(e.x) === e.px) return false;
-      const a = { c: rootCost.get(e.x) ?? 0, bid: info.get(e.x)!, pid: pidOf(topo.devices[e.x], e.px, v) };
-      const b = { c: rootCost.get(e.y) ?? 0, bid: info.get(e.y)!, pid: pidOf(topo.devices[e.y], e.py, v) };
-      return a.c < b.c || (a.c === b.c && (cmpBid(a.bid, b.bid) < 0 || (cmpBid(a.bid, b.bid) === 0 && a.pid < b.pid)));
-    }
-    const vlanInfo: StpVlan = { vlan: v, bridges: new Map() };
-    for (const b of inV) {
-      const bi = info.get(b.id)!;
-      const ports: StpPortInfo[] = [];
-      for (const p of bi.ports) {
-        const ifc = findIface(b, p);
-        const mine = edges.filter((x) => x.x === b.id && x.px === p);
-        const lost = mine.filter((e) => !isDesignated(e));
-        const g = guard.get(`${b.id}|${p}|${v}`);
-        if (g) {
-          st.blocked.add(`${b.id}|${p}|${v}`);
-          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge: false, inconsistent: true, why: g });
-          st.warnings.push(g === 'ROOT_Inc' ? `%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.` : `%SPANTREE-2-LOOPGUARD_BLOCK: Loop guard blocking port ${b.name} ${p} on VLAN${String(v).padStart(4, '0')}.`);
-          continue;
-        }
-        const role: StpPortInfo['role'] = rootPort.get(b.id) === p ? 'Root' : !lost.length ? 'Desg' : lost.every((e) => e.y === b.id) ? 'Back' : 'Altn';
-        const fwd = role !== 'Altn' && role !== 'Back';
-        const edge = portfastOn(b, ifc, st.oper.get(key(b.id, p))?.mode === 'trunk') && !mine.length;
-        let state: StpPortInfo['state'] = fwd ? 'FWD' : 'BLK';
-        if (clock) {
-          // two rapid switches on one cable agree at once; "uplinkfast" lets the next root port forward at once
-          const rapid = b.ios?.stpMode === 'rapid-pvst' && mine.every((e) => topo.devices[e.y].ios?.stpMode === 'rapid-pvst');
-          const now = (rapid && mine.length === 1) || (role === 'Root' && !!b.ios?.extraLines.includes('spanning-tree uplinkfast'));
-          state = clock.state(`${b.id}|${p}|${v}`, fwd, { edge, now, rapid, delay: (topo.devices[rootOf.get(b.id) ?? b.id].ios?.stpTimers?.[v]?.fwd ?? 15) * 1000 });
-        }
-        if (state !== 'FWD') st.blocked.add(`${b.id}|${p}|${v}`);
-        ports.push({ port: p, role, state, cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge });
-      }
-      // inconsistent ports (shown as blocked)
-      for (const p of st.l2Ports.get(b.id) || []) {
-        if (st.inconsistent.has(`${b.id}|${p}|${v}`)) {
-          ports.push({ port: p, role: 'Desg', state: 'BLK', cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge: false, inconsistent: true, why: 'PVID_Inc' });
-        }
-      }
-      vlanInfo.bridges.set(b.id, { dev: b.id, prio: bi.prio, mac: bi.mac, rootCost: rootCost.get(b.id) ?? 0, rootPort: rootPort.get(b.id), rootDev: rootOf.get(b.id) || b.id, ports });
-    }
-    st.stp.set(v, vlanInfo);
-  }
-  for (const k of clock?.end() ?? []) topologyChange(topo, st, k);
-}
-
 // ---------------------------------------------------------------------------
-function connectedRoutes(d: Device, st: DerivedState): Route[] {
+function connectedRoutes(d: Device, st: DerivedState, vrf?: string): Route[] {
   const out: Route[] = [];
   for (const i of d.interfaces) {
-    if (!i.ip || !i.mask) continue;
+    if (!i.ip || !i.mask || i.vrf !== vrf) continue;
     if (!st.up.get(key(d.id, i.name))?.proto) continue;
     if (!isL3Iface(d, i)) continue;
     for (const x of addrsOf(i)) {
@@ -993,12 +695,16 @@ export function lpm(routes: Route[], ip: string, exclude?: Route): Route | undef
   return best;
 }
 
-export function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null): Route[] {
+/** connected and static routes, and the routes of the routing protocols; vrf: the table of a VRF */
+export function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | null, vrf?: string): Route[] {
   const ios = d.ios;
-  const base = connectedRoutes(d, st);
+  const base = connectedRoutes(d, st, vrf);
   const pool: Route[] = [...base, ...(ospf || [])];
   const statics: Route[] = [];
-  for (const s of ios?.staticRoutes || []) {
+  // "ip nat outside source static ... add-route": the way to the outside local address
+  const natRoutes: StaticRoute[] = (ios?.nat.outStatics ?? []).filter((x) => x.route).map((x) => ({ prefix: x.local, mask: '255.255.255.255', nextHop: x.global, ad: 1 }));
+  for (const s of [...(ios?.staticRoutes || []), ...natRoutes]) {
+    if (s.vrf !== vrf) continue;
     let ok = false;
     const nh: RouteNH = {};
     // "track N": the route is used only while the tracked object is up

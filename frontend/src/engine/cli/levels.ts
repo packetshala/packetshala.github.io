@@ -5,7 +5,7 @@
 import type { Device, ParserView, PrivRule } from '../types';
 import type { Cmd, Mode } from './ios';
 
-const KEY: Partial<Record<Mode, string>> = { user: 'exec', priv: 'exec', config: 'configure', if: 'interface', subif: 'interface', ifrange: 'interface', line: 'line', router: 'router', router6: 'router', eigrp: 'router', rip: 'router', bgp: 'router' };
+const KEY: Partial<Record<Mode, string>> = { user: 'exec', priv: 'exec', config: 'configure', if: 'interface', subif: 'interface', ifrange: 'interface', line: 'line', router: 'router', router6: 'router', eigrp6: 'router', rip6: 'router', eigrp: 'router', rip: 'router', bgp: 'router' };
 export const modeKey = (m: Mode): string => KEY[m] ?? 'configure';
 const FREE = new Set(['exit', 'logout', 'quit', 'enable', 'disable', 'help', 'end']);
 /** these words alone say too little: "privilege exec level 5 show" opens only commands without a level of their own */

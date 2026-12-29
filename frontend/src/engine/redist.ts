@@ -1,7 +1,7 @@
 // Redistribution between routing protocols: which routes of the routing table a
 // "redistribute" line takes, with which seed metric, and the filters used for it
 // (route-map with ACL, prefix-list or tag).
-import type { Device, EigrpSeed, PrefixListEntry, Redist, RouteSource, Topology } from './types';
+import type { Device, DistList, EigrpSeed, PrefixListEntry, Redist, RouteSource, Topology } from './types';
 import type { DerivedState, Route } from './compute';
 import { eigrpDelay } from './eigrp';
 import { findIface } from './devices';
@@ -37,6 +37,17 @@ export function prefixListPermits(list: PrefixListEntry[] | undefined, prefix: s
     return e.action === 'permit';
   }
   return false;
+}
+
+/** "distribute-list ACL in|out [IF]", "distribute-list prefix NAME in|out": may this route pass? */
+export function distAllows(d: Device, list: DistList[] | undefined, dir: 'in' | 'out', iface: string | undefined, prefix: string, mask: string): boolean {
+  for (const x of list ?? []) {
+    if (x.dir !== dir || (x.iface && x.iface !== iface)) continue;
+    if (x.prefix) {
+      if (!prefixListPermits(d.ios?.prefixLists?.[x.prefix], prefix, mask)) return false;
+    } else if (!evalAcl(d.ios!.acls, x.acl, { src: prefix, dst: mask, proto: 'icmp', ttl: 1 }, false).permit) return false;
+  }
+  return true;
 }
 
 export interface MapResult {

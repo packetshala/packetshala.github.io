@@ -1,4 +1,20 @@
-**What is new in 2.7.0: you see every packet of the network**
+**What is new in 2.8.0: routing with IPv6, backup ways, and much more**
+
+- **All routing protocols for IPv6:** RIPng, EIGRP for IPv6, and OSPFv3 with stub areas, NSSA, virtual links, summaries, and redistribution between all of them. The routers show the same tables as with IPv4.
+- **IPv6 from the provider:** a router gets a prefix with DHCPv6 (prefix delegation), names it (`ipv6 general-prefix`) and numbers its own networks with it. An interface can also get its address with `ipv6 address dhcp`.
+- **IPv6 through IPv4 networks:** tunnels by hand, 6to4 and ISATAP, and GRE with IPv6 inside. Packets that are too big bring back "packet too big", and the sender remembers the path MTU.
+- **NAT between IPv6 and IPv4** (NAT-PT), and `ip nat outside source` for two networks with the same addresses.
+- **Gateways:** GLBP with several forwarders and three ways of load balancing, HSRP version 2 and HSRP for IPv6.
+- **A backup internet line that works:** `ip sla` asks again and again whether an address answers, `track` follows the probe (or a route, or a list of objects), and the static route changes to the second provider although the cable of the first one is still up.
+- **Policy based routing:** a route-map decides about the way of a packet: web traffic over one line, everything else over the other.
+- **VRF:** several routing tables on one router. Two customers can use the same addresses.
+- **MST:** one spanning tree for a group of VLANs, with regions, instances and the border to PVST switches. The spanning tree calculation was written again for this.
+- **Safer routing:** EIGRP and RIP with key chains (also MD5), and `distribute-list` to keep routes out of the updates.
+- **`time-range`:** lines of an access list that count only at some times of the day. The clock of the router decides.
+- **54 new commands** in the Command Reference (now 419), and more than 2400 command forms in the command line.
+- **Honest limits:** in a VRF there are connected and static routes only; OSPF, EIGRP, RIP and BGP run in the global table. QoS, NetFlow and SNMP come in the next version.
+
+**Also in 2.7.0: you see every packet of the network**
 
 - **Simulation mode** (button next to the clock, or Shift+S): the time stands still and goes on from packet to packet. The new tab **Whole network** lists everything that the devices send by themselves, with the time: BPDUs of spanning tree, CDP, LLDP, DTP, VTP, LACP, PAgP, OSPF and EIGRP hellos, RIP updates, BGP and serial keepalives, HSRP, VRRP, router advertisements, NTP. Packets that are sent at the same moment move at the same time. A filter hides what you do not need.
 - **How routers become neighbours:** the test *Router neighbours* shows OSPF from INIT to FULL (hello, database description, request, update, acknowledgment), EIGRP and BGP, or the reason why they do not find each other.

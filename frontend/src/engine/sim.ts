@@ -13,6 +13,10 @@ import { netTime } from './time';
 import { classfulMask } from './rip';
 import { countSa, cryptoMatch, mustBeEncrypted, negotiate, negotiateTunnel } from './ipsec';
 import { tunnelFor } from './tunnel';
+import { natptOwns, toV6 } from './natpt';
+import { glbpPick } from './fhrp';
+import { policyFor } from './pbr';
+import { sendPacket6 } from './sim6';
 import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, sayer, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
 
 export { describeL2, pduOf, protoLabel, step, type SimCtx } from './steps';
@@ -67,9 +71,10 @@ function countFrames(ctx: SimCtx, path: L2Hop[]) {
 }
 
 /** all IPs owned by a device (up interfaces) */
-export function ownedIps(d: Device, st: DerivedState): string[] {
-  const ips = l3Ifaces(d, st).flatMap((i) => addrsOf(i).map((x) => x.ip));
-  for (const i of l3Ifaces(d, st)) for (const h of st.hsrp.get(key(d.id, i.name)) || []) if (h.state === 'Active') ips.push(h.vip);
+export function ownedIps(d: Device, st: DerivedState, vrf?: string): string[] {
+  const ifs = l3Ifaces(d, st).filter((i) => vrf === undefined || (i.vrf ?? '') === vrf);
+  const ips = ifs.flatMap((i) => addrsOf(i).map((x) => x.ip));
+  for (const i of ifs) for (const h of st.hsrp.get(key(d.id, i.name)) || []) if (h.state === 'Active' || h.fwd?.some((f) => f.dev === d.id)) ips.push(h.vip);
   if (d.type === 'internet') for (const h of d.publicHosts || []) ips.push(h.ip);
   return ips;
 }
@@ -95,7 +100,10 @@ interface Egress {
 }
 
 /** routing decision on a device */
-function routeLookup(ctx: SimCtx, d: Device, dst: string): Egress | { error: string; icmp?: boolean } {
+/** the routing table that counts for a packet: of the device, or of a VRF */
+const ribOf = (st: DerivedState, d: Device, vrf: string | undefined) => (vrf ? st.vrfRoutes.get(`${d.id}|${vrf}`) : st.routes.get(d.id)) || [];
+
+function routeLookup(ctx: SimCtx, d: Device, dst: string, vrf?: string): Egress | { error: string; icmp?: boolean } {
   const st = ctx.st;
   if (isHostType(d.type) || d.type === 'switch' || (d.type === 'l3switch' && !deviceRoutes(d))) {
     // host behaviour: own subnet or default gateway
@@ -118,8 +126,9 @@ function routeLookup(ctx: SimCtx, d: Device, dst: string): Egress | { error: str
     if (li) return { iface: findIface(d, li.iface)!, nextHop: li.prevHop };
     return { error: `Internet: no route to ${dst}`, icmp: true };
   }
-  const routes = st.routes.get(d.id) || [];
+  const routes = ribOf(st, d, vrf);
   const r = lpm(routes, dst);
+  if (!r && vrf) return { error: `${d.name}: no route to ${dst} in the routing table of the VRF ${vrf} (show ip route vrf ${vrf})`, icmp: true };
   if (!r) {
     // OSPF routers that have just started wait before they elect a designated router
     const w = Object.values(d.runtime.dr ?? {}).find((x) => x.wait !== undefined && x.wait > netTime(ctx.topo))?.wait;
@@ -250,12 +259,53 @@ export function natGlobal(d: Device, s: { global: string; iface?: string }): str
 function hasNatAddress(d: Device, ip: string): boolean {
   const nat = d.ios?.nat;
   if (!nat) return false;
-  if (nat.statics.some((s) => !s.iface && s.global === ip)) return true;
+  if (nat.statics.some((s) => !s.iface && s.global === ip) || nat.outStatics?.some((s) => s.local === ip)) return true;
   const n = ipToInt(ip);
   return nat.dynamics.some((x) => {
     const p = x.pool ? nat.pools[x.pool] : undefined;
     return !!p && n >= ipToInt(p.start) && n <= ipToInt(p.end);
   });
+}
+
+/** "ip nat outside source": a packet from outside gets another source address; undefined = no rule */
+function natOutsideSource(ctx: SimCtx, d: Device, pkt: Packet): Packet | { error: string } | undefined {
+  const nat = d.ios!.nat;
+  const s = nat.outStatics?.find((x) => x.global === pkt.src && (!x.proto || (x.proto === pkt.proto && x.gport === pkt.sport)));
+  if (s) {
+    if (ctx.commit) natSeen(d, 'hits', ctx.weight);
+    return { ...pkt, src: s.local, ...(s.proto ? { sport: s.lport } : {}) };
+  }
+  for (const r of nat.outDynamics ?? []) {
+    const a = evalAcl(d.ios!.acls, r.acl, pkt, false);
+    if (!a.permit || a.missing) continue;
+    const old = [...d.runtime.nat, ...(ctx.pf ?? [])].find((e) => e.out && e.outsideGlobal === pkt.src);
+    if (old) {
+      if (ctx.commit) old.t = netTime(ctx.topo);
+      return { ...pkt, src: old.outsideLocal };
+    }
+    const p = nat.pools[r.pool];
+    if (!p) return { error: `${d.name}: NAT pool "${r.pool}" is not defined` };
+    const used = new Set(d.runtime.nat.map((e) => e.outsideLocal));
+    for (let n = ipToInt(p.start); n <= ipToInt(p.end); n++) {
+      const ip = intToIp(n);
+      if (used.has(ip)) continue;
+      const e: NatEntry = { proto: '---', insideGlobal: '---', insideLocal: '---', outsideLocal: ip, outsideGlobal: pkt.src, out: true, t: netTime(ctx.topo), made: netTime(ctx.topo) };
+      if (ctx.commit) d.runtime.nat.push(e);
+      else (ctx.pf ??= []).push(e);
+      if (ctx.commit) natSeen(d, 'miss', 1);
+      return { ...pkt, src: ip };
+    }
+    return { error: `${d.name}: NAT pool "${r.pool}" exhausted (no free outside local address)` };
+  }
+  return undefined;
+}
+/** the other direction: the inside hosts use the outside local address */
+function natOutsideDest(ctx: SimCtx, d: Device, pkt: Packet): Packet | undefined {
+  const s = d.ios!.nat.outStatics?.find((x) => x.local === pkt.dst && (!x.proto || (x.proto === pkt.proto && x.lport === pkt.dport)));
+  if (s) return { ...pkt, dst: s.global, ...(s.proto ? { dport: s.gport } : {}) };
+  const e = [...d.runtime.nat, ...(ctx.pf ?? [])].find((x) => x.out && x.outsideLocal === pkt.dst);
+  if (e && ctx.commit) e.t = netTime(ctx.topo);
+  return e ? { ...pkt, dst: e.outsideGlobal } : undefined;
 }
 
 function natOutsideToInside(ctx: SimCtx, d: Device, pkt: Packet): Packet | null {
@@ -344,7 +394,7 @@ function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: 
     const pd = topo.devices[e.device];
     return { dev: pd, iface: e.iface, path: [{ device: d.id, outPort: egress.name, linkId: l.id }, { device: pd.id, inPort: e.iface }] };
   }
-  const cached = d.runtime.arp.find((a) => a.ip === nextHop && a.iface === egress.name);
+  let cached = d.runtime.arp.find((a) => a.ip === nextHop && a.iface === egress.name);
   const myIp = addrNear(egress, nextHop)?.ip ?? egress.ip;
   const fl = l2Flood(topo, st, d.id, egress.name, { srcMac: egress.mac, srcIp: myIp, kind: 'arp', learn: ctx.commit, enforce: ctx.commit });
   let target = fl.endpoints.find((e) => {
@@ -353,6 +403,14 @@ function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: 
     if (hasIp(ti, nextHop)) return true;
     return (st.hsrp.get(key(td.id, e.iface)) || []).some((h) => h.state === 'Active' && h.vip === nextHop);
   });
+  // GLBP: the active router answers with the virtual MAC address of one of the routers
+  const lb = fl.endpoints.flatMap((e) => (st.hsrp.get(key(e.device, e.iface)) || []).filter((h) => h.proto === 'glbp' && h.vip === nextHop).map((h) => ({ e, h })));
+  const known = cached && lb[0]?.h.fwd?.find((f) => f.mac === cached!.mac && f.dev);
+  if (lb.length && !known) cached = undefined;
+  const avg = lb.find((x) => x.h.state === 'Active');
+  const turn = known || (avg && glbpPick(avg.h, topo.devices[avg.e.device], avg.e.iface, egress.mac, ctx.commit));
+  const answers = target;
+  if (turn) target = fl.endpoints.find((e) => e.device === turn.dev) ?? target;
   let proxy = '';
   let noProxy = ''; // router that could answer, but has "no ip proxy-arp"
   // "arp A.B.C.D H.H.H arpa": the router does not ask, it uses this MAC address
@@ -360,7 +418,7 @@ function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: 
   if (!target) {
     target = fl.endpoints.find((e) => {
       const ti = findIface(topo.devices[e.device], e.iface);
-      return !!ti && addrsOf(ti).some((x) => sameSubnet(nextHop, x.ip, x.mask)) && hasNatAddress(topo.devices[e.device], nextHop);
+      return !!ti && addrsOf(ti).some((x) => sameSubnet(nextHop, x.ip, x.mask)) && (hasNatAddress(topo.devices[e.device], nextHop) || natptOwns(topo.devices[e.device], nextHop));
     });
     if (target) proxy = ' (its NAT address)';
   }
@@ -405,7 +463,7 @@ function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: 
   const td = topo.devices[target.device];
   const ti0 = findIface(td, target.iface)!;
   const hs = (st.hsrp.get(key(td.id, target.iface)) || []).find((h) => h.vip === nextHop && h.state === 'Active');
-  const ti = hs ? { ...ti0, mac: hs.vmac } : ti0;
+  const ti = turn ? { ...ti0, mac: turn.mac } : hs ? { ...ti0, mac: hs.vmac } : ti0;
   // a static MAC entry that points to the wrong port (or "drop") swallows the frame
   for (const h of target.path) {
     const sw = topo.devices[h.device];
@@ -416,7 +474,7 @@ function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: 
     if (s.port !== out) return { error: `${sw.name} has a static MAC entry that sends frames for ${ti.mac} out of ${shortIfName(s.port)}, but ${td.name} is on ${shortIfName(out)}` };
   }
   if (!cached && !fixed)
-    showPath(ctx, backPath(st, target.path), { l4: 'arp', op: 'reply', srcIp: nextHop, dstIp: myIp, srcMac: ti.mac, dstMac: egress.mac, proto: 'ARP' }, { first: { kind: 'arp', text: `ARP reply${proxy}: ${nextHop} is at ${ti.mac}` }, why: 'it knows this MAC address from the request' });
+    showPath(ctx, backPath(st, (turn && answers ? answers : target).path), { l4: 'arp', op: 'reply', srcIp: nextHop, dstIp: myIp, srcMac: ti.mac, dstMac: egress.mac, proto: 'ARP' }, { first: { kind: 'arp', text: `ARP reply${proxy}: ${nextHop} is at ${ti.mac}${turn && answers ? ` (GLBP: ${topo.devices[answers.device].name} gives the clients to its routers in turn, this one goes to ${td.name})` : ''}` }, why: 'it knows this MAC address from the request' });
   if (ctx.commit) {
     const t = netTime(topo);
     if (!fixed) {
@@ -475,17 +533,18 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
   let beforeNat: Packet | undefined; // this router has just translated the source: errors go to the real sender
   const depth = opts.depth ?? 0;
   const originDev = devId;
+  const vrf = () => (inIf ? inIf.vrf : pkt0.vrf);
   const fail = (reason: string, icmpType?: 'unreachable' | 'time-exceeded', code?: number): Omit<Delivery, 'range'> => {
     step(ctx, d, { kind: 'drop', text: `DROPPED: ${reason}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     const res: Omit<Delivery, 'range'> = { ok: false, pkt, reason, dropAt: d.id, hops };
     if (icmpType === 'unreachable' && inIf?.noUnreach) return res; // "no ip unreachables"
     if (icmpType && !opts.noIcmpErrors && d.id !== originDev && !(pkt.proto === 'icmp' && pkt.icmpType !== 'echo' && pkt.icmpType !== 'echo-reply')) {
       const about = beforeNat ?? pkt;
-      const back = routeLookup(ctx, d, about.src);
+      const back = routeLookup(ctx, d, about.src, vrf());
       const srcIp = 'iface' in back ? back.iface.ip : inIf?.ip;
       if (srcIp) {
         dbgIcmpError(ctx, d, about, icmpType, about.src, code);
-        const sub = sendPacket(ctx, d.id, { src: srcIp, dst: about.src, proto: 'icmp', icmpType: icmpType, icode: code, ttl: 255, reply: true, about: { proto: about.proto, src: about.src, sport: about.sport } }, { noIcmpErrors: true });
+        const sub = sendPacket(ctx, d.id, { src: srcIp, dst: about.src, proto: 'icmp', icmpType: icmpType, icode: code, ttl: 255, reply: true, vrf: vrf(), about: { proto: about.proto, src: about.src, sport: about.sport } }, { noIcmpErrors: true });
         res.icmp = { from: srcIp, type: icmpType, delivered: sub.ok && sub.device?.id === originDev };
       }
     }
@@ -503,7 +562,7 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
     const st = ctx.st;
     if (inIf) {
       // ---------------- received on inIf ----------------
-      const mine = ownedIps(d, st);
+      const mine = ownedIps(d, st, inIf.vrf ?? '');
       const isRouter = deviceRoutes(d);
       if (isRouter && d.ios) {
         const plain: Iface = inIf;
@@ -522,8 +581,9 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
         }
         // "ip verify unicast source reachable-via": is the way back to the sender the same interface (rx), or is there a way at all (any)?
         if (inIf.urpf && !fromVpn) {
-          const back = (ctx.st.routes.get(d.id) || []).length ? lpm(ctx.st.routes.get(d.id)!, pkt.src) : undefined;
-          const via = back?.nh.some((h) => h.iface === inIf!.name || (!h.iface && h.ip && lpm(ctx.st.routes.get(d.id)!, h.ip, back)?.nh.some((x) => x.iface === inIf!.name)));
+          const rib = ribOf(ctx.st, d, inIf.vrf);
+          const back = lpm(rib, pkt.src);
+          const via = back?.nh.some((h) => h.iface === inIf!.name || (!h.iface && h.ip && lpm(rib, h.ip, back)?.nh.some((x) => x.iface === inIf!.name)));
           if (!back || back.mask === '0.0.0.0' ? inIf.urpf === 'any' || !via : inIf.urpf === 'rx' && !via) return fail(`${d.name}: unicast reverse path forwarding drops the packet: the source ${pkt.src} is not reachable ${inIf.urpf === 'rx' ? `through ${shortIfName(inIf.name)}` : 'at all'} (a false source address?)`);
         }
         if (inIf.nat === 'outside') {
@@ -535,6 +595,22 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
             pkt = np;
             ctx.cur = pkt;
           }
+          const os = d.ios.nat.outStatics?.length || d.ios.nat.outDynamics?.length ? natOutsideSource(ctx, d, pkt) : undefined;
+          if (os && 'error' in os) return fail(os.error);
+          if (os) {
+            const old = pkt;
+            dbg(ctx, d, 'ip nat', () => `NAT*: s=${old.src}->${os.src}, d=${old.dst} [${natNo(d)}]`);
+            step(ctx, d, { kind: 'nat', text: `NAT (outside->inside): source ${pkt.src} translated to ${os.src} (ip nat outside source)`, inIface: inIf.name, srcIp: os.src, dstIp: os.dst, sport: os.sport, proto: protoLabel(pkt) });
+            pkt = os;
+            ctx.cur = pkt;
+          }
+        }
+        // NAT between IPv4 and IPv6
+        const six = toV6(ctx, d, inIf, pkt);
+        if (six && 'error' in six) return fail(six.error);
+        if (six) {
+          step(ctx, d, { kind: 'nat', text: six.text, inIface: inIf.name, srcIp: six.pkt.src, dstIp: six.pkt.dst, proto: protoLabel(six.pkt) });
+          return sendPacket6(ctx, d.id, { ...six.pkt, ttl: pkt.ttl - 1 }) as Omit<Delivery, 'range'>;
         }
       }
       if (d.type === 'internet') {
@@ -565,7 +641,7 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       }
     } else {
       // originating device
-      const mine = ownedIps(d, ctx.st);
+      const mine = ownedIps(d, ctx.st, vrf() ?? '');
       const loop = pkt.dst.startsWith('127.') && isHostType(d.type); // localhost of a PC
       if (mine.includes(pkt.dst) || loop) {
         if (!pkt.src) pkt.src = pkt.dst; // a device that talks to itself
@@ -576,7 +652,18 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
     }
 
     // ---------------- routing decision ----------------
-    const eg = routeLookup(ctx, d, pkt.dst);
+    // policy based routing: the route-map decides before the routing table
+    const map = !d.ios || !deviceRoutes(d) ? undefined : inIf ? inIf.policyMap : d.ios.localPolicy;
+    const pol = map ? policyFor(d, ctx.st, map, pkt, ctx.commit) : undefined;
+    if (pol) {
+      if (pol.dscp !== undefined) pkt = { ...pkt, dscp: pol.dscp };
+      ctx.cur = pkt;
+      const p = pkt;
+      dbg(ctx, d, 'ip policy', () => [`IP: s=${p.src || pol.iface?.ip} (${inIf?.name ?? 'local'}), d=${p.dst}, len ${p.size ?? 100}, FIB policy match`, `IP: s=${p.src || pol.iface?.ip} (${inIf?.name ?? 'local'}), d=${p.dst}${pol.iface ? ` (${pol.iface.name}), g=${pol.nextHop}, len ${p.size ?? 100}, FIB policy routed` : `, len ${p.size ?? 100}, FIB policy rejected - normal forwarding`}`]);
+      step(ctx, d, { kind: 'l3', text: pol.text, inIface: inIf?.name, outIface: pol.iface?.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+      if (pol.entry.setIface === 'Null0' && !pol.iface) return fail(`${d.name}: the route-map ${map} sends this packet to Null0`, 'unreachable');
+    }
+    const eg = pol?.iface ? { iface: pol.iface, nextHop: pol.nextHop! } : routeLookup(ctx, d, pkt.dst, vrf());
     if ('error' in eg) {
       dbgIp(ctx, d, pkt, () => ipText.unroutable(pkt, inIf));
       return fail(eg.error, (eg as { icmp?: boolean }).icmp ? 'unreachable' : undefined);
@@ -594,10 +681,10 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       return { ...r, frag: true };
     }
     const isRouter = deviceRoutes(d);
-    if (isRouter) {
-      const r = lpm(ctx.st.routes.get(d.id) || [], pkt.dst);
-      if (r) step(ctx, d, { kind: 'l3', text: `Route lookup for ${pkt.dst}: matched ${r.code} ${r.prefix}/${maskBits(r.mask)} -> ${eg.nextHop === pkt.dst ? 'directly connected' : 'via ' + eg.nextHop}, exit ${shortIfName(egress.name)}`, inIface: inIf?.name, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
-    } else if (!inIf) {
+    if (isRouter && !pol?.iface) {
+      const r = lpm(ribOf(ctx.st, d, vrf()), pkt.dst);
+      if (r) step(ctx, d, { kind: 'l3', text: `Route lookup for ${pkt.dst}${vrf() ? ` in the VRF ${vrf()}` : ''}: matched ${r.code} ${r.prefix}/${maskBits(r.mask)} -> ${eg.nextHop === pkt.dst ? 'directly connected' : 'via ' + eg.nextHop}, exit ${shortIfName(egress.name)}`, inIface: inIf?.name, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+    } else if (!inIf && !isRouter) {
       step(ctx, d, { kind: 'l3', text: eg.nextHop === pkt.dst ? `${pkt.dst} is in the local subnet - deliver directly` : `${pkt.dst} is in another subnet - send to default gateway ${eg.nextHop}`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     }
 
@@ -614,6 +701,13 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
         if (n.pkt.src !== pkt.src) beforeNat = pkt;
         pkt = n.pkt;
         ctx.cur = pkt;
+        const od = natOutsideDest(ctx, d, pkt);
+        if (od) {
+          step(ctx, d, { kind: 'nat', text: `NAT (inside->outside): destination ${pkt.dst} translated to ${od.dst} (ip nat outside source)`, outIface: egress.name, srcIp: od.src, dstIp: od.dst, dport: od.dport, proto: protoLabel(pkt) });
+          if (eg.nextHop === pkt.dst) eg.nextHop = od.dst;
+          pkt = od;
+          ctx.cur = pkt;
+        }
       }
       if (inIf) {
         const acl = evalAcl(d.ios.acls, egress.aclOut, pkt, ctx.commit);
@@ -753,6 +847,11 @@ function maskBits(m: string) {
 // ---------------------------------------------------------------------------
 // High level operations
 // ---------------------------------------------------------------------------
+/** the answer goes back in the world in which the packet has arrived (after NAT-PT an IPv6 host may answer an IPv4 host) */
+export function sendAny(ctx: SimCtx, devId: string, pkt: Packet, title?: string): Delivery {
+  return pkt.v6 ? (sendPacket6(ctx, devId, pkt, { title }) as Delivery) : sendPacket(ctx, devId, pkt, { noIcmpErrors: !!title, title });
+}
+
 export interface PingResult {
   results: string[]; // '!', '.', 'U', 'M' (needs fragmentation, DF set)
   replyFrom?: string;
@@ -776,7 +875,10 @@ export interface EchoOpts {
   df?: boolean;
   weight?: number;
   title?: string;
+  vrf?: string;
 }
+
+const vrfAt = (d: Device, ifn: string | undefined) => (ifn ? findIface(d, ifn)?.vrf : undefined);
 
 export function echoOnce(topo: Topology, srcId: string, dst: string, opts: EchoOpts = {}) {
   const ctx = newCtx(topo, opts.commit ?? true);
@@ -788,7 +890,7 @@ export function echoOnce(topo: Topology, srcId: string, dst: string, opts: EchoO
     srcIp = si?.ip || '';
   }
   const id = (icmpId = (icmpId % 60000) + 1);
-  const fwd = sendPacket(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: opts.ttl ?? (isHostType(src.type) ? 128 : 255), sport: id, dport: id, size: opts.size, df: opts.df }, { sourceIface: opts.source, title: opts.title });
+  const fwd = sendPacket(ctx, srcId, { src: srcIp, dst, proto: 'icmp', icmpType: 'echo', ttl: opts.ttl ?? (isHostType(src.type) ? 128 : 255), sport: id, dport: id, size: opts.size, df: opts.df, vrf: opts.vrf }, { sourceIface: opts.source, title: opts.title });
   if (!fwd.ok) return { ctx, fwd, back: null as Delivery | null };
   const target = fwd.device!;
   if (target.type === 'internet') {
@@ -796,12 +898,12 @@ export function echoOnce(topo: Topology, srcId: string, dst: string, opts: EchoO
     if (h && !h.services.includes('icmp')) return { ctx, fwd: { ...fwd, ok: false, reason: `${h.name} does not answer ping` }, back: null };
   }
   const replyTtl = isHostType(target.type) ? 128 : 255;
-  const back = sendPacket(ctx, target.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: replyTtl, sport: fwd.pkt.dport, dport: fwd.pkt.sport, reply: true, size: opts.size, df: opts.df });
+  const back = sendAny(ctx, target.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, v6: fwd.pkt.v6, vrf: vrfAt(target, fwd.iface), proto: 'icmp', icmpType: 'echo-reply', ttl: replyTtl, sport: fwd.pkt.dport, dport: fwd.pkt.sport, reply: true, size: opts.size, df: opts.df });
   if (back.ok && back.device && back.device.id !== srcId) wrongDevice(ctx, back.device, src, back, back.pkt.dst);
   return { ctx, fwd, back };
 }
 
-export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string; size?: number; df?: boolean } = {}): PingResult {
+export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string; size?: number; df?: boolean; vrf?: string } = {}): PingResult {
   const results: string[] = [];
   let steps: SimStep[] = [];
   let reason: string | undefined;
@@ -855,11 +957,11 @@ export interface TraceHop {
 }
 
 /** maxHops: 30 is the default maximum TTL of traceroute on Cisco routers (and of tracert on Windows) */
-export function traceroute(topo: Topology, srcId: string, dst: string, maxHops = 30, opts: { source?: string; minTtl?: number } = {}): { hops: TraceHop[]; reached: boolean; steps: SimStep[] } {
+export function traceroute(topo: Topology, srcId: string, dst: string, maxHops = 30, opts: { source?: string; minTtl?: number; vrf?: string } = {}): { hops: TraceHop[]; reached: boolean; steps: SimStep[] } {
   const hops: TraceHop[] = [];
   const steps: SimStep[] = [];
   for (let t = opts.minTtl ?? 1; t <= maxHops; t++) {
-    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, { ttl: t, source: opts.source, title: `Probe with TTL ${t}` });
+    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, { ttl: t, source: opts.source, vrf: opts.vrf, title: `Probe with TTL ${t}` });
     for (const s of ctx.steps) steps.push(s);
     if (fwd.ok) {
       const ok = back && back.ok && back.device?.id === srcId;
@@ -900,18 +1002,18 @@ export function appRequest(topo: Topology, srcId: string, dst: string, proto: 't
   if (!fwd.ok) return { ok: false, reason: fwd.reason, steps: ctx.steps, ask: fwd.msg };
   const target = fwd.device!;
   const listening = serviceListening(target, proto, fwd.pkt.dport ?? dport, fwd.pkt.dst); // port forwarding may have changed the port
-  const answer: Packet = { src: fwd.pkt.dst, dst: fwd.pkt.src, proto, sport: fwd.pkt.dport, dport: fwd.pkt.sport, ttl: 128, app, reply: true };
+  const answer: Packet = { src: fwd.pkt.dst, dst: fwd.pkt.src, proto, sport: fwd.pkt.dport, dport: fwd.pkt.sport, ttl: 128, app, reply: true, v6: fwd.pkt.v6, vrf: vrfAt(target, fwd.iface) };
   if (!listening.ok) {
     step(ctx, target, { kind: 'drop', text: listening.reason!, status: 'drop', srcIp: fwd.pkt.src, dstIp: fwd.pkt.dst, proto: protoLabel(fwd.pkt), msg: fwd.msg });
-    if (tcp) sendPacket(ctx, target.id, { ...answer, flags: 'RST, ACK' }, { noIcmpErrors: true });
+    if (tcp) sendAny(ctx, target.id, { ...answer, flags: 'RST, ACK' });
     else {
       // nothing listens on a UDP port: ICMP port unreachable (only shown: it opens no translations)
       ctx.commit = false;
-      sendPacket(ctx, target.id, { src: answer.src, dst: answer.dst, proto: 'icmp', icmpType: 'unreachable', icode: 3, ttl: 128, reply: true }, { noIcmpErrors: true, title: 'ICMP port unreachable' });
+      sendAny(ctx, target.id, { src: answer.src, dst: answer.dst, v6: answer.v6, proto: 'icmp', icmpType: 'unreachable', icode: 3, ttl: 128, reply: true }, 'ICMP port unreachable');
     }
     return { ok: false, reason: listening.reason, device: target, steps: ctx.steps, ask: fwd.msg };
   }
-  const back = sendPacket(ctx, target.id, { ...answer, flags: tcp ? 'SYN, ACK' : undefined });
+  const back = sendAny(ctx, target.id, { ...answer, flags: tcp ? 'SYN, ACK' : undefined });
   if (back.ok && back.device && back.device.id !== srcId) wrongDevice(ctx, back.device, src, back, back.pkt.dst);
   if (!back.ok || back.device?.id !== srcId) return { ok: false, reason: `request reached ${target.name} but the reply was lost: ${back.reason || 'delivered to wrong device'}`, device: target, steps: ctx.steps, ask: fwd.msg };
   return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src, say: sayer(ctx, fwd, back, app, tcp), ...(tcp ? tcpTalk(ctx, fwd, back, app) : { ask: fwd.msg, answer: back.msg }) };

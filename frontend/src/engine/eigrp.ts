@@ -10,6 +10,11 @@ import { findIface, isL3Iface } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, wildMatch } from './ip';
 import { evalAcl } from './acl';
 import { key, l3Peers } from './l2';
+import { dualRoutes } from './dual';
+import { authProblem } from './keys';
+import { distAllows } from './redist';
+
+const DEF = '0.0.0.0/0.0.0.0';
 
 export interface EigrpIf {
   iface: string;
@@ -109,7 +114,7 @@ export function eigrpAdjacency(topo: Topology, st: DerivedState, routerOk: (d: D
     const p = eigrpProc(d)!;
     const ed: EigrpDev = { asn: p.asn, ifaces: [], nbrs: [], topo: [], problems: [] };
     for (const i of d.interfaces) {
-      if (!i.ip || !i.mask || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
+      if (!i.ip || !i.mask || i.vrf || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
       if (!eigrpMatch(p, i.ip)) continue;
       const listed = p.passive.includes(i.name);
       ed.ifaces.push({ iface: i.name, ip: i.ip, mask: i.mask, passive: p.passiveDefault ? !listed : listed, bw: i.bandwidth || 100000, delay: eigrpDelay(i) });
@@ -151,6 +156,11 @@ export function eigrpAdjacency(topo: Topology, st: DerivedState, routerOk: (d: D
           ed.problems.push(`${tag}: K-value mismatch (${kText(eigrpProc(d)!)} vs ${kText(eigrpProc(c.dev)!)}) - "metric weights" must be the same on both routers`);
           continue;
         }
+        const bad = authProblem(d, self.eigrpAuth?.[ed.asn], c.dev, pIf?.eigrpAuth?.[ed.asn], true) ?? authProblem(c.dev, pIf?.eigrpAuth?.[ed.asn], d, self.eigrpAuth?.[ed.asn], true);
+        if (bad) {
+          ed.problems.push(`${tag}: EIGRP authentication mismatch: ${bad}`);
+          continue;
+        }
         const myIf = findIface(d, ei.iface)!;
         if (!evalAcl(d.ios!.acls, myIf.aclIn, helloPkt(pei.ip), false).permit || !evalAcl(c.dev.ios!.acls, pIf?.aclIn, helloPkt(ei.ip), false).permit) {
           ed.problems.push(`${tag}: EIGRP hellos blocked by an inbound ACL`);
@@ -167,146 +177,60 @@ export function eigrpAdjacency(topo: Topology, st: DerivedState, routerOk: (d: D
 }
 
 /**
- * Distance vector calculation. ext: routes redistributed into EIGRP per device.
- * usable: false when the routing table of a device uses a better source for this network
- * (then EIGRP does not announce it to its neighbours).
+ * The routes of all EIGRP routers (calculated in dual.ts). ext: routes redistributed into EIGRP
+ * per device. usable: false when the routing table of a device uses a better source for this
+ * network (then EIGRP does not announce it to its neighbours).
  */
 export function eigrpRoutes(topo: Topology, st: DerivedState, ext: Map<string, ExtRoute[]>, usable?: (dev: string, k: string, ad: number, code: string) => boolean): Map<string, Route[]> {
-  const out = new Map<string, Route[]>();
   const res = st.eigrp!;
-  type Ent = { bw: number; delay: number; metric: number; hops: number; ext?: boolean; tag?: number; own?: 'connected' | 'redist' | 'summary'; src?: string };
-  const better = (a: { ext?: boolean; metric: number }, b: { ext?: boolean; metric: number } | undefined) => !b || (!!a.ext !== !!b.ext ? !a.ext : a.metric < b.metric);
-  const tables = new Map<string, Map<string, Ent>>();
-  const kOf = (id: string) => eigrpProc(topo.devices[id])!.weights;
-  for (const [id, ed] of res) {
-    const w = kOf(id);
-    ed.problems = [...(ed.adjProblems || [])];
-    ed.topo = [];
-    const t = new Map<string, Ent>();
-    for (const ei of ed.ifaces) {
-      const k = `${networkOf(ei.ip, ei.mask)}/${ei.mask}`;
-      const e: Ent = { bw: ei.bw, delay: ei.delay, metric: eigrpMetric(ei.bw, ei.delay, w), hops: 0, own: 'connected' };
-      if (better(e, t.get(k))) t.set(k, e);
-      for (const x of findIface(topo.devices[id], ei.iface)?.secondary ?? []) if (eigrpMatch(eigrpProc(topo.devices[id])!, x.ip)) t.set(`${networkOf(x.ip, x.mask)}/${x.mask}`, { ...e });
-    }
-    for (const x of ext.get(id) || []) {
-      const k = `${x.prefix}/${x.mask}`;
-      const [bw, dly] = x.seed!;
-      const e: Ent = { bw, delay: dly * 10, metric: eigrpMetric(bw, dly * 10, w), hops: 0, ext: true, tag: x.tag, own: 'redist', src: x.from };
-      if (better(e, t.get(k))) t.set(k, e);
-    }
-    tables.set(id, t);
-  }
-  const distOf = (id: string) => eigrpProc(topo.devices[id])!.distance ?? [90, 170];
-  /** "auto-summary": subnets of a major network the router itself is in leave into another major network as one classful route */
+  for (const ed of res.values()) ed.problems = [...(ed.adjProblems || [])];
+  const proc = (id: string) => eigrpProc(topo.devices[id])!;
   const majorOf = (ip: string) => networkOf(ip, classfulMask(ip));
-  const autoSum = (id: string, ifn: string, p: string, mask: string, isExt?: boolean): { ip: string; mask: string } | undefined => {
+  /** "auto-summary": subnets of a major network the router itself is in leave into another major network as one classful route */
+  const autoSum = (id: string, ifn: string, k: string, isExt?: boolean): string | undefined => {
+    const [p, mask] = k.split('/');
     const ed = res.get(id)!;
     const own = ed.ifaces.find((x) => x.iface === ifn);
-    if (isExt || !own || !eigrpProc(topo.devices[id])!.autoSummary || mask === '0.0.0.0') return undefined;
+    if (isExt || !own || !proc(id).autoSummary || mask === '0.0.0.0') return undefined;
     const m = classfulMask(p);
     const major = networkOf(p, m);
     if (maskToPrefix(mask) <= maskToPrefix(m) || major === majorOf(own.ip) || !ed.ifaces.some((x) => majorOf(x.ip) === major)) return undefined;
-    return { ip: major, mask: m };
+    return `${major}/${m}`;
   };
-  /** what a router announces out of one interface ("ip summary-address eigrp" hides the subnets it covers) */
-  const announce = (from: string, ifn: string): Map<string, Ent> => {
-    const d = topo.devices[from];
-    const asn = res.get(from)!.asn;
-    const sums = (findIface(d, ifn)?.eigrpSummary || []).filter((s) => s.asn === asn);
-    const ds = distOf(from);
-    const m = new Map<string, Ent>();
-    // "eigrp stub": only its own networks, never a way through this router
-    const stub = eigrpProc(d)!.stub;
-    for (const [k, e] of tables.get(from)!) {
-      if (stub && (!e.own || (e.own === 'connected' && !stub.includes('connected')) || (e.own === 'redist' && !stub.includes('redistributed') && !(e.src === 'static' && stub.includes('static'))))) continue;
-      if (!e.own && usable && !usable(from, k, e.ext ? ds[1] : ds[0], 'D')) continue;
-      const [p, mask] = k.split('/');
-      const s = sums.find((x) => maskToPrefix(mask) > maskToPrefix(x.mask) && inPrefix(p, networkOf(x.ip, x.mask), x.mask)) ?? autoSum(from, ifn, p, mask, e.ext);
-      if (!s) {
-        if (better(e, m.get(k))) m.set(k, e);
-        continue;
-      }
-      const sk = `${networkOf(s.ip, s.mask)}/${s.mask}`;
-      const v: Ent = { ...e, ext: false, own: undefined };
-      if (better(v, m.get(sk))) m.set(sk, v);
-    }
-    return m;
+  const covers = (s: string, k: string) => {
+    const [[sp, sm], [p, mask]] = [s.split('/'), k.split('/')];
+    return maskToPrefix(mask) > maskToPrefix(sm) && inPrefix(p, sp, sm);
   };
-  for (let it = 0; it < 60; it++) {
-    let changed = false;
-    for (const [id, ed] of res) {
-      const t = tables.get(id)!;
-      const w = kOf(id);
-      for (const n of ed.nbrs) {
-        const ei = ed.ifaces.find((x) => x.iface === n.iface)!;
-        for (const [k, pe] of announce(n.dev, n.peerIface)) {
-          const ex = t.get(k);
-          if (ex?.own === 'connected') continue;
-          const bw = Math.min(pe.bw, ei.bw);
-          const delay = pe.delay + ei.delay;
-          const e: Ent = { bw, delay, metric: eigrpMetric(bw, delay, w), hops: pe.hops + 1, ext: pe.ext, tag: pe.tag };
-          if (better(e, ex)) {
-            t.set(k, e);
-            changed = true;
-          }
+  const manual = (id: string, ifn: string) => (findIface(topo.devices[id], ifn)?.eigrpSummary || []).filter((s) => s.asn === res.get(id)!.asn).map((s) => `${networkOf(s.ip, s.mask)}/${s.mask}`);
+  const r = dualRoutes({
+    res,
+    proc,
+    own: (id) => {
+      const d = topo.devices[id];
+      return res.get(id)!.ifaces.flatMap((ei) => [{ k: `${networkOf(ei.ip, ei.mask)}/${ei.mask}`, iface: ei.iface }, ...(findIface(d, ei.iface)?.secondary ?? []).filter((x) => eigrpMatch(proc(id), x.ip)).map((x) => ({ k: `${networkOf(x.ip, x.mask)}/${x.mask}`, iface: ei.iface }))]);
+    },
+    ext: (id) => (ext.get(id) || []).map((x) => ({ k: `${x.prefix}/${x.mask}`, seed: x.seed!, tag: x.tag, from: x.from })),
+    sum: (id, ifn, k, isExt) => manual(id, ifn).find((s) => covers(s, k)) ?? autoSum(id, ifn, k, isExt),
+    sums: (id, known) => [...new Set(res.get(id)!.ifaces.flatMap((ei) => [...manual(id, ei.iface), ...known.flatMap((x) => autoSum(id, ei.iface, x.k, x.ext) ?? [])]))].map((k) => ({ k, inside: known.filter((x) => covers(k, x.k)).map((x) => x.k) })),
+    def: DEF,
+    usable,
+    allow: [...res.keys()].some((id) => proc(id).dist?.length)
+      ? (id, ifn, k, dir) => {
+          const [p, m] = k.split('/');
+          return distAllows(topo.devices[id], proc(id).dist, dir, ifn, p, m);
         }
-      }
-    }
-    if (!changed) break;
-  }
-
-  // topology table + successors
-  for (const [id, ed] of res) {
-    const t = tables.get(id)!;
-    const p = eigrpProc(topo.devices[id])!;
-    const ds = distOf(id);
-    const heard = ed.nbrs.map((n) => ({ n, ei: ed.ifaces.find((x) => x.iface === n.iface)!, m: announce(n.dev, n.peerIface) }));
-    const routes: Route[] = [];
-    for (const [k, best] of t) {
-      const [prefix, mask] = k.split('/');
-      if (best.own === 'connected') {
-        const ei = ed.ifaces.find((x) => `${networkOf(x.ip, x.mask)}/${x.mask}` === k)!;
-        ed.topo.push({ prefix, mask, fd: best.metric, connected: true, paths: [{ iface: ei.iface, metric: best.metric, rd: 0, successor: true, feasible: true, bw: best.bw, delay: best.delay, hops: 0 }] });
-        continue;
-      }
-      if (best.own === 'redist') {
-        ed.topo.push({ prefix, mask, fd: best.metric, ext: true, origin: 'Redistributed', paths: [{ iface: '', metric: best.metric, rd: 0, successor: true, feasible: true, bw: best.bw, delay: best.delay, hops: 0 }] });
-        continue;
-      }
-      const paths: EigrpTopoEntry['paths'] = [];
-      for (const { n, ei, m: adv } of heard) {
-        const pe = adv.get(k);
-        if (!pe || !!pe.ext !== !!best.ext) continue;
-        const v = { bw: Math.min(pe.bw, ei.bw), delay: pe.delay + ei.delay, hops: pe.hops + 1 };
-        paths.push({ via: n.ip, iface: n.iface, metric: eigrpMetric(v.bw, v.delay, kOf(id)), rd: pe.metric, successor: false, feasible: false, ...v });
-      }
-      const fd = best.metric;
-      const v = Math.max(1, p.variance ?? 1);
-      for (const x of paths) {
-        x.feasible = x.rd < fd;
-        x.successor = x.metric === fd || (x.feasible && x.metric <= fd * v && v > 1);
-      }
-      paths.sort((a, b) => a.metric - b.metric);
-      ed.topo.push({ prefix, mask, fd, ext: best.ext || undefined, paths: paths.filter((x) => x.successor || x.feasible), all: paths });
-      const succ = paths.filter((x) => x.successor);
-      const def = mask === '0.0.0.0';
-      if (succ.length) routes.push({ code: best.ext ? (def ? 'D*EX' : 'D EX') : def ? 'D*' : 'D', prefix, mask, ad: best.ext ? ds[1] : ds[0], metric: fd, nh: succ.slice(0, p.maxPaths ?? 4).map((x) => ({ ip: x.via, iface: x.iface })), ...(best.tag !== undefined ? { tag: best.tag } : {}) });
-    }
-    // a summary creates a discard route to Null0 on the router that makes it
-    for (const ei of ed.ifaces) {
-      const auto = p.autoSummary ? [...t].flatMap(([k, e]) => autoSum(id, ei.iface, k.split('/')[0], k.split('/')[1], e.ext) ?? []).map((x) => ({ ...x, asn: ed.asn })) : [];
-      for (const s of [...(findIface(topo.devices[id], ei.iface)?.eigrpSummary || []), ...auto]) {
-        const net = networkOf(s.ip, s.mask);
-        const inside = [...t].filter(([k]) => maskToPrefix(k.split('/')[1]) > maskToPrefix(s.mask) && inPrefix(k.split('/')[0], net, s.mask));
-        if (s.asn !== ed.asn || !inside.length || routes.some((r) => r.prefix === net && r.mask === s.mask && r.nh[0].iface === 'Null0')) continue;
-        const fd = Math.min(...inside.map(([, e]) => e.metric));
-        routes.push({ code: 'D', prefix: net, mask: s.mask, ad: 5, metric: fd, nh: [{ iface: 'Null0' }] });
-        ed.topo.push({ prefix: net, mask: s.mask, fd, origin: 'Summary', paths: [{ iface: 'Null0', metric: fd, rd: 0, successor: true, feasible: true }] });
-      }
-    }
-    ed.topo.sort((a, b) => ipToInt(a.prefix) - ipToInt(b.prefix));
-    out.set(id, routes);
-  }
+      : undefined,
+    order: (a, b) => ipToInt(a.split('/')[0]) - ipToInt(b.split('/')[0]),
+  });
+  const out = new Map<string, Route[]>();
+  for (const [id, l] of r)
+    out.set(
+      id,
+      l.map(({ k, ext: isExt, ...x }) => {
+        const [prefix, mask] = k.split('/');
+        const def = k === DEF;
+        return { code: isExt ? (def ? 'D*EX' : 'D EX') : def ? 'D*' : 'D', prefix, mask, ...x };
+      }),
+    );
   return out;
 }

@@ -150,38 +150,43 @@ function registerEigrpMore(cmd: Reg) {
   set('no eigrp stub [<rest:w>]', (p) => void delete p.stub);
 }
 /** the hold time a neighbour is given: the one it announces itself */
-const holdOf = (topo: Topology, n: { dev: string; peerIface: string }, asn: number) => {
+const holdOf = (topo: Topology, n: { dev: string; peerIface: string }, asn: number, v: 4 | 6) => {
   const i = findIface(topo.devices[n.dev], n.peerIface);
-  return { hold: i?.eigrpHold?.[asn] ?? 15, hello: i?.eigrpHello?.[asn] ?? 5 };
+  const [hello, hold] = v === 6 ? [i?.eigrp6Hello, i?.eigrp6Hold] : [i?.eigrpHello, i?.eigrpHold];
+  return { hold: hold?.[asn] ?? 15, hello: hello?.[asn] ?? 5 };
 };
+/** length of a prefix: the mask of IPv4, or the number itself */
+const bitsOf = (mask: string) => (mask.includes('.') ? maskToPrefix(mask) : Number(mask));
 
-function neighbors(c: CliCtx, e: EigrpDev, only: string | undefined, detail: boolean): string {
-  const L = [`EIGRP-IPv4 Neighbors for AS(${e.asn})`, 'H   Address                 Interface              Hold Uptime   SRTT   RTO  Q  Seq', '                                                   (sec)         (ms)       Cnt Num'];
+export function neighbors(c: CliCtx, e: EigrpDev, only: string | undefined, detail: boolean, v: 4 | 6 = 4): string {
+  const L = [`EIGRP-IPv${v} Neighbors for AS(${e.asn})`, 'H   Address                 Interface              Hold Uptime   SRTT   RTO  Q  Seq', '                                                   (sec)         (ms)       Cnt Num'];
   e.nbrs.forEach((n, k) => {
     if (only && n.iface !== only) return;
-    const h = holdOf(c.topo, n, e.asn);
-    L.push(`${pad(k, 4)}${pad(n.ip, 24)}${pad(shortIfName(n.iface), 23)}${lpad(holdLeft(c.topo, c.d, h.hold, h.hello, n.ip), 4)} ${pad(nbrAge(c.topo, c.d, `eigrp|${n.iface}|${n.ip}`), 9)}${lpad(1, 5)}${lpad(100, 6)}  0  ${3 + k}`);
-    const stub = c.topo.devices[n.dev].ios?.eigrp?.[0]?.stub;
+    const h = holdOf(c.topo, n, e.asn, v);
+    L.push(`${pad(k, 4)}${pad(v === 6 ? 'Link-local address:' : n.ip, 24)}${pad(shortIfName(n.iface), 23)}${lpad(holdLeft(c.topo, c.d, h.hold, h.hello, n.ip), 4)} ${pad(nbrAge(c.topo, c.d, `eigrp|${n.iface}|${n.ip}`), 9)}${lpad(1, 5)}${lpad(100, 6)}  0  ${3 + k}`);
+    if (v === 6) L.push(`    ${n.ip}`);
+    const o = c.topo.devices[n.dev].ios;
+    const stub = (v === 6 ? o?.eigrp6 : o?.eigrp)?.[0]?.stub;
     if (detail) L.push(`   Version 15.0/2.0, Retrans: 0, Retries: 0, Prefixes: ${e.topo.filter((t) => t.paths.some((p) => p.via === n.ip)).length}`, '   Topology-ids from peer - 0', ...(stub ? [`   Stub Peer Advertising (${stub.map((x) => x.toUpperCase()).join(' ')} ) Routes`, '   Suppressing queries'] : []));
   });
   for (const p of e.problems) L.push(`! ${p}`);
   return L.join('\n');
 }
-function interfaces(c: CliCtx, e: EigrpDev, only: string | undefined, detail: boolean): string {
-  const L = [`EIGRP-IPv4 Interfaces for AS(${e.asn})`, '                              Xmit Queue   PeerQ        Mean   Pacing Time   Multicast    Pending', 'Interface              Peers  Un/Reliable  Un/Reliable  SRTT   Un/Reliable   Flow Timer   Routes'];
+export function interfaces(c: CliCtx, e: EigrpDev, only: string | undefined, detail: boolean, v: 4 | 6 = 4): string {
+  const L = [`EIGRP-IPv${v} Interfaces for AS(${e.asn})`, '                              Xmit Queue   PeerQ        Mean   Pacing Time   Multicast    Pending', 'Interface              Peers  Un/Reliable  Un/Reliable  SRTT   Un/Reliable   Flow Timer   Routes'];
   for (const i of e.ifaces) {
     if (i.passive || (only && i.iface !== only)) continue;
     const x = findIface(c.d, i.iface)!;
     L.push(`${pad(shortIfName(i.iface), 23)}${lpad(e.nbrs.filter((n) => n.iface === i.iface).length, 3)}${lpad('0/0', 11)}${lpad('0/0', 13)}${lpad(1, 11)}${lpad('0/0', 10)}${lpad(50, 16)}${lpad(0, 12)}`);
-    if (detail) L.push(`  Hello-interval is ${x.eigrpHello?.[e.asn] ?? 5}, Hold-time is ${x.eigrpHold?.[e.asn] ?? 15}`, `  Split-horizon is ${x.noSplitHorizon ? 'disabled' : 'enabled'}`, '  Next xmit serial <none>', '  Packetized sent/expedited: 2/0', '  Authentication mode is not set');
+    if (detail) L.push(`  Hello-interval is ${(v === 6 ? x.eigrp6Hello : x.eigrpHello)?.[e.asn] ?? 5}, Hold-time is ${(v === 6 ? x.eigrp6Hold : x.eigrpHold)?.[e.asn] ?? 15}`, `  Split-horizon is ${x.noSplitHorizon ? 'disabled' : 'enabled'}`, '  Next xmit serial <none>', '  Packetized sent/expedited: 2/0', '  Authentication mode is not set');
   }
   return L.join('\n');
 }
-function topology(c: CliCtx, e: EigrpDev, all: boolean): string {
-  const L = [`EIGRP-IPv4 Topology Table for AS(${e.asn})/ID(${e.rid ?? '0.0.0.0'})`, 'Codes: P - Passive, A - Active, U - Update, Q - Query, R - Reply,', '       r - reply Status, s - sia Status', ''];
+export function topology(c: CliCtx, e: EigrpDev, all: boolean, v: 4 | 6 = 4): string {
+  const L = [`EIGRP-IPv${v} Topology Table for AS(${e.asn})/ID(${e.rid ?? '0.0.0.0'})`, 'Codes: P - Passive, A - Active, U - Update, Q - Query, R - Reply,', '       r - reply Status, s - sia Status', ''];
   for (const t of e.topo) {
     const succ = t.paths.filter((p) => p.successor).length;
-    L.push(`P ${t.prefix}/${maskToPrefix(t.mask)}, ${succ} successors, FD is ${t.fd}${t.ext && !t.origin ? ', external' : ''}`);
+    L.push(`P ${t.prefix}/${bitsOf(t.mask)}, ${succ} successors, FD is ${t.fd}${t.ext && !t.origin ? ', external' : ''}`);
     for (const p of all ? t.all ?? t.paths : t.paths) L.push(t.connected ? `        via Connected, ${p.iface}` : t.origin ? `        via ${t.origin} (${p.metric}/0)${p.iface ? ', ' + p.iface : ''}` : `        via ${p.via} (${p.metric}/${p.rd}), ${p.iface}${p.successor ? '' : p.feasible ? '   <- feasible successor' : '   <- not feasible: the reported distance is not below the FD'}`);
   }
   return L.join('\n');
@@ -190,7 +195,10 @@ function entry(e: EigrpDev, ip: string, mask?: string, bits?: number): string {
   const hits = e.topo.filter((t) => (mask ? t.prefix === networkOf(ip, mask) && t.mask === mask : bits !== undefined ? t.prefix === ip && maskToPrefix(t.mask) === bits : networkOf(ip, t.mask) === t.prefix && t.mask !== '0.0.0.0'));
   const t: EigrpTopoEntry | undefined = hits.sort((a, b) => maskToPrefix(b.mask) - maskToPrefix(a.mask))[0];
   if (!t) return `EIGRP-IPv4 Topology Entry for AS(${e.asn})/ID(${e.rid ?? '0.0.0.0'})\n%Entry ${ip}/${mask ? maskToPrefix(mask) : bits ?? 32} not in topology table`;
-  const L = [`EIGRP-IPv4 Topology Entry for AS(${e.asn})/ID(${e.rid ?? '0.0.0.0'}) for ${t.prefix}/${maskToPrefix(t.mask)}`, `  State is Passive, Query origin flag is 1, ${t.paths.filter((p) => p.successor).length} Successor(s), FD is ${t.fd}`, '  Descriptor Blocks:'];
+  return topoEntryText(e, t, 4);
+}
+export function topoEntryText(e: EigrpDev, t: EigrpTopoEntry, v: 4 | 6): string {
+  const L = [`EIGRP-IPv${v} Topology Entry for AS(${e.asn})/ID(${e.rid ?? '0.0.0.0'}) for ${t.prefix}/${bitsOf(t.mask)}`, `  State is Passive, Query origin flag is 1, ${t.paths.filter((p) => p.successor).length} Successor(s), FD is ${t.fd}`, '  Descriptor Blocks:'];
   const vector = (p: EigrpPath) => ['      Vector metric:', `        Minimum bandwidth is ${p.bw ?? 0} Kbit`, `        Total delay is ${p.delay ?? 0} microseconds`, '        Reliability is 255/255', '        Load is 1/255', '        Minimum MTU is 1500', `        Hop count is ${p.hops ?? 0}`];
   for (const p of t.all ?? t.paths) {
     L.push(`  ${t.connected ? '0.0.0.0' : p.via ?? '0.0.0.0'} (${p.iface || 'Null0'}), from ${t.connected ? 'Connected' : t.origin ?? p.via}, Send flag is 0x0`, `      Composite metric is (${p.metric}/${p.rd}), route is ${t.ext ? 'External' : 'Internal'}`, ...vector(p));

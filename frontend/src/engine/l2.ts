@@ -8,6 +8,7 @@ import { findIface, isHostType, shortIfName } from './devices';
 import { wildMatch } from './ip';
 import { logMessage } from './console';
 import { netTime } from './time';
+import { timerOf } from './stp';
 import { portTimers, secondsLeft } from './stptime';
 
 export interface L2Hop {
@@ -100,7 +101,7 @@ export function farEnds(topo: Topology, st: Pick<DerivedState, 'byEnd' | 'off'>,
 }
 
 /** size of the largest IP packet of an interface */
-export const ifMtu = (i: Iface | undefined) => i?.ipMtu ?? i?.ifMtu ?? (i?.kind === 'tunnel' ? 1476 : 1500);
+export const ifMtu = (i: Iface | undefined) => i?.ipMtu ?? i?.ifMtu ?? (i?.kind !== 'tunnel' ? 1500 : !i.tunMode || i.tunMode === 'gre' || i.tunMode === 'ipsec' ? 1476 : 1480);
 
 const macNum = (m: string) => BigInt('0x' + m.replace(/\W/g, ''));
 /** MAC address against an address with a wildcard mask */
@@ -159,10 +160,10 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
 
   /** the port listens or learns: it will forward soon */
   const waiting = (d: Device, port: string, vlan: number): string | undefined => {
-    const m = portTimers(topo)?.get(`${d.id}|${port}|${vlan}`);
+    const m = portTimers(topo)?.get(`${d.id}|${port}|${timerOf(d, vlan)}`);
     if (!m?.wait) return undefined;
     const s = secondsLeft(topo, m);
-    return `${d.name} ${shortIfName(port)} does not forward yet: spanning tree is ${m.s === 'LRN' ? 'learning' : m.s === 'LIS' ? 'listening' : 'discarding'} (amber light), ${s} second${s === 1 ? '' : 's'} to go${d.ios?.stpMode === 'rapid-pvst' || port.startsWith('Port') ? '' : '. Wait, use "Fast forward", or set "spanning-tree portfast" on ports of PCs'}`;
+    return `${d.name} ${shortIfName(port)} does not forward yet: spanning tree is ${m.s === 'LRN' ? 'learning' : m.s === 'LIS' ? 'listening' : 'discarding'} (amber light), ${s} second${s === 1 ? '' : 's'} to go${d.ios?.stpMode !== 'pvst' || port.startsWith('Port') ? '' : '. Wait, use "Fast forward", or set "spanning-tree portfast" on ports of PCs'}`;
   };
 
   const bridge = (dev: string, vlan: number, inPort: string | null, inLinkId: string | null, path: L2Hop[]) => {
@@ -257,7 +258,7 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       }
       if (st.blocked.has(`${d.id}|${logical}|${vlan}`)) {
         const w = waiting(d, logical, vlan);
-        if (w && portTimers(topo)?.get(`${d.id}|${logical}|${vlan}`)?.s === 'LRN') learn(d, vlan, logical);
+        if (w && portTimers(topo)?.get(`${d.id}|${logical}|${timerOf(d, vlan)}`)?.s === 'LRN') learn(d, vlan, logical);
         drop(w ?? `${d.name} ${shortIfName(port)} is in STP blocking state for VLAN ${vlan}`);
         return;
       }

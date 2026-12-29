@@ -2,8 +2,9 @@
 // VTP, LACP, PAgP, the hellos and updates of the routing protocols, HSRP, VRRP, router
 // advertisements, keepalives of serial lines, NTP.
 // Every sender has its own rhythm, the same one that "debug", dead timers and "show" use.
+import { isMst } from './stp';
 import type { Device, Iface, SimStep, SimWire, Topology } from './types';
-import { getState, type DerivedState } from './compute';
+import { getState, type DerivedState, type StpVlan } from './compute';
 import { getState6 } from './compute6';
 import { findIface, hostOf, isHostType, isIosDevice, isSwitchType, shortIfName } from './devices';
 import { ipToInt, maskToPrefix } from './ip';
@@ -18,6 +19,7 @@ import { vtpMode } from './vtp';
 import { hwModel, hwOf } from './hardware';
 import { netTime } from './time';
 import { nextBeat } from './ages';
+import { senders6 } from './background6';
 
 export interface Sender {
   proto: string;
@@ -82,7 +84,7 @@ function toNext(ctx: SimCtx, d: Device, ports: { port: string; tag?: number }[],
 }
 
 /** an IP packet for a multicast group of one network (OSPF hello, RIP update, HSRP ...) */
-function toGroup(ctx: SimCtx, d: Device, i: Iface, m: { proto: string; title: string; body?: Body; to: string; note?: string }, pkt: Partial<SimStep> & { text: string }, takes: string[], ignore: string) {
+export function toGroup(ctx: SimCtx, d: Device, i: Iface, m: { proto: string; title: string; body?: Body; to: string; note?: string }, pkt: Partial<SimStep> & { text: string }, takes: string[], ignore: string) {
   ctx.msg = newMsg({ proto: m.proto, title: m.title, from: d.name, to: m.to, note: m.note, body: m.body });
   if (i.kind === 'serial' || i.kind === 'tunnel') {
     // two ends only
@@ -98,61 +100,77 @@ function toGroup(ctx: SimCtx, d: Device, i: Iface, m: { proto: string; title: st
 
 /** all senders of a network at this moment */
 export function senders(topo: Topology, st: DerivedState = getState(topo)): Sender[] {
-  const out: Sender[] = [];
+  const out: Sender[] = senders6(topo, st);
   const on = (d: Device) => !st.off.has(d.id);
   const lineUp = (d: Device, i: Iface) => !!st.up.get(key(d.id, i.name))?.line;
 
   // ---- spanning tree: the root starts, every switch passes its own BPDU on
   for (const [v, m] of st.stp) {
-    for (const [root, rb] of m.bridges) {
-      if (rb.rootDev !== root || !rb.ports.length) continue;
-      const rd = topo.devices[root];
-      const t = rd.ios?.stpTimers?.[v];
-      out.push({
-        proto: 'STP',
-        dev: root,
-        every: t?.hello ?? 2,
-        who: `stp${v}`,
-        steps: (ctx) => {
-          const rapid = (d: Device) => d.ios?.stpMode === 'rapid-pvst';
-          let wave = [root];
-          const done = new Set(wave);
-          for (let hop = 0; wave.length && hop < 20; hop++) {
-            const next: string[] = [];
-            for (const id of wave) {
-              const b = m.bridges.get(id)!;
-              const d = topo.devices[id];
-              const ports = b.ports.filter((p) => p.role === 'Desg' && !p.inconsistent && !findIface(d, p.port)?.bpdufilter);
-              const phys = (p: string) => st.channels.get(key(id, p))?.bundled[0] ?? p;
-              ctx.msg = newMsg({
-                proto: 'STP',
-                title: `${rapid(d) ? 'RSTP' : 'STP'} BPDU of VLAN ${v}`,
-                from: d.name,
-                to: 'the next switches',
-                note: id === root ? 'I am the root' : `root cost ${b.rootCost}`,
-                body: [['Protocol', rapid(d) ? 'Rapid spanning tree, version 2' : 'Spanning tree, version 0'], ['Type', rapid(d) ? 'Rapid/Multiple Spanning Tree (0x02)' : 'Configuration (0x00)'], ['Root ID', `${rb.prio} / ${rb.mac}`], ['Root path cost', b.rootCost], ['Bridge ID', `${b.prio} / ${b.mac}`], ['Port ID', ports[0] ? `${ports[0].prio}.${ports[0].num}` : '-'], ['Message age', hop], ['Max age', t?.age ?? 20], ['Hello time', t?.hello ?? 2], ['Forward delay', t?.fwd ?? 15], ['VLAN', v]],
-              });
-              toNext(
-                ctx,
-                d,
-                ports.map((p) => ({ port: phys(p.port), tag: carry(st, id, p.port, v) ?? undefined })),
-                { text: `${d.name} sends its BPDU of VLAN ${v} out of its designated ports: ${id === root ? 'it is the root bridge' : `the root is ${rd.name}, cost ${b.rootCost}`}`, srcMac: b.mac, dstMac: v === 1 ? GROUP_MAC.stp : GROUP_MAC.pvst, l2proto: 'STP', vlan: v },
-                (x, i) => {
-                  if (!isSwitchType(x.type)) return x.type === 'hub' ? undefined : 'it is no switch, so a BPDU means nothing to it';
-                  const xp = m.bridges.get(x.id)?.ports.find((p) => phys(p.port) === i.name || p.port === i.name);
-                  if (xp && !done.has(x.id)) {
-                    done.add(x.id);
-                    next.push(x.id);
-                  }
-                  return xp?.state === 'BLK' ? 'this port stays blocked: another way to the root is better' : undefined;
-                },
-              );
-            }
-            wave = next;
+    const pvst = [...m.bridges.keys()].filter((id) => !isMst(topo.devices[id]));
+    if (!pvst.length) continue;
+    // an MST region sends a BPDU of every VLAN out of its border ports, so that PVST switches understand it
+    const border = [...m.bridges.keys()].filter((id) => isMst(topo.devices[id]) && m.bridges.get(id)!.ports.some((p) => p.bound === 'PVST' && p.role === 'Desg' && !p.inconsistent));
+    for (const root of [...pvst.filter((id) => m.bridges.get(id)!.rootDev === id && m.bridges.get(id)!.ports.length), ...border]) bpdus(v, m, root, border.length > 0);
+  }
+  const cist = st.mst.get(0);
+  if (cist) {
+    // every region starts with its regional root; one BPDU carries all instances
+    for (const [id, b] of cist.bridges) if (b.region === id && b.ports.length) bpdus(0, cist, id, false, true);
+  }
+  function bpdus(v: number, m: StpVlan, first: string, mixed: boolean, mst = false) {
+    const b0 = m.bridges.get(first)!;
+    const rd = topo.devices[b0.rootDev];
+    const rootBr = m.bridges.get(b0.rootDev) ?? st.stp.get(1)?.bridges.get(b0.rootDev) ?? b0;
+    const t = isMst(rd) ? rd.ios?.mstTimers : rd.ios?.stpTimers?.[v || 1];
+    out.push({
+      proto: 'STP',
+      dev: first,
+      every: t?.hello ?? 2,
+      who: mst ? 'mst' : `stp${v}`,
+      steps: (ctx) => {
+        const kind = (d: Device) => (mst ? 'MST' : d.ios?.stpMode === 'rapid-pvst' || isMst(d) ? 'RSTP' : 'STP');
+        let wave = [first];
+        const done = new Set(wave);
+        for (let hop = 0; wave.length && hop < 20; hop++) {
+          const next: string[] = [];
+          for (const id of wave) {
+            const b = m.bridges.get(id)!;
+            const d = topo.devices[id];
+            const ports = b.ports.filter((p) => p.role === 'Desg' && !p.inconsistent && !findIface(d, p.port)?.bpdufilter && (mst ? p.bound !== 'PVST' : !isMst(d) || p.bound === 'PVST'));
+            if (!ports.length) continue;
+            const phys = (p: string) => st.channels.get(key(id, p))?.bundled[0] ?? p;
+            const isRoot = b.rootDev === id;
+            const version = { MST: 'Multiple spanning tree, version 3', RSTP: 'Rapid spanning tree, version 2', STP: 'Spanning tree, version 0' }[kind(d)];
+            const records = mst ? [...st.mst].filter(([n, x]) => n && x.bridges.has(id)).map(([n, x]) => [`MSTI ${n}`, `root ${x.bridges.get(x.bridges.get(id)!.rootDev)!.prio} / ${x.bridges.get(x.bridges.get(id)!.rootDev)!.mac}, cost ${x.bridges.get(id)!.rootCost}`] as [string, string]) : [];
+            ctx.msg = newMsg({
+              proto: 'STP',
+              title: mst ? 'MST BPDU of all instances' : `${kind(d)} BPDU of VLAN ${v}`,
+              from: d.name,
+              to: 'the next switches',
+              note: isRoot ? 'I am the root' : `root cost ${b.rootCost}`,
+              body: [['Protocol', version], ['Type', kind(d) === 'STP' ? 'Configuration (0x00)' : 'Rapid/Multiple Spanning Tree (0x02)'], ['Root ID', `${rootBr.prio} / ${rootBr.mac}`], ['Root path cost', b.rootCost], ['Bridge ID', `${b.prio} / ${b.mac}`], ['Port ID', `${ports[0].prio}.${ports[0].num}`], ['Message age', hop], ['Max age', t?.age ?? 20], ['Hello time', t?.hello ?? 2], ['Forward delay', t?.fwd ?? 15], ...(mst ? ([['Region', `${d.ios?.mst?.name ?? '(no name)'}, revision ${d.ios?.mst?.rev ?? 0}`], ['Regional root', topo.devices[b.region!]?.name ?? '-'], ['Internal cost', b.inner ?? 0], ['Remaining hops', b.hops ?? 20], ...records] as [string, string | number][]) : ([['VLAN', v]] as [string, number][]))],
+            });
+            toNext(
+              ctx,
+              d,
+              ports.map((p) => ({ port: phys(p.port), tag: mst ? undefined : (carry(st, id, p.port, v) ?? undefined) })),
+              { text: `${d.name} sends its ${mst ? 'MST BPDU with all instances' : `BPDU of VLAN ${v}`} out of its designated ports: ${isRoot ? 'it is the root bridge' : `the root is ${rd.name}, cost ${b.rootCost}`}${mixed && isMst(d) ? ' (the MST region speaks PVST here)' : ''}`, srcMac: b.mac, dstMac: mst || v === 1 ? GROUP_MAC.stp : GROUP_MAC.pvst, l2proto: 'STP', vlan: mst ? undefined : v },
+              (x, i) => {
+                if (!isSwitchType(x.type)) return x.type === 'hub' ? undefined : 'it is no switch, so a BPDU means nothing to it';
+                const xp = m.bridges.get(x.id)?.ports.find((p) => phys(p.port) === i.name || p.port === i.name);
+                // MST: the BPDU stays in its region; the next region has its own regional root
+                if (xp && !done.has(x.id) && (mst ? m.bridges.get(x.id)!.region === first : !isMst(x))) {
+                  done.add(x.id);
+                  next.push(x.id);
+                }
+                return xp?.state === 'BLK' ? 'this port stays blocked: another way to the root is better' : undefined;
+              },
+            );
           }
-        },
-      });
-    }
+          wave = next;
+        }
+      },
+    });
   }
 
   for (const d of Object.values(topo.devices)) {
@@ -313,6 +331,7 @@ export function senders(topo: Topology, st: DerivedState = getState(topo)): Send
     for (const i of d.interfaces)
       for (const h of st.hsrp.get(key(d.id, i.name)) ?? []) {
         const v = h.proto === 'vrrp';
+        if (h.v6 || h.proto === 'glbp') continue; // see background6.ts
         if (h.state === 'Listen' || h.state === 'Init' || (v && h.state !== 'Active')) continue;
         const g = (v ? i.vrrp : i.standby)?.find((x) => x.group === h.group);
         const v2 = !v && i.standbyVersion === 2;
@@ -338,7 +357,7 @@ export function senders(topo: Topology, st: DerivedState = getState(topo)): Send
     if (d.ios.ipv6Routing) {
       const s6 = getState6(topo);
       for (const i of d.interfaces) {
-        if (i.kind === 'loopback' || i.kind === 'serial' || i.kind === 'tunnel') continue;
+        if (i.kind === 'loopback' || i.kind === 'serial' || i.kind === 'tunnel' || i.ndSuppress) continue;
         const all = s6.addrs.get(key(d.id, i.name)) ?? [];
         const ll = all.find((a) => a.type === 'link-local');
         if (!ll) continue;

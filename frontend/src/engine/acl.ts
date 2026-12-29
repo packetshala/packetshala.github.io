@@ -66,11 +66,11 @@ export function portMatch(op: string | undefined, ports: number[] | undefined, p
 }
 
 export function entryMatches(acl: Acl, e: AclEntry, pkt: Packet): boolean {
-  if (e.remark !== undefined) return false;
+  if (e.remark !== undefined || e.off) return false;
   if (!wildMatch(pkt.src, e.src, e.srcWild)) return false;
   if (acl.type === 'standard') return true;
   if (!wildMatch(pkt.dst, e.dst, e.dstWild)) return false;
-  if (e.proto !== 'ip' && e.proto !== pkt.proto) return false;
+  if (e.proto !== 'ip' && e.proto !== pkt.proto && !(e.proto === '41' && pkt.proto === 'ipv6')) return false;
   if (e.fragments) return false; // no packet of the simulation is a later fragment
   const d = pkt.dscp ?? 0;
   if (e.dscp !== undefined && e.dscp !== d) return false;

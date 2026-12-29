@@ -1,4 +1,9 @@
 // running-config / startup-config text generation + password encodings
+import { mstIfLines, mstLines } from './mst';
+import { distLines, extraLines, ifaceExtraLines, trackLines, vrfLines } from './extras';
+import { glbpLines } from './fhrpmore';
+import { natMoreLines } from './natmore';
+import { ifaceRouting6, ospf6Lines, routing6Lines } from './ipv6rt';
 import { voiceLines } from './voice';
 import type { Device, Iface, IosConfig } from '../types';
 import { entryText } from '../acl';
@@ -63,6 +68,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
     }
   }
   if (sw && !i.switchport && (i.kind === 'eth' || i.kind === 'portchannel')) L.push(' no switchport');
+  if (i.vrf) L.push(d.ios!.vrfs?.find((v) => v.name === i.vrf)?.old ? ` ip vrf forwarding ${i.vrf}` : ` vrf forwarding ${i.vrf}`);
   for (const x of i.secondary ?? []) L.push(` ip address ${x.ip} ${x.mask} secondary`);
   if (i.dhcpClient) L.push(' ip address dhcp');
   else if (i.ip && i.mask) L.push(` ip address ${i.ip} ${i.mask}`);
@@ -71,6 +77,9 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.aclIn) L.push(` ip access-group ${i.aclIn} in`);
   if (i.aclOut) L.push(` ip access-group ${i.aclOut} out`);
   if (i.nat) L.push(` ip nat ${i.nat}`);
+  L.push(...ifaceExtraLines(i));
+  if (i.natptPrefix) L.push(` ipv6 nat prefix ${i.natptPrefix.prefix}${i.natptPrefix.mapped ? ' v4-mapped' : ''}${i.natptPrefix.acl ? ' ' + i.natptPrefix.acl : ''}`);
+  else if (i.natpt) L.push(' ipv6 nat');
   if (i.ospfCost) L.push(` ip ospf cost ${i.ospfCost}`);
   if (i.ospfPriority !== undefined) L.push(` ip ospf priority ${i.ospfPriority}`);
   if (i.ospfHello) L.push(` ip ospf hello-interval ${i.ospfHello}`);
@@ -80,7 +89,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.dhcpSnoopTrust) L.push(' ip dhcp snooping trust');
   if (i.arpInspTrust) L.push(' ip arp inspection trust');
   L.push(...ifaceLines6(i), ...ifaceServices6(i));
-  L.push(...fhrpLines(i), ...l2ExtraLines(i));
+  L.push(...fhrpLines(i), ...glbpLines(i), ...l2ExtraLines(i));
   if (i.channelGroup) L.push(` channel-group ${i.channelGroup.id} mode ${i.channelGroup.mode}`);
   if (i.speedSetting && i.speedSetting !== 'auto') L.push(` speed ${i.speedSetting}`);
   if (i.duplexSetting && i.duplexSetting !== 'auto') L.push(` duplex ${i.duplexSetting}`);
@@ -96,6 +105,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.stpGuard) L.push(` spanning-tree guard ${i.stpGuard}`);
   if (i.stpCost) L.push(` spanning-tree cost ${i.stpCost}`);
   if (i.stpPortPriority !== undefined) L.push(` spanning-tree port-priority ${i.stpPortPriority}`);
+  L.push(...mstIfLines(i));
   L.push(...tunnelLines(i));
   for (const x of i.extra || []) L.push(` ${x}`);
   if (i.shutdown) L.push(' shutdown');
@@ -145,7 +155,10 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   for (const n of ios.nameServers) L.push(`ip name-server ${n}`);
   for (const [h, ip] of Object.entries(ios.hosts)) L.push(`ip host ${h} ${ip}`);
   if (d.type === 'l3switch' && ios.ipRouting) L.push('ip routing');
+  L.push(...vrfLines(ios));
   if (ios.ipv6Routing) L.push('ipv6 unicast-routing');
+  // before the interfaces: the same words also exist on an interface
+  if (ios.natpt?.prefix) L.push(`ipv6 nat prefix ${ios.natpt.prefix}`);
   if (ios.sshVersion && (ios.sshFixed || (ios.rsaBits && ios.sshVersion === 2))) L.push(`ip ssh version ${ios.sshVersion}`);
   if (ios.sshTimeout !== undefined) L.push(`ip ssh time-out ${ios.sshTimeout}`);
   if (ios.sshRetries !== undefined) L.push(`ip ssh authentication-retries ${ios.sshRetries}`);
@@ -162,7 +175,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   if (ios.scpServer) L.push('ip scp server enable');
   if (ios.ftpUser) L.push(`ip ftp username ${ios.ftpUser}`);
   if (ios.ftpPass) L.push(`ip ftp password ${pwLine(ios, ios.ftpPass)}`);
-  for (const t of ios.tracks || []) L.push(`track ${t.id} interface ${t.iface} ${t.what}`);
+  L.push(...trackLines(ios));
   for (const [n, p] of Object.entries(ios.raGuardPolicies || {})) L.push(`ipv6 nd raguard policy ${n}`, ` device-role ${p.role}`, ...(p.trusted ? [' trusted-port'] : []), '!');
   if (ios.vtpMode) L.push(`vtp mode ${ios.vtpMode}`);
   if (ios.vtpDomain) L.push(`vtp domain ${ios.vtpDomain}`);
@@ -171,6 +184,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   if (isSwitchType(d.type)) {
     L.push(`spanning-tree mode ${ios.stpMode}`, 'spanning-tree extend system-id');
     for (const x of ios.extraLines) if (stp(x)) L.push(x);
+    L.push(...mstLines(ios));
     for (const [v, p] of Object.entries(ios.stpPriority)) L.push(`spanning-tree vlan ${v} priority ${p}`);
     for (const [v, x] of Object.entries(ios.stpTimers ?? {})) {
       if (x.hello !== undefined) L.push(`spanning-tree vlan ${v} hello-time ${x.hello}`);
@@ -197,6 +211,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
       for (const p of o.passive) L.push(` no passive-interface ${p}`);
     } else for (const p of o.passive) L.push(` passive-interface ${p}`);
     for (const n of o.networks) L.push(` network ${n.ip} ${n.wildcard} area ${n.area}`);
+    L.push(...distLines(o.dist));
     if (o.defaultOriginate) L.push(` default-information originate${ios.extraLines.includes('__ospf_default_always') ? ' always' : ''}${o.defaultOriginateMetric !== undefined ? ` metric ${o.defaultOriginateMetric}` : ''}${o.defaultOriginateType ? ` metric-type ${o.defaultOriginateType}` : ''}`);
     L.push('!');
   }
@@ -207,6 +222,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   }
   for (const [w, k] of NAT_TIMERS) if (ios.natTimeout?.[k] !== undefined) L.push(`ip nat translation ${w} ${ios.natTimeout[k] === -1 ? 'never' : ios.natTimeout[k]}`);
   for (const s of ios.nat.statics) L.push(s.proto ? `ip nat inside source static ${s.proto} ${s.local} ${s.lport} ${s.iface ? 'interface ' + s.iface : s.global} ${s.gport}` : `ip nat inside source static ${s.local} ${s.global}`);
+  L.push(...natMoreLines(ios));
   if (d.type !== 'switch') L.push(ios.noIpClassless ? 'no ip classless' : 'ip classless');
   for (const n of ios.defaultNetworks ?? []) L.push(`ip default-network ${n}`);
   if (ios.http) L.push('ip http server');
@@ -214,7 +230,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   if (ios.noForwardUdp?.length === 8) L.push('no ip forward-protocol udp');
   else for (const n of ios.noForwardUdp ?? []) L.push(`no ip forward-protocol udp ${n}`);
   for (const n of ios.forwardUdp ?? []) L.push(`ip forward-protocol udp ${n}`);
-  for (const r of ios.staticRoutes) L.push(`ip route ${r.prefix} ${r.mask}${r.iface ? ' ' + r.iface : ''}${r.nextHop ? ' ' + r.nextHop : ''}${r.ad !== 1 ? ' ' + r.ad : ''}${r.tag !== undefined ? ` tag ${r.tag}` : ''}${r.name ? ` name ${r.name}` : ''}${r.track !== undefined ? ` track ${r.track}` : ''}${r.permanent ? ' permanent' : ''}`);
+  for (const r of ios.staticRoutes) L.push(`ip route ${r.vrf ? `vrf ${r.vrf} ` : ''}${r.prefix} ${r.mask}${r.iface ? ' ' + r.iface : ''}${r.nextHop ? ' ' + r.nextHop : ''}${r.ad !== 1 ? ' ' + r.ad : ''}${r.tag !== undefined ? ` tag ${r.tag}` : ''}${r.name ? ` name ${r.name}` : ''}${r.track !== undefined ? ` track ${r.track}` : ''}${r.permanent ? ' permanent' : ''}`);
   for (const a of ios.arps ?? []) L.push(`arp ${a.ip} ${a.mac} ARPA`);
   if (ios.macAging !== undefined) L.push(`mac address-table aging-time ${ios.macAging}`);
   for (const m of ios.macStatics ?? []) L.push(`mac address-table static ${m.mac} vlan ${m.vlan} ${m.port ? `interface ${m.port}` : 'drop'}`);
@@ -225,6 +241,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   L.push(...ripLines(d));
   L.push(...bgpLines({ ...d, ios }));
   L.push(...mapLines(ios));
+  L.push(...extraLines(ios));
   L.push(...services6Lines(ios));
   for (const acl of Object.values(ios.acls)) {
     if (acl.numbered) {
@@ -380,13 +397,14 @@ function viewLines(o: IosConfig): string[] {
 function ifaceLines6(i: Iface): string[] {
   const L: string[] = [];
   for (const v6 of i.ipv6 || []) L.push(` ipv6 address ${v6}`);
-  if (i.ipv6Autoconfig) L.push(' ipv6 address autoconfig');
+  if (i.ipv6Autoconfig) L.push(` ipv6 address autoconfig${i.ipv6AutoDef ? ' default' : ''}`);
   if (i.ipv6Enable) L.push(' ipv6 enable');
-  if (i.ospf6) L.push(` ipv6 ospf ${i.ospf6.pid} area ${i.ospf6.area}`);
+  if (i.ospf6) L.push(` ipv6 ospf ${i.ospf6.pid} area ${i.ospf6.area}${i.ospf6.inst ? ` instance ${i.ospf6.inst}` : ''}`);
   if (i.ospf6Cost) L.push(` ipv6 ospf cost ${i.ospf6Cost}`);
   if (i.ospf6Priority !== undefined) L.push(` ipv6 ospf priority ${i.ospf6Priority}`);
   if (i.ospf6Hello) L.push(` ipv6 ospf hello-interval ${i.ospf6Hello}`);
   if (i.ospf6Dead) L.push(` ipv6 ospf dead-interval ${i.ospf6Dead}`);
+  L.push(...ifaceRouting6(i));
   return L;
 }
 
@@ -401,9 +419,10 @@ function globalLines6(d: Device): string[] {
       L.push(' passive-interface default');
       for (const x of p.passive) L.push(` no passive-interface ${x}`);
     } else for (const x of p.passive) L.push(` passive-interface ${x}`);
-    if (p.defaultOriginate) L.push(` default-information originate${p.defaultAlways ? ' always' : ''}`);
-    L.push('!');
+    if (p.defaultOriginate) L.push(` default-information originate${p.defaultAlways ? ' always' : ''}${p.defaultOriginateMetric !== undefined ? ` metric ${p.defaultOriginateMetric}` : ''}${p.defaultOriginateType === 1 ? ' metric-type 1' : ''}`);
+    L.push(...ospf6Lines(p), '!');
   }
+  L.push(...routing6Lines(o));
   return L;
 }
 
@@ -420,6 +439,7 @@ function ripLines(d: Device): string[] {
     for (const x of p.passive) L.push(` no passive-interface ${x}`);
   } else for (const x of p.passive) L.push(` passive-interface ${x}`);
   for (const n of p.networks) L.push(` network ${n}`);
+  L.push(...distLines(p.dist));
   for (const r of p.redist || []) L.push(redistLine('rip', r));
   if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric}`);
   if (p.distance) L.push(` distance ${p.distance}`);
@@ -439,6 +459,7 @@ function eigrpLines(d: Device): string[] {
       for (const x of p.passive) L.push(` no passive-interface ${x}`);
     } else for (const x of p.passive) L.push(` passive-interface ${x}`);
     for (const n of p.networks) L.push(` network ${n.ip}${n.wildcard ? ' ' + n.wildcard : ''}`);
+    L.push(...distLines(p.dist));
     for (const r of p.redist || []) L.push(redistLine('eigrp', r));
     if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric.join(' ')}`);
     if (p.distance) L.push(` distance eigrp ${p.distance.join(' ')}`);

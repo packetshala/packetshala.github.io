@@ -1,9 +1,10 @@
+import { instanceOf, isMst, stpGroups } from '../stp';
 import { tunnelText } from './vpn';
 import { natGlobal } from '../sim';
 import { eigrpDelay } from '../eigrp';
 import { hwModel, hwModule, hwOf } from '../hardware';
 import type { Device, Iface, Topology } from '../types';
-import { getState, ospfCost, type DerivedState, type Route } from '../compute';
+import { getState, ospfCost, type DerivedState, type Route, type StpPortInfo } from '../compute';
 import { findIface, hostOf, ifOrder, isHostType, isL3Iface, isSwitchType, shortIfName } from '../devices';
 import { ipToInt, maskToPrefix, networkOf, vlanListToString } from '../ip';
 import { entryText } from '../acl';
@@ -254,9 +255,10 @@ function routeLine(topo: Topology, d: Device, r: Route): string[] {
   return out;
 }
 
-export function showIpRoute(topo: Topology, d: Device, filter?: string, only?: (r: Route) => boolean): string {
+/** table: the routes of a VRF */
+export function showIpRoute(topo: Topology, d: Device, filter?: string, only?: (r: Route) => boolean, table?: Route[]): string {
   const st = getState(topo);
-  const routes = st.routes.get(d.id);
+  const routes = table ?? st.routes.get(d.id);
   if (!routes) {
     const gw = d.ios?.defaultGateway;
     return `Default gateway is ${gw ?? 'not set'}\n\nHost               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty`;
@@ -347,26 +349,38 @@ export const cdpIf = (n: string) => shortIfName(n).replace(/^Gi/, 'Gig ').replac
 export const cdpName = (x: Device) => (x.type === 'ipphone' ? `SEP${x.interfaces[0].mac.replace(/\./g, '').toUpperCase()}` : hostOf(x));
 export const cdpPort = (x: Device, n: string) => (x.type === 'ipphone' ? (n === 'PC' ? 'Port 2' : 'Port 1') : n);
 
-/** spanning tree timers of a bridge for one VLAN ("spanning-tree vlan 1 forward-time 10") */
+/** spanning tree timers of a bridge for one VLAN ("spanning-tree vlan 1 forward-time 10"); MST has one set for all */
 export const stpTimer = (d: Device | undefined, v: number) => {
-  const t = d?.ios?.stpTimers?.[v];
+  const t = d?.ios?.stpMode === 'mst' ? d.ios.mstTimers : d?.ios?.stpTimers?.[v];
   return { hello: t?.hello ?? 2, fwd: t?.fwd ?? 15, age: t?.age ?? 20 };
 };
+export const stpProto = (d: Device): string => ({ pvst: 'ieee', 'rapid-pvst': 'rstp', mst: 'mstp' })[d.ios?.stpMode ?? 'pvst'];
+/** the last column: "P2p Edge", "P2p Bound(PVST)", "P2p *ROOT_Inc" */
+export const stpType = (d: Device, p: StpPortInfo): string =>
+  `${findIface(d, p.port)?.stpLink === 'shared' ? 'Shr' : 'P2p'}${p.edge ? ' Edge' : ''}${p.bound ? ` Bound(${p.bound})` : ''}${p.inconsistent ? ` *${p.why ?? 'PVID_Inc'}` : ''}`;
+export const stpPorts = (d: Device, ports: StpPortInfo[]): string[] => [
+  `${pad('Interface', 17)}${pad('Role', 5)}${pad('Sts', 4)}${pad('Cost', 10)}${pad('Prio.Nbr', 9)}Type`,
+  '---------------- ---- --- --------- -------- --------------------------------',
+  ...[...ports].sort((a, c) => a.num - c.num).map((p) => `${pad(shortIfName(p.port), 17)}${pad(p.role, 5)}${pad(p.inconsistent && d.ios?.stpMode === 'mst' ? 'BKN' : p.state, 4)}${pad(p.cost, 10)}${pad(`${p.prio}.${p.num}`, 9)}${stpType(d, p)}`),
+];
 
 export function showSpanningTree(topo: Topology, d: Device, vlanFilter?: number): string {
   const st = getState(topo);
+  const mst = isMst(d);
   const out: string[] = [];
-  for (const [v, info] of [...st.stp.entries()].sort((a, b) => a[0] - b[0])) {
-    if (vlanFilter !== undefined && v !== vlanFilter) continue;
-    const b = info.bridges.get(d.id);
-    if (!b || !b.ports.length) continue;
-    const root = info.bridges.get(b.rootDev)!;
+  for (const { id: v, name, info } of stpGroups(st, d)) {
+    // an MST switch answers with the instance of the VLAN
+    if (vlanFilter !== undefined && v !== (mst ? instanceOf(d.ios!.mst, vlanFilter) : vlanFilter)) continue;
+    const b = info.bridges.get(d.id)!;
+    if (!b.ports.length) continue;
+    // the root can be a PVST switch outside of the region
+    const root = info.bridges.get(b.rootDev) ?? st.stp.get(1)?.bridges.get(b.rootDev) ?? b;
     const isRoot = b.rootDev === d.id;
-    out.push(`VLAN${String(v).padStart(4, '0')}`, `  Spanning tree enabled protocol ${d.ios?.stpMode === 'rapid-pvst' ? 'rstp' : 'ieee'}`);
+    out.push(name, `  Spanning tree enabled protocol ${stpProto(d)}`);
     out.push(`  Root ID    Priority    ${root.prio}`, `             Address     ${root.mac}`);
     if (isRoot) out.push('             This bridge is the root');
     else {
-      const rp = b.ports.find((p) => p.role === 'Root');
+      const rp = b.ports.find((p) => p.port === b.rootPort);
       out.push(`             Cost        ${b.rootCost}`, `             Port        ${rp?.num ?? '-'}(${b.rootPort})`);
     }
     const times = (x: Device | undefined) => {
@@ -374,12 +388,8 @@ export function showSpanningTree(topo: Topology, d: Device, vlanFilter?: number)
       return `             Hello Time  ${n.hello} sec  Max Age ${n.age} sec  Forward Delay ${n.fwd} sec`;
     };
     out.push(times(topo.devices[b.rootDev]), '');
-    out.push(`  Bridge ID  Priority    ${b.prio}  (priority ${b.prio - v} sys-id-ext ${v})`, `             Address     ${b.mac}`, times(d), `             Aging Time  ${d.ios?.macAging ?? 300} sec`, '');
-    out.push(`${pad('Interface', 17)}${pad('Role', 5)}${pad('Sts', 4)}${pad('Cost', 10)}${pad('Prio.Nbr', 9)}Type`, '---------------- ---- --- --------- -------- --------------------------------');
-    for (const p of [...b.ports].sort((a, c) => a.num - c.num)) {
-      out.push(`${pad(shortIfName(p.port), 17)}${pad(p.role, 5)}${pad(p.state, 4)}${pad(p.cost, 10)}${pad(`${p.prio}.${p.num}`, 9)}${p.inconsistent ? `P2p *${p.why ?? 'PVID_Inc'}` : p.edge ? 'P2p Edge' : findIface(d, p.port)?.stpLink === 'shared' ? 'Shr' : 'P2p'}`);
-    }
-    out.push('');
+    out.push(`  Bridge ID  Priority    ${b.prio}  (priority ${b.prio - v} sys-id-ext ${v})`, `             Address     ${b.mac}`, times(d), ...(mst ? [''] : [`             Aging Time  ${d.ios?.macAging ?? 300} sec`, '']));
+    out.push(...stpPorts(d, b.ports), '');
   }
   if (!out.length) return vlanFilter !== undefined ? `Spanning tree instance(s) for vlan ${vlanFilter} does not exist.` : 'No spanning tree instance exists.';
   return out.join('\n');
@@ -525,7 +535,7 @@ export function showNat(d: Device, stats: boolean): string {
   if (stats) {
     const inside = d.interfaces.filter((i) => i.nat === 'inside').map((i) => i.name);
     const outside = d.interfaces.filter((i) => i.nat === 'outside').map((i) => i.name);
-    return [`Total translations: ${rt.length} (${rt.filter((e) => e.static).length} static, ${rt.filter((e) => !e.static).length} dynamic, ${rt.filter((e) => !e.static).length} extended)`, `Outside Interfaces: ${outside.join(', ')}`, `Inside Interfaces: ${inside.join(', ')}`, `Hits: ${d.runtime.natStat?.hits ?? 0}  Misses: ${d.runtime.natStat?.miss ?? 0}`, `Expired translations: ${d.runtime.natStat?.expired ?? 0}`, 'Dynamic mappings:', ...(d.ios?.nat.dynamics.length ? ['-- Inside Source', ...d.ios.nat.dynamics.flatMap((x, k) => natMapping(d, x, k + 1))] : [])].join('\n');
+    return [`Total translations: ${rt.length} (${rt.filter((e) => e.static).length} static, ${rt.filter((e) => !e.static).length} dynamic, ${rt.filter((e) => !e.static).length} extended)`, `Outside Interfaces: ${outside.join(', ')}`, `Inside Interfaces: ${inside.join(', ')}`, `Hits: ${d.runtime.natStat?.hits ?? 0}  Misses: ${d.runtime.natStat?.miss ?? 0}`, `Expired translations: ${d.runtime.natStat?.expired ?? 0}`, 'Dynamic mappings:', ...(d.ios?.nat.dynamics.length ? ['-- Inside Source', ...d.ios.nat.dynamics.flatMap((x, k) => natMapping(d, x, k + 1))] : []), ...(d.ios?.nat.outDynamics?.length ? ['-- Outside Source', ...d.ios.nat.outDynamics.flatMap((x, k) => natMapping(d, x, k + 1))] : [])].join('\n');
   }
   const L = [`${pad('Pro', 5)}${pad('Inside global', 22)}${pad('Inside local', 22)}${pad('Outside local', 22)}Outside global`];
   for (const s of d.ios?.nat.statics || []) {
@@ -536,6 +546,7 @@ export function showNat(d: Device, stats: boolean): string {
       else rt.push(e);
     } else if (!rt.some((e) => e.static && e.insideLocal === s.local)) rt.push({ proto: '---', insideLocal: s.local, insideGlobal: s.global, outsideLocal: '---', outsideGlobal: '---', static: true });
   }
+  for (const s of d.ios?.nat.outStatics ?? []) L.push(`${pad(s.proto ?? '---', 5)}${pad('---', 22)}${pad('---', 22)}${pad(s.local + (s.proto ? `:${s.lport}` : ''), 22)}${s.global}${s.proto ? `:${s.gport}` : ''}`);
   for (const e of rt) L.push(`${pad(e.proto, 5)}${pad(e.insideGlobal, 22)}${pad(e.insideLocal, 22)}${pad(e.outsideLocal, 22)}${e.outsideGlobal}`);
   return L.join('\n');
 }
@@ -671,20 +682,20 @@ export function showProtocols(topo: Topology, d: Device): string {
 export function showStpSummary(topo: Topology, d: Device): string {
   const st = getState(topo);
   const ios = d.ios!;
-  const rows: { v: number; blk: number; lis: number; lrn: number; fwd: number }[] = [];
-  const rootFor: number[] = [];
-  for (const [v, sv] of [...st.stp].sort((a, b) => a[0] - b[0])) {
-    const b = sv.bridges.get(d.id);
-    if (!b) continue;
-    if (b.rootDev === d.id) rootFor.push(v);
+  const rows: { v: string; blk: number; lis: number; lrn: number; fwd: number }[] = [];
+  const rootFor: string[] = [];
+  const mst = isMst(d);
+  for (const { name, info } of stpGroups(st, d)) {
+    const b = info.bridges.get(d.id)!;
+    if (b.rootDev === d.id) rootFor.push(name);
     const n = (s: string) => b.ports.filter((p) => p.state === s).length;
-    rows.push({ v, blk: n('BLK'), lis: n('LIS'), lrn: n('LRN'), fwd: n('FWD') });
+    rows.push({ v: name, blk: n('BLK'), lis: n('LIS'), lrn: n('LRN'), fwd: n('FWD') });
   }
-  const vl = (v: number) => `VLAN${String(v).padStart(4, '0')}`;
   const on = (l: string) => (ios.extraLines.includes(l) ? 'enabled' : 'disabled');
+  const on2 = ios.extraLines.includes('spanning-tree pathcost method long');
   const L = [
-    `Switch is in ${ios.stpMode} mode`,
-    `Root bridge for: ${rootFor.length ? rootFor.map(vl).join(', ') : 'none'}`,
+    `Switch is in ${ios.stpMode} mode${mst ? ' (IEEE Standard)' : ''}`,
+    `Root bridge for: ${rootFor.length ? rootFor.join(', ') : 'none'}`,
     'Extended system ID                      is enabled',
     `Portfast Default                        is ${on('spanning-tree portfast default')}`,
     `PortFast BPDU Guard Default             is ${on('spanning-tree portfast bpduguard default')}`,
@@ -693,15 +704,15 @@ export function showStpSummary(topo: Topology, d: Device): string {
     'EtherChannel misconfig guard            is enabled',
     `UplinkFast                              is ${on('spanning-tree uplinkfast')}`,
     `BackboneFast                            is ${on('spanning-tree backbonefast')}`,
-    'Pathcost method used                    is short',
+    `Configured Pathcost method used is ${on2 ? 'long' : 'short'}${mst && !on2 ? ' (Operational value is long)' : ''}`,
     '',
     'Name                   Blocking Listening Learning Forwarding STP Active',
     '---------------------- -------- --------- -------- ---------- ----------',
   ];
   const row = (n: string, r: { blk: number; lis: number; lrn: number; fwd: number }) => `${pad(n, 23)}${lpad(r.blk, 8)}${lpad(r.lis, 10)}${lpad(r.lrn, 9)}${lpad(r.fwd, 11)}${lpad(r.blk + r.lis + r.lrn + r.fwd, 11)}`;
-  for (const r of rows) L.push(row(vl(r.v), r));
+  for (const r of rows) L.push(row(r.v, r));
   L.push('---------------------- -------- --------- -------- ---------- ----------');
   const sum = (k: 'blk' | 'lis' | 'lrn' | 'fwd') => rows.reduce((s, r) => s + r[k], 0);
-  L.push(row(`${rows.length} vlan${rows.length === 1 ? '' : 's'}`, { blk: sum('blk'), lis: sum('lis'), lrn: sum('lrn'), fwd: sum('fwd') }));
+  L.push(row(`${rows.length} ${mst ? 'mst' : 'vlan'}${rows.length === 1 ? '' : 's'}`, { blk: sum('blk'), lis: sum('lis'), lrn: sum('lrn'), fwd: sum('fwd') }));
   return L.join('\n');
 }

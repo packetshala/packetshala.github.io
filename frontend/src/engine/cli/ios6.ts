@@ -57,7 +57,11 @@ function parseRouteRest(d: Device, rest: string): { iface?: string; nextHop?: st
     const nn = normalizeIfName(word);
     return nn && findIface(d, nn) ? findIface(d, nn)!.name : undefined;
   };
-  if (t[k] && !isIp6(t[k])) {
+  const nul = /^null\s?0?$/i.exec(t.slice(k, k + 2).join(' ').replace(/^null0 .*/i, 'null0'));
+  if (nul) {
+    iface = 'Null0';
+    k += /^null0/i.test(t[k]) ? 1 : 2;
+  } else if (t[k] && !isIp6(t[k])) {
     iface = tryIf(1) ?? tryIf(2);
     if (!iface) return '% Invalid interface or next-hop address';
     k += tryIf(1) ? 1 : 2;
@@ -235,27 +239,11 @@ export function registerIpv6(cmd: Reg) {
   });
   cmd(EXEC, 'show ipv6 interface', (c) => c.out.push(c.d.interfaces.filter((i) => v6Enabled(c.d, i)).map((i) => showIpv6Interface(c.topo, c.d, i)).join('\n') || ''));
   cmd(EXEC, 'show ipv6 route', (c) => c.out.push(showIpv6Route(c.topo, c.d)), { devs: RT });
-  cmd(EXEC, 'show ipv6 route {connected|static|ospf|local}:f', (c, a) => c.out.push(showIpv6Route(c.topo, c.d, str(a, 'f'))), { devs: RT });
+  cmd(EXEC, 'show ipv6 route {connected|static|ospf|local|rip|eigrp|nd}:f', (c, a) => c.out.push(showIpv6Route(c.topo, c.d, str(a, 'f'))), { devs: RT });
   cmd(EXEC, 'show ipv6 neighbors', (c) => {
     c.out.push('IPv6 Address                              Age Link-layer Addr State Interface');
     for (const n of c.d.runtime.nd || []) c.out.push(`${pad(n.ip, 42)}${pad(String(Math.floor((netTime(c.topo) - (n.t ?? netTime(c.topo))) / 60000)), 4)}${pad(n.mac, 15)}REACH ${shortIfName(n.iface)}`);
   });
-  cmd(EXEC, 'show ipv6 ospf neighbor', (c) => c.out.push(showOspf6Nbr(c.topo, c.d)), { devs: RT });
-  cmd(EXEC, 'show ipv6 ospf interface brief', (c) => c.out.push(showOspf6IntBrief(c.topo, c.d)), { devs: RT });
-  cmd(EXEC, 'show ipv6 ospf', (c) => {
-    const o = getState6(c.topo).ospf.get(c.d.id);
-    if (!o) return void c.out.push('% OSPFv3 is not configured');
-    c.out.push(` Routing Process "ospfv3 ${o.pid}" with ID ${o.rid ?? '0.0.0.0'}`, ` Number of areas in this router is ${new Set(o.ifaces.map((i) => i.area)).size}`, ...o.problems.map((p) => ` ! ${p}`));
-  }, { devs: RT });
-  cmd(EXEC, 'show ipv6 protocols', (c) => {
-    const L = ['IPv6 Routing Protocol is "connected"', 'IPv6 Routing Protocol is "static"'];
-    const p = ospf6Proc(c.d);
-    if (p) {
-      L.push(`IPv6 Routing Protocol is "ospf ${p.pid}"`, `  Router ID ${getState6(c.topo).ospf.get(c.d.id)?.rid ?? '0.0.0.0'}`, '  Interfaces:');
-      for (const i of c.d.interfaces.filter((x) => x.ospf6)) L.push(`    ${i.name} (Area ${i.ospf6!.area})`);
-    }
-    c.out.push(L.join('\n'));
-  }, { devs: RT });
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +285,7 @@ export function showIpv6Interface(topo: Topology, d: Device, i: Iface): string {
 function nhText(topo: Topology, d: Device, r: Route6): string[] {
   return r.nh.map((n) => {
     if (n.iface === 'Null0') return '     via Null0, receive';
-    if (r.code === 'C') return `     via ${n.iface}, directly connected`;
+    if (r.code === 'C' || r.code === 'NDp') return `     via ${n.iface}, directly connected`;
     if (r.code === 'L') return `     via ${n.iface}, receive`;
     return `     via ${n.ip !== undefined ? fmt6(n.ip) : ''}${n.ip !== undefined && n.iface ? ', ' : ''}${n.iface ?? ''}`;
   });
@@ -306,8 +294,8 @@ function nhText(topo: Topology, d: Device, r: Route6): string[] {
 export function showIpv6Route(topo: Topology, d: Device, filter?: string): string {
   const s6 = getState6(topo);
   const routes = s6.routes.get(d.id) || [];
-  const codeOf: Record<string, string> = { connected: 'C', static: 'S', ospf: 'O', local: 'L' };
-  const list = routes.filter((r) => !filter || r.code.startsWith(codeOf[filter]));
+  const codeOf: Record<string, string> = { connected: 'C', static: 'S', ospf: 'O', local: 'L', rip: 'R', nd: 'ND' };
+  const list = routes.filter((r) => !filter || (filter === 'eigrp' ? r.code === 'D' || r.code === 'EX' : r.code.startsWith(codeOf[filter])));
   const L = [
     `IPv6 Routing Table - default - ${routes.length} entries`,
     'Codes: C - Connected, L - Local, S - Static, U - Per-user Static route',
@@ -319,51 +307,27 @@ export function showIpv6Route(topo: Topology, d: Device, filter?: string): strin
   ];
   const sorted = [...list].sort((a, b) => (a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : a.len - b.len));
   for (const r of sorted) {
-    L.push(`${pad(r.code, 3)}${fmt6(r.prefix)}/${r.len} [${r.ad}/${r.metric}]`);
+    L.push(`${pad(r.code, 3)}${fmt6(r.prefix)}/${r.len} [${r.ad}/${r.metric}]${r.tag !== undefined && r.code.startsWith('O') ? `, tag ${r.tag}` : ''}`);
     L.push(...nhText(topo, d, r));
   }
   if (!d.ios?.ipv6Routing) L.push('', '! PacketShala note: "ipv6 unicast-routing" is not enabled - this device does not forward IPv6 packets.');
   return L.join('\n');
 }
 
-export function showOspf6Nbr(topo: Topology, d: Device): string {
-  const o = getState6(topo).ospf.get(d.id);
-  if (!o) return '% OSPFv3 is not configured on this device';
-  const L = [`            OSPFv3 Router with ID (${o.rid ?? '0.0.0.0'}) (Process ID ${o.pid})`, '', 'Neighbor ID     Pri   State           Dead Time   Interface ID    Interface'];
-  for (const n of o.nbrs) {
-    const pd = topo.devices[n.dev];
-    const pidx = pd ? pd.interfaces.findIndex((x) => x.name === n.peerIface) + 1 : 0;
-    L.push(`${pad(n.rid, 16)}${pad(String(n.prio), 6)}${pad(n.state, 16)}00:00:3${n.prio % 10}    ${pad(String(pidx), 16)}${n.iface}`);
-  }
-  for (const p of o.problems) L.push(`! ${p}`);
-  return L.join('\n');
-}
-
-export function showOspf6IntBrief(topo: Topology, d: Device): string {
-  const o = getState6(topo).ospf.get(d.id);
-  if (!o) return '% OSPFv3 is not configured on this device';
-  const L = ['Interface    PID   Area            Intf ID    Cost  State Nbrs F/C'];
-  for (const i of o.ifaces) {
-    const n = o.nbrs.filter((x) => x.iface === i.iface);
-    const full = n.filter((x) => x.state.startsWith('FULL')).length;
-    L.push(`${pad(shortIfName(i.iface), 13)}${pad(String(o.pid), 6)}${pad(String(i.area), 16)}${pad(String(d.interfaces.findIndex((x) => x.name === i.iface) + 1), 11)}${pad(String(i.cost), 6)}${pad(i.passive ? 'DR' : i.role === 'LOOP' ? 'LOOP' : i.role, 6)}${full}/${n.length}`);
-  }
-  return L.join('\n');
-}
-
 // ---------------------------------------------------------------------------
-export function doPing6(c: CliCtx, host: string, count: number, source?: string) {
+export function doPing6(c: CliCtx, host: string, count: number, source?: string, size?: number) {
   if (source && !isIp6(source)) {
     const n = normalizeIfName(source);
     if (!n || !findIface(c.d, n)) return void c.out.push('% Invalid source interface');
     source = n;
   }
-  const r = ping6(c.topo, c.d.id, host, count, { source });
+  const r = ping6(c.topo, c.d.id, host, count, { source, size });
   const dst = r.dstIp;
-  c.out.push('Type escape sequence to abort.', `Sending ${count}, 100-byte ICMP Echos to ${dst}, timeout is 2 seconds:`);
+  c.out.push('Type escape sequence to abort.', `Sending ${count}, ${size ?? 100}-byte ICMP Echos to ${dst}, timeout is 2 seconds:`);
   if (source) c.out.push(`Packet sent with a source address of ${r.srcIp}`);
   c.out.push(r.results.join(''));
   const ok = r.results.filter((x) => x === '!').length;
+  if (r.results.includes('B')) c.out.push('! PacketShala note: B = a router on the way sent "Packet too big". Now this router knows the MTU of the way (show ipv6 mtu) and cuts the packets itself.');
   c.out.push(`Success rate is ${Math.round((ok / count) * 100)} percent (${ok}/${count})${ok ? ', round-trip min/avg/max = 0/1/2 ms' : ''}`);
   if (!r.ok && r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
   else if (r.results[0] === '.' && ok) c.out.push('! PacketShala note: the first packet was lost while Neighbor Discovery (NDP) resolved the next-hop MAC address.');

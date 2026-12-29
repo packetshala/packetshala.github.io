@@ -12,10 +12,11 @@ const inNet = (ip: string, net: string): boolean => {
 };
 
 const ICMP6: Record<string, string> = { echo: 'echo-request' };
+const NUMBER: Record<string, string> = { ospf: '89', eigrp: '88' };
 
 export function entry6Matches(e: Acl6Entry, pkt: Packet): boolean {
   if (e.remark !== undefined) return false;
-  if (e.proto !== 'ipv6' && e.proto !== pkt.proto) return false;
+  if (e.proto !== 'ipv6' && e.proto !== (NUMBER[pkt.proto] ?? pkt.proto)) return false;
   if (!inNet(pkt.src, e.src) || !inNet(pkt.dst, e.dst)) return false;
   if (e.proto === 'icmp' && e.icmpType && e.icmpType !== (ICMP6[pkt.icmpType ?? ''] ?? pkt.icmpType)) return false;
   if (e.proto === 'tcp' || e.proto === 'udp') {

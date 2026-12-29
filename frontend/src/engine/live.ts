@@ -16,6 +16,8 @@ import { beats } from './ages';
 import { aclLogTick } from './dbg';
 import { dhcpTick } from './dhcp';
 import { ntpSync } from './services';
+import { slaTick } from './ipsla';
+import { syncTimeRanges } from './timerange';
 import { fmt6 } from './ip6';
 import { maskToPrefix } from './ip';
 import { idleSessions, runJobs, startAgain, vtyList } from './cli/session';
@@ -40,6 +42,8 @@ function second(topo: Topology, dt: number): boolean {
   if (waited(topo, to)) topo.rev++;
   if (restarts(topo, from, to)) topo.rev++;
   if (recover(topo, to)) topo.rev++;
+  if (slaTick(topo, st)) topo.rev++;
+  if (syncTimeRanges(topo)) topo.rev++;
   let seen = age(topo, st, to);
   if (topo.rev !== rev) announce(topo);
   if (dhcpTick(topo)) announce(topo);
@@ -173,6 +177,11 @@ function age(topo: Topology, st: DerivedState, now: number): boolean {
       });
       if (rt.nat.length < n) (rt.natStat = rt.natStat ?? { hits: 0, miss: 0, expired: 0 }).expired += n - rt.nat.length;
     }
+    if (rt.natpt?.length) {
+      const n = rt.natpt.length;
+      rt.natpt = fresh(rt.natpt, (e, a) => a < (e.proto === 'icmp' ? 60 : e.proto === 'udp' ? 300 : 86400) * 1000);
+      if (rt.natpt.length < n) (rt.natptStat = rt.natptStat ?? { hits: 0, miss: 0, expired: 0 }).expired += n - rt.natpt.length;
+    }
     const alive = (x: { end?: number }) => x.end === undefined || x.end > now;
     for (const box of ['leases', 'snoopBindings'] as const)
       if (rt[box].some((x) => !alive(x))) {
@@ -270,6 +279,28 @@ function hellos(topo: Topology, st: DerivedState, d: Device, from: number) {
       const id = Math.floor(netTime(topo) / 10000) % 256;
       say('ppp packet', [`${s(i.name)} LCP: O ECHOREQ [Open] id ${id} len 12`, `${s(i.name)} LCP: I ECHOREP [Open] id ${id} len 12`]);
     }
+  if (debugging(d, 'ipv6 rip')) {
+    const r = getState6(topo).rip.get(d.id);
+    const list = (l: { k: string; metric: number }[]) => l.map((x) => `        tag=0, metric=${x.metric}, prefix=${x.k}`);
+    if (beats(topo, d, 30, 'ripng', from))
+      for (const i of r?.ifaces ?? []) {
+        const u = r!.updates?.(i.iface) ?? [];
+        say('ipv6 rip', [`RIPng: Sending multicast update on ${i.iface} for ${r!.name}`, `       src=${i.ll}`, `       dst=FF02::9 (${i.iface})`, `       sport=521, dport=521, length=${4 + u.length * 20}`, `       command=2, version=1, mbz=0, #rte=${u.length}`, ...list(u)]);
+      }
+    for (const n of r?.nbrs ?? []) {
+      if (!beats(topo, d, 30, n.ip, from)) continue;
+      const u = getState6(topo).rip.get(n.dev)?.updates?.(n.peerIface) ?? [];
+      say('ipv6 rip', [`RIPng: response received from ${n.ip} on ${n.iface} for ${r!.name}`, `       src=${n.ip} (${n.iface})`, '       dst=FF02::9', `       sport=521, dport=521, length=${4 + u.length * 20}`, `       command=2, version=1, mbz=0, #rte=${u.length}`, ...list(u)]);
+    }
+  }
+  if (debugging(d, 'ipv6 ospf hello')) {
+    const o = getState6(topo).ospf.get(d.id);
+    for (const i of o?.ifaces ?? []) {
+      if (i.passive || i.loopback) continue;
+      if (beats(topo, d, i.hello, `ospf6${i.iface}`, from)) say('ipv6 ospf hello', [`OSPFv3-${o!.pid}-IPv6 HELLO ${s(i.iface)}: Send hello to FF02::5 area ${i.area} from ${fmt6(i.ll)}`]);
+      for (const n of o!.nbrs) if (n.iface === i.iface && beats(topo, d, i.hello, n.ip, from)) say('ipv6 ospf hello', [`OSPFv3-${o!.pid}-IPv6 HELLO ${s(i.iface)}: Rcv hello from ${n.rid} area ${i.area} from ${n.ip}`]);
+    }
+  }
   if (debugging(d, 'ipv6 nd') && d.ios!.ipv6Routing) {
     const s6 = getState6(topo);
     for (const i of d.interfaces) {

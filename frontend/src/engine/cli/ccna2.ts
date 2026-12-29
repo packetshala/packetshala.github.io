@@ -1,6 +1,8 @@
 // Commands of the newer CCNA topics: HSRP / VRRP with tracking, AAA (RADIUS, TACACS+),
 // storm control, RA guard, Power over Ethernet, speed / duplex, cable diagnostics,
 // interface counters, router DHCP client, extended ping and traceroute.
+import { showTrack } from './extras';
+import { vip6 } from '../fhrp';
 import { keep } from './keep';
 import type { AaaServer, Device, FhrpGroup, Iface, Topology } from '../types';
 import type { Args } from './parser';
@@ -106,6 +108,8 @@ export function fhrpLines(i: Iface): string[] {
     for (const g of list || []) {
       const p = ` ${word} ${g.group}`;
       if (g.ip) L.push(`${p} ip ${g.ip}`);
+      if (g.ip6) L.push(`${p} ipv6 ${g.ip6 === 'auto' ? 'autoconfig' : g.ip6}`);
+      if (g.name) L.push(`${p} name ${g.name}`);
       if (g.timers) L.push(word === 'standby' ? `${p} timers ${g.timers[0]} ${g.timers[1]}` : `${p} timers advertise ${g.timers[0]}`);
       if (g.priority !== 100) L.push(`${p} priority ${g.priority}`);
       if (word === 'standby' && g.preempt) L.push(`${p} preempt`);
@@ -126,16 +130,16 @@ export function showStandbyFull(topo: Topology, d: Device): string {
   const st = getState(topo);
   const L: string[] = [];
   for (const i of d.interfaces) {
-    for (const g of i.standby || []) {
-      const h = (st.hsrp.get(key(d.id, i.name)) || []).find((x) => x.proto === 'hsrp' && x.group === g.group);
+    for (const [g, v6] of standbyRows(i)) {
+      const h = (st.hsrp.get(key(d.id, i.name)) || []).find((x) => x.proto === 'hsrp' && x.group === g.group && !!x.v6 === v6);
       const v = i.standbyVersion ?? 1;
       L.push(`${i.name} - Group ${g.group}${v === 2 ? ' (version 2)' : ''}`);
       if (!h) {
-        L.push(`  State is Init (${g.ip ? 'interface down' : 'virtual IP address is not set'})`, `  Virtual IP address is ${g.ip || 'unknown'}`, `  Priority ${g.priority} (default 100)`);
+        L.push(`  State is Init (${g.ip || g.ip6 ? 'interface down' : 'virtual IP address is not set'})`, `  Virtual IP address is ${v6 ? vip6(g) : g.ip || 'unknown'}`, `  Priority ${g.priority} (default 100)`);
         continue;
       }
       L.push(`  State is ${h.state}`);
-      L.push(`  Virtual IP address is ${h.vip}`);
+      L.push(`  ${v6 ? 'Link-local Virtual IPv6' : 'Virtual IP'} address is ${h.vip}${v6 ? ` (${g.ip6 === 'auto' ? 'conf auto EUI64' : 'conf'})` : ''}`);
       L.push(`  Active virtual MAC address is ${h.vmac}`, `    Local virtual MAC address is ${h.vmac} (v${v} default)`);
       L.push(`  Hello time ${g.timers?.[0] ?? 3} sec, hold time ${g.timers?.[1] ?? 10} sec`);
       if (g.auth) L.push(`  Authentication ${g.auth.startsWith('md5') ? 'MD5, key-string' : `text, string "${g.auth.replace(/^text /, '')}"`}`);
@@ -144,10 +148,17 @@ export function showStandbyFull(topo: Topology, d: Device): string {
       L.push(`  Standby router is ${h.state === 'Standby' ? 'local' : h.standbyIp ? `${h.standbyIp}, priority ${h.standbyPrio}` : 'unknown'}`);
       L.push(`  Priority ${h.priority} (${g.priority === 100 ? 'default 100' : `configured ${g.priority}`})`);
       L.push(...trackText({ topo, d }, g));
-      L.push(`  Group name is "hsrp-${shortIfName(i.name)}-${g.group}" (default)`);
+      L.push(`  Group name is "${g.name ?? `hsrp-${shortIfName(i.name)}-${g.group}`}"${g.name ? ' (cfgd)' : ' (default)'}`);
     }
   }
   return L.join('\n');
+}
+
+/** a column that a long IPv6 address may overflow */
+const wide = (s: string) => (s.length < 16 ? s.padEnd(16) : `${s} `);
+/** a group can have an IPv4 and an IPv6 virtual address */
+function standbyRows(i: Iface): [FhrpGroup, boolean][] {
+  return (i.standby || []).flatMap((g): [FhrpGroup, boolean][] => [...(g.ip || !g.ip6 ? [[g, false] as [FhrpGroup, boolean]] : []), ...(g.ip6 ? [[g, true] as [FhrpGroup, boolean]] : [])]);
 }
 
 const vrrpDown = (prio: number, adv: number) => 3 * adv + (256 - prio) / 256;
@@ -172,23 +183,6 @@ export function showVrrp(topo: Topology, d: Device, brief: boolean): string {
       L.push(...trackText({ topo, d }, g));
       if (h) L.push(`  Master Router is ${h.activeIp}${h.state === 'Active' ? ' (local)' : ''}, priority is ${h.activePrio}`, `  Master Advertisement interval is ${adv.toFixed(3)} sec`, `  Master Down interval is ${down.toFixed(3)} sec`);
     }
-  }
-  return L.join('\n');
-}
-
-export function showTrack(topo: Topology, d: Device, only?: number): string {
-  const st = getState(topo);
-  const L: string[] = [];
-  for (const t of d.ios!.tracks || []) {
-    if (only !== undefined && t.id !== only) continue;
-    const down = trackIsDown(d, st, { obj: t.id });
-    L.push(`Track ${t.id}`, `  Interface ${t.iface} ${t.what}`, `  ${t.what === 'ip routing' ? 'IP routing' : 'Line protocol'} is ${down ? 'Down' : 'Up'}`);
-    const by: string[] = [];
-    for (const i of d.interfaces) {
-      for (const g of i.standby || []) if (g.track?.some((x) => x.obj === t.id)) by.push(`    HSRP ${i.name} ${g.group}`);
-      for (const g of i.vrrp || []) if (g.track?.some((x) => x.obj === t.id)) by.push(`    VRRP ${i.name} ${g.group}`);
-    }
-    if (by.length) L.push('  Tracked by:', ...by);
   }
   return L.join('\n');
 }
@@ -264,11 +258,14 @@ function registerFhrp(cmd: Reg) {
     if (!i) return void c.out.push('% Invalid interface');
     ios(c).tracks = [...(ios(c).tracks || []).filter((t) => t.id !== Number(a.n)), { id: Number(a.n), iface: i.name, what: str(a, 'w') === 'ip' ? 'ip routing' as const : 'line-protocol' as const }].sort((x, y) => x.id - y.id);
     bump(c);
+    c.s.sub = String(Number(a.n));
+    c.s.setMode('track');
   }, { devs: RT });
   cmd('config', 'no track <num:n:1-1000>', (c, a) => {
     ios(c).tracks = (ios(c).tracks || []).filter((t) => t.id !== Number(a.n));
     bump(c);
   }, { devs: RT });
+  cmd(EXEC, 'show track brief', (c) => c.out.push(showTrack(c.topo, c.d, undefined, true)), { devs: RT });
   cmd(EXEC, 'show track [<num:n:1-1000>]', (c, a) => c.out.push(showTrack(c.topo, c.d, a.n === undefined ? undefined : Number(a.n))), { devs: RT });
 }
 
@@ -276,11 +273,11 @@ export function showStandbyBrief(topo: Topology, d: Device): string {
   const st = getState(topo);
   const L = ['                     P indicates configured to preempt.', '                     |', `${pad('Interface', 12)}${pad('Grp', 5)}${pad('Pri', 4)}${pad('P', 2)}${pad('State', 8)}${pad('Active', 16)}${pad('Standby', 16)}Virtual IP`];
   for (const i of d.interfaces) {
-    for (const g of i.standby || []) {
-      const h = (st.hsrp.get(key(d.id, i.name)) || []).find((x) => x.proto === 'hsrp' && x.group === g.group);
+    for (const [g, v6] of standbyRows(i)) {
+      const h = (st.hsrp.get(key(d.id, i.name)) || []).find((x) => x.proto === 'hsrp' && x.group === g.group && !!x.v6 === v6);
       const active = !h ? 'unknown' : h.state === 'Active' ? 'local' : h.activeIp ?? 'unknown';
       const standby = !h ? 'unknown' : h.state === 'Standby' ? 'local' : h.standbyIp ?? 'unknown';
-      L.push(`${pad(shortIfName(i.name), 12)}${pad(g.group, 5)}${pad(h?.priority ?? g.priority, 4)}${pad(g.preempt ? 'P' : '', 2)}${pad(h?.state ?? 'Init', 8)}${pad(active, 16)}${pad(standby, 16)}${g.ip || 'unknown'}`);
+      L.push(`${pad(shortIfName(i.name), 12)}${pad(g.group, 5)}${pad(h?.priority ?? g.priority, 4)}${pad(g.preempt ? 'P' : '', 2)}${pad(h?.state ?? 'Init', 8)}${wide(active)}${wide(standby)}${v6 ? vip6(g) : g.ip || 'unknown'}`);
     }
   }
   return L.join('\n');
@@ -787,9 +784,10 @@ export interface PingOpts {
   df?: boolean;
   timeout?: number;
   source?: string;
+  vrf?: string;
 }
 type PingFn = (c: CliCtx, host: string, o: PingOpts) => void;
-type TraceFn = (c: CliCtx, host: string, o?: { source?: string; minTtl?: number; maxTtl?: number }) => void;
+type TraceFn = (c: CliCtx, host: string, o?: { source?: string; minTtl?: number; maxTtl?: number; vrf?: string }) => void;
 
 const badNum = (lo: number, hi: number, what: string) => (v: string) => (/^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi ? null : `% Bad ${what}`);
 const run = (c: CliCtx, f: (x: CliCtx) => void): string => {
@@ -817,9 +815,14 @@ function registerTools(cmd: Reg, ping: PingFn, trace: TraceFn) {
       { k: 'sweep', q: 'Sweep range of sizes [n]: ', def: 'n', when: () => priv },
     ], (a) => run(c, (x) => ping(x, a.host, { count: Math.min(Number(a.n), 1000), size: Number(a.size), timeout: Number(a.t), source: a.src || undefined, df: /^y/i.test(a.df ?? '') })));
   });
-  cmd(EXEC, 'ping <word:host> <rest:o>', (c, a) => {
+  cmd(EXEC, 'ping vrf <word:v> <word:host>', (c, a) => {
+    if (!ios(c).vrfs?.some((x) => x.name === str(a, 'v'))) return void c.out.push(`% VRF ${str(a, 'v')} does not exist`);
+    ping(c, str(a, 'host'), { count: 5, vrf: str(a, 'v') });
+  }, { devs: RT });
+  for (const v6 of ['', 'ipv6 ', 'vrf <word:v> ']) cmd(EXEC, `ping ${v6}<word:host> <rest:o>`, (c, a) => {
     const w = str(a, 'o').trim().split(/\s+/);
-    const o: PingOpts = { count: 5 };
+    const o: PingOpts = { count: 5, ...(a.v ? { vrf: str(a, 'v') } : {}) };
+    if (a.v && !ios(c).vrfs?.some((x) => x.name === str(a, 'v'))) return void c.out.push(`% VRF ${str(a, 'v')} does not exist`);
     const is = (x: string, full: string, min: number) => full.startsWith(x.toLowerCase()) && x.length >= min;
     for (let k = 0; k < w.length; k++) {
       const num = () => (/^\d+$/.test(w[k + 1] ?? '') ? Number(w[++k]) : NaN);

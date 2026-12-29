@@ -1,11 +1,12 @@
 // CLI for static port forwarding (NAT), STP root / loop guard, VTP, SPAN, IPv6 access lists and DHCPv6.
+import { stpGroups } from '../stp';
 import type { Dhcp6Pool, Iface, IosConfig } from '../types';
 import type { Args } from './parser';
 import type { CliCtx } from './ios';
 import type { Reg } from './routing';
 import { PORT_NAMES } from '../acl';
 import { entry6Text, parseAcl6 } from '../acl6';
-import { addrsOf, getState6, path6 } from '../compute6';
+import { addrsOf, getState6, linkLocalOf, path6 } from '../compute6';
 import { getState } from '../compute';
 import { findIface, isSwitchType, shortIfName } from '../devices';
 import { fmt6, isLinkLocal, parse6, parseCidr6, prefix6 } from '../ip6';
@@ -83,13 +84,13 @@ function registerSwitching(cmd: Reg) {
   cmd(EXEC, 'show spanning-tree inconsistentports', (c) => {
     const st = getState(c.topo);
     const L = ['Name                 Interface                Inconsistency', '-------------------- ------------------------ ------------------'];
-    const text = { PVID_Inc: 'Port VLAN ID Mismatch', ROOT_Inc: 'Root Inconsistent', LOOP_Inc: 'Loop Inconsistent' };
+    const text = { PVID_Inc: 'Port VLAN ID Mismatch', ROOT_Inc: 'Root Inconsistent', LOOP_Inc: 'Loop Inconsistent', PVST_Inc: 'PVST Sim. Inconsistent' };
     let n = 0;
-    for (const [v, m] of st.stp) {
-      for (const p of m.bridges.get(c.d.id)?.ports || []) {
+    for (const g of stpGroups(st, c.d)) {
+      for (const p of g.info.bridges.get(c.d.id)!.ports) {
         if (!p.inconsistent) continue;
         n++;
-        L.push(`${pad(`VLAN${String(v).padStart(4, '0')}`, 21)}${pad(p.port, 25)}${text[p.why ?? 'PVID_Inc']}`);
+        L.push(`${pad(g.name, 21)}${pad(p.port, 25)}${text[p.why ?? 'PVID_Inc']}`);
       }
     }
     c.out.push('', ...L, '', `Number of inconsistent ports (segments) in the system : ${n}`);
@@ -359,7 +360,11 @@ function registerDhcp6(cmd: Reg) {
       if (p.prefix) c.out.push(`  Address allocation prefix: ${p.prefix} valid 172800 preferred 86400 (${used} in use, 0 conflicts)`);
       for (const x of p.dns || []) c.out.push(`  DNS server: ${x}`);
       if (p.domain) c.out.push(`  Domain name: ${p.domain}`);
-      c.out.push(`  Active clients: ${used}`);
+      if (p.pdPool) {
+        const lp = ios(c).prefixPools?.find((x) => x.name === p.pdPool);
+        c.out.push(`  Prefix pool: ${p.pdPool}`, `               preferred lifetime 604800, valid lifetime 2592000`, ...(lp ? [`               ${lp.prefix}, prefixes of /${lp.len}`] : ['! PacketShala: this pool does not exist (ipv6 local pool ...)']));
+      }
+      c.out.push(`  Active clients: ${used + s6.pd.filter((x) => x.server === c.d.id && x.pool === p.name).length}`);
     }
   }, { devs: RT });
   cmd(EXEC, 'show ipv6 dhcp binding', (c) => {
@@ -369,11 +374,26 @@ function registerDhcp6(cmd: Reg) {
       const mac = (findIface(c.topo.devices[l.host], l.iface)?.mac ?? '').replace(/\./g, '').toUpperCase();
       c.out.push(`Client: ${fmt6(l.ll)}${l.relay ? ` (via relay ${c.topo.devices[l.relay].name})` : ''}`, `  DUID: 00030001${mac}`, '  Username : unassigned', '  VRF : default', '  IA NA: IA ID 0x00040001, T1 43200, T2 69120', `    Address: ${fmt6(l.addr)}`, '            preferred lifetime 86400, valid lifetime 172800');
     }
+    for (const x of s6.pd) {
+      if (x.server !== c.d.id) continue;
+      const cl = c.topo.devices[x.client];
+      const mac = (cl.interfaces.find((i) => i.mac && i.kind === 'eth')?.mac ?? '').replace(/\./g, '').toUpperCase();
+      c.out.push(`Client: ${fmt6(x.ll)}`, `  DUID: 00030001${mac}`, '  Username : unassigned', '  VRF : default', `  Interface : ${x.serverIf}`, '  IA PD: IA ID 0x00040001, T1 302400, T2 483840', `    Prefix: ${fmt6(x.prefix)}/${x.len}`, '            preferred lifetime 604800, valid lifetime 2592000');
+    }
   }, { devs: RT });
   cmd(EXEC, 'show ipv6 dhcp interface', (c) => {
     const s6 = getState6(c.topo);
     for (const i of c.d.interfaces) {
       if (i.dhcp6Server) c.out.push(`${i.name} is in server mode`, `  Using pool: ${i.dhcp6Server}`, '  Preference value: 0', '  Hint from client: ignored', '  Rapid-Commit: disabled');
+      if (i.dhcp6Pd || i.ipv6Dhcp) {
+        const pd = s6.pd.find((x) => x.client === c.d.id && x.clientIf === i.name);
+        const l = s6.dhcp.get(key(c.d.id, i.name));
+        c.out.push(`${i.name} is in client mode`, `  Prefix State is ${i.dhcp6Pd ? (pd ? 'OPEN' : 'SOLICIT') : 'IDLE'}`, `  Address State is ${i.ipv6Dhcp ? (l ? 'OPEN' : 'SOLICIT') : 'IDLE'}`);
+        if (pd) c.out.push('  List of known servers:', `    Reachable via address: ${fmt6(linkLocalOf(s6, c.topo.devices[pd.server], pd.serverIf) ?? 0n)}`, '    Configuration parameters:', '      IA PD: IA ID 0x00040001, T1 302400, T2 483840', `        Prefix: ${fmt6(pd.prefix)}/${pd.len}`, `  Prefix name: ${i.dhcp6Pd}`);
+        if (l?.addr !== undefined) c.out.push(`  Address: ${fmt6(l.addr)}/128 from ${c.topo.devices[l.server].name}`, ...l.dns.map((x) => `  DNS server: ${x}`));
+        if (i.dhcp6Pd && !pd) c.out.push(`! PacketShala: ${s6.pdFail.get(key(c.d.id, i.name)) ?? 'the interface is down'}`);
+        if (i.ipv6Dhcp && !l) c.out.push(`! PacketShala: ${s6.dhcpFail.get(c.d.id) ?? 'no answer'}`);
+      }
       if (i.dhcp6Relay) {
         const p = path6(c.topo, getState(c.topo), s6, c.d, parse6(i.dhcp6Relay)!);
         c.out.push(`${i.name} is in relay mode`, '  Relay destinations:', `    ${i.dhcp6Relay}`, ...('error' in p ? [`! PacketShala: ${p.error}`] : []));
@@ -410,6 +430,8 @@ export function services6Lines(o: IosConfig): string[] {
   for (const p of o.dhcp6Pools || []) {
     L.push(`ipv6 dhcp pool ${p.name}`);
     if (p.prefix) L.push(` address prefix ${p.prefix}`);
+    if (p.pdPool) L.push(` prefix-delegation pool ${p.pdPool}`);
+    for (const x of p.pd ?? []) L.push(` prefix-delegation ${x.prefix} ${x.duid}`);
     for (const x of p.dns || []) L.push(` dns-server ${x}`);
     if (p.domain) L.push(` domain-name ${p.domain}`);
     L.push('!');

@@ -58,7 +58,19 @@ export interface Iface {
   ipv6?: string[]; // "2001:DB8:1::1/64", "2001:DB8:1::/64 eui-64", "FE80::1 link-local"
   ipv6Enable?: boolean; // "ipv6 enable": link-local address only
   ipv6Autoconfig?: boolean; // "ipv6 address autoconfig" (SLAAC on a router interface)
-  ospf6?: { pid: number; area: number }; // "ipv6 ospf <pid> area <a>"
+  ipv6AutoDef?: boolean; // "ipv6 address autoconfig default": also the default route
+  ipv6Dhcp?: boolean; // "ipv6 address dhcp"
+  ipv6Gp?: string[]; // "ipv6 address NAME ::1:0:0:0:1/64": the rest of an address whose start is a general prefix
+  dhcp6Pd?: string; // "ipv6 dhcp client pd NAME"
+  ipv6Mtu?: number;
+  rip6?: Record<string, { on?: boolean; def?: 'originate' | 'only'; offset?: number; sums?: string[] }>; // "ipv6 rip NAME ..."
+  eigrp6?: number; // "ipv6 eigrp AS"
+  eigrp6Summary?: { asn: number; prefix: string; ad?: number }[];
+  eigrp6Hello?: Record<number, number>;
+  eigrp6Hold?: Record<number, number>;
+  ospf6?: { pid: number; area: number; inst?: number }; // "ipv6 ospf <pid> area <a>"
+  ospf6Network?: 'broadcast' | 'point-to-point';
+  ospf6MtuIgnore?: boolean;
   ospf6Cost?: number;
   ospf6Priority?: number;
   ospf6Hello?: number;
@@ -87,6 +99,7 @@ export interface Iface {
   stpGuard?: 'root' | 'loop'; // "spanning-tree guard root|loop"
   bpdufilter?: boolean;
   stpVlan?: Record<number, { cost?: number; prio?: number }>; // "spanning-tree vlan 10 cost 5"
+  stpMst?: Record<number, { cost?: number; prio?: number }>; // "spanning-tree mst 1 cost 5"
   stpLink?: 'point-to-point' | 'shared'; // "spanning-tree link-type"
   portfastTrunk?: boolean; // "spanning-tree portfast trunk"
   noPortfast?: boolean; // "spanning-tree portfast disable" (against the global default)
@@ -134,6 +147,8 @@ export interface Iface {
   aclIn?: string;
   aclOut?: string;
   nat?: 'inside' | 'outside';
+  natpt?: boolean; // "ipv6 nat"
+  natptPrefix?: { prefix: string; mapped?: boolean; acl?: string }; // "ipv6 nat prefix P/96 [v4-mapped [ACL]]"
   ospfIf?: { pid: number; area: number }; // "ip ospf 1 area 0"
   ospfMtuIgnore?: boolean;
   ospfRetrans?: number;
@@ -155,7 +170,7 @@ export interface Iface {
   // --- GRE / IPsec tunnel interface ---
   tunSource?: string; // interface name or address
   tunDest?: string;
-  tunMode?: 'gre' | 'ipsec';
+  tunMode?: 'gre' | 'ipsec' | 'ipv6ip' | '6to4' | 'isatap';
   tunKey?: number;
   tunKeepalive?: [number, number];
   tunProtect?: string; // "tunnel protection ipsec profile NAME"
@@ -167,6 +182,7 @@ export interface Iface {
   dhcp6Relay?: string; // "ipv6 dhcp relay destination ADDRESS"
   ndManaged?: boolean; // "ipv6 nd managed-config-flag" (M flag: address from DHCPv6)
   ndOther?: boolean; // "ipv6 nd other-config-flag" (O flag: DNS from DHCPv6)
+  ndSuppress?: boolean; // "ipv6 nd ra suppress"
   ndNoAuto?: boolean; // "ipv6 nd prefix default no-autoconfig": hosts do not build a SLAAC address
   clockRate?: number;
   encap?: 'hdlc' | 'ppp'; // serial encapsulation (default HDLC)
@@ -177,6 +193,12 @@ export interface Iface {
   bandwidthSet?: boolean;
   standby?: FhrpGroup[]; // HSRP
   standbyVersion?: 1 | 2; // "standby version 2"
+  policyMap?: string; // "ip policy route-map NAME"
+  vrf?: string; // "ip vrf forwarding NAME"
+  eigrpAuth?: Record<number, { md5?: boolean; chain?: string }>; // "ip authentication mode eigrp AS md5", "ip authentication key-chain eigrp AS NAME"
+  eigrp6Auth?: Record<number, { md5?: boolean; chain?: string }>;
+  ripAuth?: { md5?: boolean; chain?: string }; // "ip rip authentication ..."
+  glbp?: FhrpGroup[];
   vrrp?: FhrpGroup[]; // VRRP (preempt is on by default)
   ipMtu?: number; // "ip mtu" (default 1500)
   speedSetting?: string; // auto | 10 | 100 | 1000
@@ -193,6 +215,10 @@ export interface FhrpGroup {
   priority: number;
   preempt: boolean;
   track?: { obj?: number; iface?: string; dec: number }[]; // object or interface tracking: priority minus dec while it is down
+  ip6?: string; // HSRP version 2: "standby N ipv6 autoconfig" (= 'auto'), or a link-local address
+  name?: string;
+  balance?: 'round-robin' | 'weighted' | 'host-dependent' | 'none'; // GLBP
+  weight?: { max?: number; lower?: number; upper?: number; track?: { obj: number; dec: number }[] }; // GLBP
   timers?: [number, number]; // hello / hold (HSRP), advertise / - (VRRP)
   auth?: string; // both routers need the same string or key
 }
@@ -250,6 +276,7 @@ export interface StaticRoute {
   ad: number;
   name?: string;
   permanent?: boolean; // stays in the table when the interface goes down
+  vrf?: string;
   track?: number; // object of "ip sla" / "track"
   tag?: number;
 }
@@ -296,11 +323,51 @@ export interface Ospf6Process {
   passiveDefault?: boolean;
   defaultOriginate?: boolean;
   defaultAlways?: boolean;
+  defaultOriginateMetric?: number;
+  defaultOriginateType?: 1 | 2;
+  areas?: OspfArea[]; // ranges: ip = prefix, mask = its length
+  redist?: Redist[];
+  defaultMetric?: number;
+  distance?: { intra?: number; inter?: number; ext?: number };
+  summaries?: { ip: string; mask: string; notAdvertise?: boolean }[]; // "summary-prefix"
+  maxPaths?: number;
+  refBw?: number; // Mbps
+  noLog?: boolean;
+  logDetail?: boolean;
+  shutdown?: boolean;
+}
+
+/** "ipv6 router rip NAME" */
+export interface Rip6Process {
+  name: string;
+  redist?: Redist[];
+  defaultMetric?: number;
+  distance?: number;
+  maxPaths?: number;
+  noSplit?: boolean; // "no split-horizon"
+  poison?: boolean; // "poison-reverse"
+}
+/** "ipv6 router eigrp AS" */
+export interface Eigrp6Process {
+  asn: number;
+  routerId?: string;
+  passive: string[];
+  passiveDefault?: boolean;
+  shutdown?: boolean;
+  weights?: [number, number, number, number, number];
+  variance?: number;
+  maxPaths?: number;
+  stub?: string[];
+  distance?: [number, number];
+  redist?: Redist[];
+  defaultMetric?: EigrpSeed;
+  noLog?: boolean;
 }
 
 export interface RipProcess {
   version?: 1 | 2; // undefined = IOS default: send v1, receive v1 and v2
   networks: string[]; // classful network addresses
+  dist?: DistList[];
   passive: string[];
   passiveDefault?: boolean;
   autoSummary?: boolean; // undefined = on (IOS default for RIP)
@@ -316,6 +383,7 @@ export interface EigrpProcess {
   asn: number;
   routerId?: string;
   networks: { ip: string; wildcard?: string }[];
+  dist?: DistList[];
   passive: string[];
   passiveDefault?: boolean;
   autoSummary?: boolean;
@@ -336,6 +404,8 @@ export type RouteSource = 'static' | 'connected' | 'ospf' | 'eigrp' | 'rip' | 'b
 export interface Redist {
   from: RouteSource;
   id?: number; // process ID (OSPF) or AS number (EIGRP, BGP)
+  name?: string; // name of a RIPng process
+  own?: boolean; // "include-connected" (IPv6)
   metric?: number;
   seed?: EigrpSeed; // into EIGRP
   metricType?: 1 | 2; // into OSPF
@@ -358,9 +428,79 @@ export interface RouteMapEntry {
   acls?: string[]; // match ip address N
   lists?: string[]; // match ip address prefix-list NAME
   tags?: number[]; // match tag N
+  length?: [number, number]; // "match length MIN MAX" (policy routing)
   setMetric?: number;
   setTag?: number;
   setType?: 1 | 2;
+  // policy routing
+  nextHops?: string[]; // "set ip next-hop A.B.C.D"
+  verify?: { ip: string; seq: number; track: number }[]; // "set ip next-hop verify-availability A.B.C.D 1 track 1"
+  defNextHops?: string[]; // "set ip default next-hop": only when there is no route
+  setIface?: string; // "set interface"
+  setDscp?: number; // "set ip dscp", "set ip precedence"
+  hits?: { packets: number; bytes: number };
+}
+/** "key chain NAME": keys of the routing protocols */
+export interface KeyChain {
+  name: string;
+  keys: { id: number; key?: string; extra?: string[] }[];
+}
+/** "ip sla N": a probe that runs again and again */
+export interface SlaOp {
+  id: number;
+  type?: 'icmp-echo' | 'tcp-connect' | 'http' | 'dns' | 'udp-echo';
+  dst?: string; // address, or the name of a DNS question
+  port?: number;
+  server?: string; // DNS server
+  srcIp?: string;
+  srcIf?: string;
+  freq?: number; // seconds (60)
+  timeout?: number; // ms (5000)
+  threshold?: number;
+  tag?: string;
+  run?: { life?: number | 'forever'; pending?: boolean; at?: number }; // "ip sla schedule"
+}
+/** result of a probe */
+export interface SlaResult {
+  ok: boolean;
+  ran: number; // network time of the last run
+  n: number;
+  good: number;
+  bad: number;
+  rtt?: number;
+  why?: string;
+}
+/** "time-range NAME" */
+export interface TimeRange {
+  start?: number; // absolute, UTC of the device clock
+  end?: number;
+  startText?: string;
+  endText?: string;
+  periodic: { days: number[]; text: string; from: number; to: number; toDay?: number }[]; // minutes of the day; toDay: "periodic monday 8:00 to friday 17:00"
+}
+/** "ip vrf NAME": a routing table of its own */
+export interface Vrf {
+  name: string;
+  rd?: string;
+  desc?: string;
+  old?: boolean; // written as "ip vrf", not "vrf definition"
+  extra?: string[];
+}
+/** "distribute-list ..." of a routing protocol */
+export interface DistList {
+  acl?: string;
+  prefix?: string; // prefix-list
+  dir: 'in' | 'out';
+  iface?: string;
+}
+export interface TrackObj {
+  id: number;
+  iface: string;
+  what: 'line-protocol' | 'ip routing' | 'reachability' | 'state' | 'route' | 'and' | 'or';
+  sla?: number;
+  prefix?: string;
+  mask?: string;
+  objs?: { id: number; not?: boolean }[];
 }
 
 export interface BgpNeighbor {
@@ -409,6 +549,7 @@ export interface OspfProcess {
   pid: number;
   routerId?: string;
   networks: OspfNetwork[];
+  dist?: DistList[];
   passive: string[];
   passiveDefault?: boolean;
   defaultOriginate?: boolean;
@@ -447,6 +588,7 @@ export interface AclEntry {
   log?: boolean;
   logInput?: boolean;
   timeRange?: string;
+  off?: boolean; // outside of its time range at the moment
   remark?: string;
   hits: number;
 }
@@ -485,6 +627,18 @@ export interface NatConfig {
   statics: { local: string; global: string; proto?: 'tcp' | 'udp'; lport?: number; gport?: number; iface?: string }[]; // with proto: port forwarding, iface: the address of that interface
   dynamics: { acl: string; pool?: string; iface?: string; overload: boolean }[];
   pools: Record<string, { start: string; end: string; mask: string }>;
+  outStatics?: { global: string; local: string; proto?: 'tcp' | 'udp'; gport?: number; lport?: number; route?: boolean }[]; // "ip nat outside source static GLOBAL LOCAL [add-route]"
+  outDynamics?: { acl: string; pool: string; route?: boolean }[]; // "ip nat outside source list ACL pool NAME"
+}
+/** NAT between IPv6 and IPv4 ("ipv6 nat ...", NAT-PT) */
+export interface NatPtConfig {
+  prefix?: string; // "ipv6 nat prefix 2001:DB8:1::/96": IPv4 hosts have IPv6 addresses in this network
+  v6v4: { v6: string; v4: string }[]; // static: this IPv6 host has this IPv4 address
+  v4v6: { v4: string; v6: string }[];
+  dyn64: { acl: string; pool?: string; iface?: string; overload?: boolean }[];
+  dyn46: { acl: string; pool: string }[];
+  pools4: Record<string, { start: string; end: string; len: number }>;
+  pools6: Record<string, { start: string; end: string; len: number }>;
 }
 
 export interface IsakmpPolicy {
@@ -534,6 +688,8 @@ export interface Acl6Entry {
 }
 export interface Dhcp6Pool {
   name: string;
+  pdPool?: string; // "prefix-delegation pool NAME"
+  pd?: { prefix: string; duid: string }[]; // "prefix-delegation PREFIX/LEN DUID"
   prefix?: string; // "2001:DB8:1::/64"
   dns?: string[];
   domain?: string;
@@ -544,6 +700,13 @@ export interface UserAccount {
   privilege: number;
   password?: string;
   secret?: boolean; // stored with "secret" (hashed display)
+}
+
+/** an MST region: the switches with the same name, revision and table */
+export interface MstConfig {
+  name?: string;
+  rev?: number;
+  map: Record<number, string>; // instance -> VLANs ("10,20-30")
 }
 
 export interface IosConfig {
@@ -563,10 +726,12 @@ export interface IosConfig {
   defaultGateway?: string;
   ospf: OspfProcess[];
   vlans: Record<number, { name: string; shutdown?: boolean }>;
-  stpMode: 'pvst' | 'rapid-pvst';
+  stpMode: 'pvst' | 'rapid-pvst' | 'mst';
+  mst?: MstConfig; // "spanning-tree mst configuration"
+  mstPriority?: Record<number, number>; // instance -> priority
+  mstTimers?: { hello?: number; fwd?: number; age?: number; hops?: number };
   stpPriority: Record<number, number>;
   stpTimers?: Record<number, { hello?: number; fwd?: number; age?: number }>; // "spanning-tree vlan 1 forward-time 10"
-  stpOff?: number[]; // "no spanning-tree vlan 10"
   macAging?: number; // "mac address-table aging-time" (seconds, default 300)
   arpValidate?: string[]; // "ip arp inspection validate src-mac dst-mac ip"
   arpAcls?: Record<string, { action: 'permit' | 'deny'; ip: string; wild: string; mac: string; macWild: string }[]>; // "arp access-list"
@@ -581,6 +746,7 @@ export interface IosConfig {
   arpInspectionVlans: number[];
   acls: Record<string, Acl>;
   nat: NatConfig;
+  natpt?: NatPtConfig;
   hosts: Record<string, string>;
   nameServers: string[];
   ntpServers: string[];
@@ -591,6 +757,12 @@ export interface IosConfig {
   ipv6Routing: boolean;
   ipv6Routes?: StaticRoute6[];
   ospf6?: Ospf6Process[];
+  eigrp6?: Eigrp6Process[];
+  rip6?: Rip6Process[];
+  genPrefix?: Record<string, string>; // "ipv6 general-prefix NAME 2001:DB8::/48"
+  prefixPools?: { name: string; prefix: string; len: number }[]; // "ipv6 local pool NAME 2001:DB8::/40 48"
+  hosts6?: Record<string, string[]>; // "ipv6 host NAME ADDRESS"
+  nd6?: { ip: string; iface: string; mac: string }[]; // "ipv6 neighbor"
   eigrp?: EigrpProcess[];
   rip?: RipProcess;
   bgp?: BgpProcess;
@@ -601,7 +773,12 @@ export interface IosConfig {
   dhcp6Pools?: Dhcp6Pool[];
   aaaNewModel: boolean;
   aaa?: AaaConfig;
-  tracks?: { id: number; iface: string; what: 'line-protocol' | 'ip routing' }[]; // "track <n> interface <if> line-protocol"
+  tracks?: TrackObj[]; // "track <n> interface <if> line-protocol", "track <n> ip sla <m>"
+  keyChains?: KeyChain[];
+  slas?: SlaOp[];
+  timeRanges?: Record<string, TimeRange>;
+  vrfs?: Vrf[];
+  localPolicy?: string; // "ip local policy route-map"
   raGuardPolicies?: Record<string, { role: 'host' | 'router' | 'switch' | 'monitor'; trusted?: boolean }>;
   scpServer?: boolean; // "ip scp server enable"
   ftpUser?: string;
@@ -817,8 +994,20 @@ export interface NatEntry {
   outsideLocal: string;
   outsideGlobal: string;
   static?: boolean;
+  out?: boolean; // made by "ip nat outside source list"
   t?: number; // network time of the last packet
   made?: number;
+}
+/** a translation of NAT-PT: the two addresses of the IPv6 host, and of the IPv4 host */
+export interface NatPtEntry {
+  proto: string;
+  v6: string; // the IPv6 host
+  v6as4: string; // how the IPv4 side sees it
+  port6?: number;
+  port4?: number;
+  v4?: string; // the IPv4 host
+  v4as6?: string;
+  t?: number;
 }
 
 export interface DhcpLease {
@@ -881,16 +1070,21 @@ export interface Runtime {
   cdpStat?: number; // frames sent, for "show cdp traffic"
   vtpStat?: { sent: number; recv: number };
   natStat?: { hits: number; miss: number; expired: number };
+  natpt?: NatPtEntry[];
+  natptStat?: { hits: number; miss: number; expired: number };
   lock?: Record<string, { n: number; at?: number }>; // wrong passwords of local users; at = locked since
   vtpClear?: number;
   ospfRun?: OspfRun; // the running OSPF process
   dr?: Record<string, DrMemory>; // OSPF: who was elected on an interface
   dr6?: Record<string, DrMemory>; // ... and OSPFv3
   ospf6Run?: OspfRun;
-  fhrp?: Record<string, { s: string; act?: string; until?: number }>; // HSRP and VRRP groups (IF|proto|group): own state, address of the active router; it is silent: until then nobody takes over
+  sla?: Record<number, SlaResult>;
+  glbpNext?: Record<string, number>; // GLBP: how many clients have got an answer
+  fhrp?: Record<string, { s: string; act?: string; until?: number; fwd?: { n: number; dev: string; mac: string; gone?: number }[] }>; // HSRP and VRRP groups (IF|proto|group): own state, address of the active router; it is silent: until then nobody takes over
   aclLog?: Record<string, { t: number; n: number }>; // packets of "log" entries since the last message
   tcn?: Record<number, { n: number; t: number; port?: string }>; // spanning tree topology changes per VLAN
   dai?: Record<number, { fwd: number; drop: number; dhcpDrop: number; aclDrop: number; dhcpOk: number; aclOk: number }>; // Dynamic ARP Inspection per VLAN
+  pmtu?: Record<string, { mtu: number; t: number }>; // IPv6 path MTU by destination
   nd?: ArpEntry[]; // IPv6 neighbour cache (NDP)
   ctr?: Record<string, IfCounters>; // frames of simulated traffic per interface
   aaa?: Record<string, { req: number; ok: number; no: number; to: number }>; // AAA requests per server
@@ -1024,8 +1218,8 @@ export interface Packet {
   src: string;
   dst: string;
   v6?: boolean;
-  proto: 'icmp' | 'tcp' | 'udp' | 'ospf' | 'eigrp' | 'gre' | 'esp';
-  icmpType?: 'echo' | 'echo-reply' | 'unreachable' | 'time-exceeded' | 'redirect' | 'nd-ns' | 'nd-na';
+  proto: 'icmp' | 'tcp' | 'udp' | 'ospf' | 'eigrp' | 'gre' | 'esp' | 'ipv6';
+  icmpType?: 'echo' | 'echo-reply' | 'unreachable' | 'time-exceeded' | 'redirect' | 'nd-ns' | 'nd-na' | 'packet-too-big';
   icode?: number; // code of an ICMP error: 1 host, 3 port, 4 fragmentation needed, 13 prohibited
   dscp?: number; // DiffServ code point of the IP header
   sport?: number;
@@ -1039,6 +1233,7 @@ export interface Packet {
   inner?: Packet; // the packet inside a GRE or ESP packet
   about?: Pick<Packet, 'proto' | 'src' | 'sport'>; // an ICMP error carries the first bytes of the packet it is about
   key?: number; // GRE tunnel key
+  vrf?: string; // routing table of the device that sends it ("ping vrf NAME")
 }
 
 /** a frame on one cable: from and to are device ids */

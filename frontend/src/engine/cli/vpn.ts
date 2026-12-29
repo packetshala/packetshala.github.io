@@ -47,6 +47,8 @@ function registerTunnel(cmd: Reg) {
   tun('no tunnel destination', (i) => void (i.tunDest = undefined));
   tun('tunnel mode gre ip', (i) => void (i.tunMode = undefined));
   tun('tunnel mode ipsec ipv4', (i) => void (i.tunMode = 'ipsec'));
+  tun('tunnel mode ipv6ip', (i) => void (i.tunMode = 'ipv6ip'));
+  tun('tunnel mode ipv6ip {6to4|isatap}:k', (i, a) => void (i.tunMode = str(a, 'k') as '6to4'));
   tun('no tunnel mode', (i) => void (i.tunMode = undefined));
   tun('tunnel key <num:k:0-4294967295>', (i, a) => void (i.tunKey = Number(a.k)));
   tun('no tunnel key', (i) => void (i.tunKey = undefined));
@@ -70,6 +72,7 @@ export function tunnelLines(i: Iface): string[] {
     if (i.tunKeepalive) L.push(` keepalive ${i.tunKeepalive[0]} ${i.tunKeepalive[1]}`);
     if (i.tunSource) L.push(` tunnel source ${i.tunSource}`);
     if (i.tunMode === 'ipsec') L.push(' tunnel mode ipsec ipv4');
+    else if (i.tunMode) L.push(` tunnel mode ipv6ip${i.tunMode === 'ipv6ip' ? '' : ` ${i.tunMode}`}`);
     if (i.tunDest) L.push(` tunnel destination ${i.tunDest}`);
     if (i.tunKey !== undefined) L.push(` tunnel key ${i.tunKey}`);
     if (i.tunProtect) L.push(` tunnel protection ipsec profile ${i.tunProtect}`);
@@ -83,7 +86,7 @@ export function tunnelText(topo: Topology, d: Device, i: Iface): string[] {
   const t = getState(topo).tunnels.get(key(d.id, i.name));
   const src = i.tunSource ? (t?.src && t.src !== i.tunSource ? `${t.src} (${i.tunSource})` : i.tunSource) : 'UNKNOWN';
   const L = ['  Encapsulation TUNNEL, loopback not set', `  Keepalive ${i.tunKeepalive ? `set (${i.tunKeepalive[0]} sec), retries ${i.tunKeepalive[1]}` : 'not set'}`, `  Tunnel source ${src}, destination ${i.tunDest ?? 'UNKNOWN'}`];
-  L.push(i.tunMode === 'ipsec' ? '  Tunnel protocol/transport IPSEC/IP' : '  Tunnel protocol/transport GRE/IP', `    Key ${i.tunKey ?? 'disabled'}, sequencing disabled`, '    Checksumming of packets disabled', '  Tunnel TTL 255', `  Tunnel transport MTU ${i.ipMtu ?? 1476} bytes`);
+  L.push(`  Tunnel protocol/transport ${{ gre: 'GRE/IP', ipsec: 'IPSEC/IP', ipv6ip: 'IPv6/IP', '6to4': 'IPv6 6to4', isatap: 'IPv6 ISATAP' }[i.tunMode ?? 'gre']}`, `    Key ${i.tunKey ?? 'disabled'}, sequencing disabled`, '    Checksumming of packets disabled', '  Tunnel TTL 255', `  Tunnel transport MTU ${i.ipMtu ?? 1476} bytes`);
   if (i.tunProtect) L.push(`  Tunnel protection via IPSec (profile "${i.tunProtect}")`);
   if (t?.why && !i.shutdown) L.push(`! PacketShala: the tunnel is down: ${t.why}`);
   else if (t?.problem) L.push(`! PacketShala: ${t.problem}`);

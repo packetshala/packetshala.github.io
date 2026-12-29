@@ -46,6 +46,12 @@ function md5(bytes: number[]): number[] {
 }
 
 /** MD5 of a text as 32 hexadecimal digits */
+/** RFC 2104 */
+export function hmacMd5(key: number[], text: number[]): string {
+  const k = [...key, ...new Array(64 - key.length).fill(0)];
+  const inner = md5([...k.map((x) => x ^ 0x36), ...text]);
+  return md5([...k.map((x) => x ^ 0x5c), ...inner]).map((x) => x.toString(16).padStart(2, '0')).join('');
+}
 export const md5hex = (s: string): string => md5([...new TextEncoder().encode(s)]).map((x) => x.toString(16).padStart(2, '0')).join('');
 
 const ITOA = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';

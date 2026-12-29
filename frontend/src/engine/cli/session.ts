@@ -2,8 +2,9 @@
 // opened with ssh/telnet). Handles modes, prompts, password prompts, "?" help,
 // Tab completion, history, nested and suspended remote sessions, the text of a
 // starting device, ROMMON, and the messages a device prints by itself.
+import { applyMst } from './mst';
 import { listen, sshAsk, sshEnd, sshStart, telnetAsk, telnetEnd, telnetOpen } from '../talk';
-import type { Device, LineCfg, Topology, SimStep } from '../types';
+import type { Device, LineCfg, Topology, SimStep, MstConfig } from '../types';
 import type { SimView } from '../flow';
 import { COMMANDS, vtyCheck, type CliCtx, type Cmd, type Mode } from './ios';
 import { completeLine, helpFor, matchLine } from './parser';
@@ -85,6 +86,16 @@ const PROMPT: Record<string, string> = {
   line: '(config-line)#',
   router: '(config-router)#',
   router6: '(config-rtr)#',
+  eigrp6: '(config-rtr)#',
+  rip6: '(config-rtr)#',
+  keychain: '(config-keychain)#',
+  keyid: '(config-keychain-key)#',
+  sla: '(config-ip-sla)#',
+  slaop: '(config-ip-sla-echo)#',
+  track: '(config-track)#',
+  timerange: '(config-time-range)#',
+  vrf: '(config-vrf)#',
+  mst: '(config-mst)#',
   eigrp: '(config-router)#',
   rip: '(config-router)#',
   vlan: '(config-vlan)#',
@@ -139,6 +150,7 @@ export class Session {
   vlans: number[] = [];
   pool = '';
   sub = ''; // name of the object being configured (radius server, RA guard policy ...)
+  pendMst?: MstConfig; // "spanning-tree mst configuration": used when the mode is left
   acl = '';
   ospfPid = 1;
   eigrpAsn = 0;
@@ -414,6 +426,11 @@ export class Session {
 
   setMode(m: Mode) {
     const was = this.mode;
+    if (was === 'mst' && m !== 'mst' && this.pendMst) {
+      applyMst(this.d, this.pendMst);
+      this.pendMst = undefined;
+      this.topo.rev++;
+    }
     this.mode = m;
     if (m === 'priv' || m === 'user' || m === 'config') this.ifaces = [];
     if (m === 'priv' && this.level < 2) this.level = 15;

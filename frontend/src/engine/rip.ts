@@ -17,6 +17,8 @@ import { findIface, isL3Iface } from './devices';
 import { ipToInt, networkOf } from './ip';
 import { evalAcl } from './acl';
 import { key, l3Peers } from './l2';
+import { authProblem } from './keys';
+import { distAllows } from './redist';
 
 export interface RipIf {
   iface: string;
@@ -88,7 +90,7 @@ export function ripAdjacency(topo: Topology, st: DerivedState, routerOk: (d: Dev
     const send: 1 | 2 = p.version ?? 1;
     const recv: (1 | 2)[] = p.version ? [p.version] : [1, 2];
     for (const i of d.interfaces) {
-      if (!i.ip || !i.mask || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
+      if (!i.ip || !i.mask || i.vrf || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
       if (!p.networks.includes(classfulNet(i.ip))) continue;
       const listed = p.passive.includes(i.name);
       const own = i.ripSend;
@@ -123,6 +125,11 @@ export function ripAdjacency(topo: Topology, st: DerivedState, routerOk: (d: Dev
         const pIf = findIface(c.dev, c.iface);
         if (!evalAcl(c.dev.ios!.acls, pIf?.aclIn, pkt, false).permit) {
           prd.problems.push(`${tag}: RIP updates from ${ri.ip} blocked by inbound ACL ${pIf?.aclIn}`);
+          continue;
+        }
+        const auth = ri.send === 2 ? authProblem(d, me.ripAuth, c.dev, pIf?.ripAuth, false) : undefined;
+        if (auth) {
+          prd.problems.push(`${tag}: RIP: ignored v2 packet from ${ri.ip} (invalid authentication): ${auth}`);
           continue;
         }
         rd.edges.push({ from: d.id, fromIf: ri, to: c.dev.id, toIf: pri });
@@ -179,6 +186,8 @@ export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ext
         if (major !== majorOut && (fi.send === 1 || rd.autoSummary)) ak = `${major}/${classfulMask(prefix)}`;
         else if (fi.send === 1 && mask !== fi.mask) continue; // RIPv1 carries no mask
       }
+      const dl = ripProc(topo.devices[from])!.dist;
+      if (dl?.length && !distAllows(topo.devices[from], dl, 'out', fi.iface, ak.split('/')[0], ak.split('/')[1])) continue;
       const m = e.metric;
       if (!adv.has(ak) || m < adv.get(ak)!.m) adv.set(ak, { m, tag: e.tag });
     }
@@ -199,6 +208,8 @@ export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ext
         if (!isDefault && mask === classfulMask(prefix) && subnetted.get(e.to)!.has(prefix)) continue;
         const ex = t.get(k);
         if (ex?.own) continue;
+        const dl = ripProc(topo.devices[e.to])!.dist;
+        if (dl?.length && !distAllows(topo.devices[e.to], dl, 'in', e.toIf.iface, prefix, mask)) continue;
         const nh = { ip: e.fromIf.ip, iface: e.toIf.iface };
         if (!ex || metric < ex.metric) {
           t.set(k, { metric, nhs: [nh], isDefault, tag });

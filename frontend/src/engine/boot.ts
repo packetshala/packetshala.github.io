@@ -55,7 +55,7 @@ export function bootDevice(topo: Topology, d: Device, how: 'power-on' | 'reload'
   const rt = d.runtime;
   Object.assign(rt, { arp: [], mac: [], nat: [], nd: [], sa: [], dbg: undefined, ctr: undefined, conflicts: undefined, dhcpStat: undefined, aaa: undefined });
   if (d.ios?.dhcpPools.length) rt.leases = []; // the bindings are only in memory
-  for (const k of ['ospfRun', 'ospf6Run', 'dr', 'dr6', 'fhrp', 'routeAt', 'nbrAt', 'tcn', 'aclLog', 'lock', 'natStat', 'names', 'reloadAt', 'startsAt'] as const) delete rt[k];
+  for (const k of ['pmtu', 'natpt', 'natptStat', 'ospfRun', 'ospf6Run', 'dr', 'dr6', 'fhrp', 'routeAt', 'nbrAt', 'tcn', 'aclLog', 'lock', 'natStat', 'names', 'reloadAt', 'startsAt'] as const) delete rt[k];
   for (const i of d.interfaces) if (i.errDisabled) Object.assign(i, { errDisabled: false, errWhy: undefined, errAt: undefined });
   rt.boot = netTime(topo);
   rt.why = how;

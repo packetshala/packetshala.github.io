@@ -1,5 +1,6 @@
 // Labs made by the user: a start network, a finished network and the checks between them.
 // The checks are suggested by comparing the two networks, like an activity wizard.
+import { instanceOf } from './stp';
 import type { Device, Topology } from './types';
 import type { Check, CheckResult } from './checks';
 import { runChecks } from './checks';
@@ -144,6 +145,7 @@ function candidates(t: Topology, start: Topology): Check[] {
     }
     for (const [v, x] of Object.entries(ios.vlans)) if (Number(v) !== 1 && Number(v) < 1002) out.push({ kind: 'vlan', device: d.id, vlan: Number(v), ...(/^VLAN\d+$/i.test(x.name) ? {} : { name: x.name }) });
     for (const v of Object.keys(ios.stpPriority)) if (st.stp.get(Number(v))?.bridges.get(d.id)?.rootDev === d.id) out.push({ kind: 'stpRoot', device: d.id, vlan: Number(v) });
+    for (const p of Object.keys(ios.stpMode === 'mst' ? (ios.mstPriority ?? {}) : {})) for (const v of [...(st.vlansActive.get(d.id) ?? [])].filter((x) => instanceOf(ios.mst, x) === Number(p)).slice(0, 4)) if (st.stp.get(v)?.bridges.get(d.id)?.rootDev === d.id) out.push({ kind: 'stpRoot', device: d.id, vlan: v });
     const n = st.ospf.get(d.id)?.nbrs.length;
     if (n) out.push({ kind: 'ospfNbr', device: d.id, count: n });
     const e = st.eigrp?.get(d.id)?.nbrs.length;

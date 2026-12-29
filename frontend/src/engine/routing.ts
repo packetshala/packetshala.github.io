@@ -9,9 +9,30 @@ import { ospfAdjacency, ospfRoutes } from './ospf';
 import { bgpRoutes } from './bgp';
 import { redistributed, sameExt, type ExtRoute } from './redist';
 import { resolveTunnels, tunnelIfaces } from './tunnel';
+import { hasSla, resolveSla, slaOps } from './ipsla';
+import { electFhrp } from './fhrp';
 
 export function computeRouting(topo: Topology, st: DerivedState) {
   const devs = Object.values(topo.devices).filter(deviceRoutes);
+  // "track" objects that depend on the routes: probes ("ip sla") and routes
+  const sla = !topo.live && hasSla(topo);
+  if (sla) for (const d of devs) for (const o of slaOps(d)) if (o.run) st.sla.set(`${d.id}|${o.id}`, true);
+  const byRoute = devs.some((d) => d.ios?.tracks?.some((o) => o.what === 'route'));
+  withTunnels(topo, st, devs);
+  if (!sla && !byRoute) return;
+  const roles = () => [...st.hsrp.values()].flatMap((l) => l.map((h) => h.state + h.priority)).join();
+  let settled = false;
+  for (let i = 0; i < 6 && !settled; i++) {
+    const before = roles();
+    const changed = sla && resolveSla(topo, st);
+    electFhrp(topo, st);
+    settled = !changed && roles() === before && i > 0;
+    if (!settled) withTunnels(topo, st, devs);
+  }
+  if (!settled && sla) st.warnings.push('IP SLA: the probe uses the route that it controls, so the route comes and goes. Give the probe a way of its own (a host route to its destination, or "source-interface").');
+}
+
+function withTunnels(topo: Topology, st: DerivedState, devs: Device[]) {
   calculate(topo, st, devs);
   if (!devs.some((d) => tunnelIfaces(d).length)) return;
   // a tunnel comes up when there is a route to its destination, and then brings routes itself

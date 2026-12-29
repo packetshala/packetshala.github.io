@@ -1,7 +1,7 @@
 // PacketShala in the browser works without internet after the first visit.
 // The page itself is always asked from the network first, so a new version is used at once.
-const CACHE = 'packetshala-7a6b82f12b6d';
-const FILES = ["./","./assets/es-Du511sV4.js","./assets/index-DhQ3SdgR.css","./assets/index-SSNvkmyH.js","./favicon.svg","./icon-192.png","./manifest.webmanifest"];
+const CACHE = 'packetshala-040774f4b8bd';
+const FILES = ["./","./assets/es-Du511sV4.js","./assets/index-DbKXtSa-.js","./assets/index-DhQ3SdgR.css","./favicon.svg","./icon-192.png","./manifest.webmanifest"];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

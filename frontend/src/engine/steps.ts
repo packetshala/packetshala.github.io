@@ -1,7 +1,7 @@
 // What the packet flow shows: every function that writes a step of a simulation.
 // The decisions are made in sim.ts, sim6.ts and services.ts; here they become steps
 // with the cable, the direction, the 802.1Q tag and the message they belong to.
-import type { Device, NatEntry, Packet, SimMsg, SimStep, SimWire, Topology } from './types';
+import type { Device, NatEntry, NatPtEntry, Packet, SimMsg, SimStep, SimWire, Topology } from './types';
 import type { DerivedState } from './compute';
 import { findIface, shortIfName } from './devices';
 import { linksAt, portUp, type FloodResult, type L2Hop, type SentFrame } from './l2';
@@ -10,6 +10,7 @@ import { CLOSE, type Line } from './talk';
 export interface SimCtx {
   /** port forwarding translations used by the request of this simulation */
   pf?: NatEntry[];
+  pt?: NatPtEntry[]; // translations between IPv6 and IPv4 of this simulation
   topo: Topology;
   st: DerivedState;
   steps: SimStep[];
@@ -39,6 +40,7 @@ export function pduOf(p: Packet | undefined): Partial<SimStep> {
 
 export function protoLabel(p: Packet): string {
   if (p.proto === 'icmp') return `${p.v6 ? 'ICMPv6' : 'ICMP'} ${p.icmpType}`;
+  if (p.proto === 'ipv6') return 'IPv6 inside IPv4';
   if (p.proto === 'gre' || p.proto === 'esp') return `${p.proto === 'gre' ? 'GRE' : 'ESP'} tunnel packet`;
   if (p.app) return `${p.proto.toUpperCase()} ${p.app}`;
   return `${p.proto.toUpperCase()} ${p.dport ?? ''}`;
@@ -50,7 +52,7 @@ export function step(ctx: SimCtx, d: Device, s: Partial<SimStep> & { kind: SimSt
   ctx.steps.push({ device: d.id, deviceName: d.name, status: s.kind === 'drop' ? 'drop' : 'ok', msg: ctx.msg, ...pdu, ...s } as SimStep);
 }
 
-const ICMP_TITLE: Record<string, string> = { echo: 'echo request', 'echo-reply': 'echo reply', unreachable: 'destination unreachable', 'time-exceeded': 'time exceeded' };
+const ICMP_TITLE: Record<string, string> = { echo: 'echo request', 'echo-reply': 'echo reply', unreachable: 'destination unreachable', 'time-exceeded': 'time exceeded', 'packet-too-big': 'packet too big' };
 
 /** the name of a packet in the list: "ICMP echo request", "TCP SYN", "DNS answer" */
 export function packetMsg(p: Packet, from: string, to: string): SimMsg {
@@ -58,8 +60,8 @@ export function packetMsg(p: Packet, from: string, to: string): SimMsg {
     const proto = p.v6 ? 'ICMPv6' : 'ICMP';
     return newMsg({ proto, title: `${proto} ${ICMP_TITLE[p.icmpType ?? 'echo'] ?? p.icmpType}`, from, to });
   }
-  if (p.proto === 'gre' || p.proto === 'esp') {
-    const proto = p.proto.toUpperCase();
+  if (p.proto === 'gre' || p.proto === 'esp' || p.proto === 'ipv6') {
+    const proto = p.proto === 'ipv6' ? '6in4' : p.proto.toUpperCase();
     return newMsg({ proto, title: `${proto} tunnel packet`, from, to, note: p.inner ? `the ${packetMsg(p.inner, '', '').title} is inside` : undefined });
   }
   if (p.proto === 'tcp' && p.flags) return newMsg({ proto: 'TCP', title: `TCP ${p.flags}`, from, to, note: `port ${p.reply ? p.sport : p.dport}${p.app && !p.app.startsWith('TCP') ? ` (${p.app})` : ''}` });

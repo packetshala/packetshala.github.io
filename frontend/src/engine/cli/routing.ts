@@ -10,6 +10,8 @@ import { classfulBits } from '../redist';
 import { bgpRouterId, type BgpPath } from '../bgp';
 import { hms, nbrAge, nbrSince, sinceLast, viaAge } from '../ages';
 import { netTime } from '../time';
+import { DSCP, nameOfValue } from '../acl';
+import { dscpOf, precOf } from './extras';
 
 export type Reg = (modes: string, pattern: string, handler: Handler, opts?: { devs?: string; approx?: boolean }) => void;
 const RT = 'router,l3switch,firewall';
@@ -485,6 +487,31 @@ function registerMaps(cmd: Reg) {
   set('no set metric-type', (e) => (e.setType = undefined));
   set('set tag <num:t:0-4294967295>', (e, a) => (e.setTag = Number(a.t)));
   set('no set tag', (e) => (e.setTag = undefined));
+  set('match length <num:min:0-2147483647> <num:max:0-2147483647>', (e, a) => (e.length = [Number(a.min), Number(a.max)]));
+  set('no match length [<rest:x>]', (e) => (e.length = undefined));
+  const ips = (a: Args) => str(a, 'names').split(/\s+/).filter(isIp);
+  set('set ip next-hop <rest:names>', (e, a) => (e.nextHops = [...new Set([...(e.nextHops ?? []), ...ips(a)])]));
+  set('no set ip next-hop [<rest:names>]', (e, a) => (e.nextHops = a.names ? (e.nextHops ?? []).filter((x) => !ips(a).includes(x)) : undefined));
+  set('set ip next-hop verify-availability <ip:nh> <num:seq:1-65535> track <num:obj:1-1000>', (e, a) => (e.verify = [...(e.verify ?? []).filter((v) => v.seq !== Number(a.seq)), { ip: str(a, 'nh'), seq: Number(a.seq), track: Number(a.obj) }]));
+  set('no set ip next-hop verify-availability [<rest:x>]', (e) => (e.verify = undefined));
+  set('set ip default next-hop <rest:names>', (e, a) => (e.defNextHops = [...new Set([...(e.defNextHops ?? []), ...ips(a)])]));
+  set('no set ip default next-hop [<rest:names>]', (e) => (e.defNextHops = undefined));
+  cmd('routemap', 'set interface <if:if>', (c, a) => {
+    const e = rmEntry(c);
+    const i = /^null/i.test(str(a, 'if')) ? 'Null0' : findIface(c.d, str(a, 'if'))?.name;
+    if (!i) return void c.out.push('% Invalid interface');
+    if (e) e.setIface = i;
+    bump(c);
+  });
+  set('no set interface [<rest:x>]', (e) => (e.setIface = undefined));
+  cmd('routemap', 'set ip {dscp|precedence}:k <word:v>', (c, a) => {
+    const n = str(a, 'k') === 'dscp' ? dscpOf(str(a, 'v')) : precOf(str(a, 'v'));
+    if (n === undefined) return void c.out.push(INVALID);
+    const e = rmEntry(c);
+    if (e) e.setDscp = str(a, 'k') === 'dscp' ? n : n * 8;
+    bump(c);
+  });
+  set('no set ip {dscp|precedence} [<word:v>]', (e) => (e.setDscp = undefined));
   cmd(EXEC, 'show route-map', (c) => c.out.push(showRouteMap(c.d.ios!)), { devs: RT });
   cmd(EXEC, 'show route-map <word:n>', (c, a) => c.out.push(showRouteMap(c.d.ios!, str(a, 'n'))), { devs: RT });
 
@@ -547,11 +574,17 @@ function showRouteMap(o: IosConfig, only?: string): string {
       if (e.acls?.length) L.push(`    ip address (access-lists): ${e.acls.join(' ')}`);
       if (e.lists?.length) L.push(`    ip address prefix-lists: ${e.lists.join(' ')}`);
       if (e.tags?.length) L.push(`    tag ${e.tags.join(' ')}`);
+      if (e.length) L.push(`    length ${e.length.join(' ')}`);
       L.push('  Set clauses:');
+      for (const v of e.verify ?? []) L.push(`    ip next-hop verify-availability ${v.ip} ${v.seq} track ${v.track}`);
+      if (e.nextHops?.length) L.push(`    ip next-hop ${e.nextHops.join(' ')}`);
+      if (e.defNextHops?.length) L.push(`    ip default next-hop ${e.defNextHops.join(' ')}`);
+      if (e.setIface) L.push(`    interface ${e.setIface}`);
+      if (e.setDscp !== undefined) L.push(`    ip dscp ${nameOfValue(DSCP, e.setDscp)}`);
       if (e.setMetric !== undefined) L.push(`    metric ${e.setMetric}`);
       if (e.setType) L.push(`    metric-type type-${e.setType}`);
       if (e.setTag !== undefined) L.push(`    tag ${e.setTag}`);
-      L.push('  Policy routing matches: 0 packets, 0 bytes');
+      L.push(`  Policy routing matches: ${e.hits?.packets ?? 0} packets, ${e.hits?.bytes ?? 0} bytes`);
     }
   }
   return L.join('\n') || (only ? `route-map ${only} not found` : '');
@@ -570,6 +603,12 @@ export function mapLines(o: IosConfig): string[] {
       if (e.setMetric !== undefined) L.push(` set metric ${e.setMetric}`);
       if (e.setType) L.push(` set metric-type type-${e.setType}`);
       if (e.setTag !== undefined) L.push(` set tag ${e.setTag}`);
+      if (e.length) L.push(` match length ${e.length.join(' ')}`);
+      for (const v of e.verify ?? []) L.push(` set ip next-hop verify-availability ${v.ip} ${v.seq} track ${v.track}`);
+      if (e.nextHops?.length) L.push(` set ip next-hop ${e.nextHops.join(' ')}`);
+      if (e.defNextHops?.length) L.push(` set ip default next-hop ${e.defNextHops.join(' ')}`);
+      if (e.setIface) L.push(` set interface ${e.setIface}`);
+      if (e.setDscp !== undefined) L.push(` set ip dscp ${nameOfValue(DSCP, e.setDscp)}`);
       L.push('!');
     }
   }

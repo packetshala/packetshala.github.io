@@ -25,6 +25,10 @@ import { dnsResolve } from '../services';
 import { logMessage } from '../console';
 import type { Session } from './session';
 import { registerIpv6, doPing6, doTrace6 } from './ios6';
+import { registerIpv6Routing } from './ipv6rt';
+import { registerNatMore } from './natmore';
+import { registerFhrpMore } from './fhrpmore';
+import { registerExtras } from './extras';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
 import { bgpProtocolsText, registerRouting } from './routing';
@@ -44,7 +48,7 @@ import { pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } f
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
+export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
 
 export interface CliCtx {
   s: Session;
@@ -95,6 +99,10 @@ cmd(EXEC, 'ping ipv6 <word:host>', (c, a) => doPing(c, str(a, 'host'), { count: 
 cmd(EXEC, 'ping ipv6 <word:host> repeat <num:n:1-1000>', (c, a) => doPing(c, str(a, 'host'), { count: Number(a.n) }));
 cmd(EXEC, 'traceroute ipv6 <word:host>', (c, a) => doTrace(c, str(a, 'host')));
 cmd(EXEC, 'traceroute <word:host>', (c, a) => doTrace(c, str(a, 'host')));
+cmd(EXEC, 'traceroute vrf <word:v> <word:host>', (c, a) => {
+  if (!ios(c).vrfs?.some((x) => x.name === str(a, 'v'))) return void c.out.push(`% VRF ${str(a, 'v')} does not exist`);
+  doTrace(c, str(a, 'host'), { vrf: str(a, 'v') });
+}, { devs: RT });
 cmd('priv', '{copy} running-config startup-config', (c) => {
   c.s.ask('Destination filename [startup-config]? ', false, () => {
     saveStartup(c.d);
@@ -648,7 +656,6 @@ cmd('config', 'spanning-tree mode {pvst|rapid-pvst|mst}:m', (c) => c.out.push('%
 cmd('config', 'spanning-tree extend system-id', () => {}, { devs: SW }); // always on: bridge priority = priority + VLAN id
 cmd('config', 'no spanning-tree extend system-id', (c) => c.out.push('% PacketShala: the extended system ID is always used (bridge priority = priority + VLAN number), as on Catalyst 2960 / 3650 switches.'), { devs: SW });
 cmd('config', 'spanning-tree mode {pvst|rapid-pvst|mst}:m', (c, a) => {
-  if (str(a, 'm') === 'mst') return void c.out.push('% PacketShala: MST is not simulated; use pvst or rapid-pvst.');
   ios(c).stpMode = str(a, 'm') as 'pvst';
   bump(c);
 }, { devs: SW });
@@ -721,7 +728,7 @@ cmd(IFM, 'ip address <ip:ip> <ip:mask>', (c, a) => {
     if (!isValidMask(mask)) return void c.out.push(`Bad mask 0x${ipToInt(mask).toString(16).toUpperCase()} for address ${ip}`);
     if (maskToPrefix(mask) < 31 && (ip === networkOf(ip, mask) || ip === broadcastOf(ip, mask))) return void c.out.push(`Bad mask /${maskToPrefix(mask)} for address ${ip}`);
     if (i.kind === 'subif' && i.encapVlan === undefined) return void c.out.push('% Configuring IP routing on a LAN subinterface is only allowed if that', 'subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,', 'or ISL vLAN.');
-    const overlap = c.d.interfaces.find((o) => o !== i && o.ip && o.mask && (sameSubnet(ip, o.ip, o.mask) || sameSubnet(o.ip, ip, mask)));
+    const overlap = c.d.interfaces.find((o) => o !== i && o.vrf === i.vrf && o.ip && o.mask && (sameSubnet(ip, o.ip, o.mask) || sameSubnet(o.ip, ip, mask)));
     if (overlap) return void c.out.push(`% ${networkOf(ip, mask)} overlaps with ${overlap.name}`);
     i.ip = ip;
     i.mask = mask;
@@ -1129,9 +1136,13 @@ function resolveHost(c: CliCtx, host: string, steps?: SimStep[]): string | null 
   return r.ip!;
 }
 
+/** "ipv6 host NAME ADDRESS" */
+const hostOf6 = (c: CliCtx, host: string): string | undefined => (ios(c).hosts?.[host.toLowerCase()] ? undefined : ios(c).hosts6?.[host.toLowerCase()]?.[0]);
+
 function doPing(c: CliCtx, host: string, o: PingOpts) {
   const { count, size = 100, timeout = 2 } = o;
-  if (isIp6(host)) return doPing6(c, host, Math.min(count, 100), o.source);
+  const v6 = isIp6(host) ? host : hostOf6(c, host);
+  if (v6) return doPing6(c, v6, Math.min(count, 100), o.source, o.size);
   const before: SimStep[] = [];
   const ip = resolveHost(c, host, before);
   if (!ip) return;
@@ -1150,7 +1161,7 @@ function doPing(c: CliCtx, host: string, o: PingOpts) {
     c.s.lastSim = manyView(c.d, ip, m);
     return;
   }
-  const r = ping(c.topo, c.d.id, ip, count, { source, size: o.size, df: o.df });
+  const r = ping(c.topo, c.d.id, ip, count, { source, size: o.size, df: o.df, vrf: o.vrf });
   c.out.push('Type escape sequence to abort.', `Sending ${count}, ${size}-byte ICMP Echos to ${ip}, timeout is ${timeout} seconds:`);
   if (source) c.out.push(`Packet sent with a source address of ${r.srcIp}`);
   if (o.df) c.out.push('Packet sent with the DF bit set');
@@ -1164,8 +1175,9 @@ function doPing(c: CliCtx, host: string, o: PingOpts) {
   c.s.lastSim = pingView(c.d, r, { name: host, before });
 }
 
-function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number; maxTtl?: number } = {}) {
-  if (isIp6(host)) return doTrace6(c, host);
+function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number; maxTtl?: number; vrf?: string } = {}) {
+  const v6 = isIp6(host) ? host : hostOf6(c, host);
+  if (v6) return doTrace6(c, v6);
   const ip = resolveHost(c, host);
   if (!ip) return;
   let source: string | undefined;
@@ -1173,7 +1185,7 @@ function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number;
     source = pingSource(c.d, o.source);
     if (!source) return void c.out.push('% Invalid source address');
   }
-  const r = traceroute(c.topo, c.d.id, ip, o.maxTtl ?? 30, { source, minTtl: o.minTtl });
+  const r = traceroute(c.topo, c.d.id, ip, o.maxTtl ?? 30, { source, minTtl: o.minTtl, vrf: o.vrf });
   c.out.push('Type escape sequence to abort.', `Tracing the route to ${ip}`, '');
   for (const h of r.hops) c.out.push(`${String(h.ttl).padStart(3)} ${h.ip ? `${h.ip} 0 msec 1 msec 0 msec` : '*  *  *'}`);
   c.s.lastSim = traceView(c.d, ip, r);
@@ -1204,6 +1216,10 @@ export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 's
 }
 
 registerIpv6(cmd);
+registerIpv6Routing(cmd);
+registerNatMore(cmd);
+registerFhrpMore(cmd);
+registerExtras(cmd);
 registerEigrp(cmd);
 registerRip(cmd);
 registerCcna2(cmd, { ping: doPing, trace: doTrace });
@@ -1219,6 +1235,10 @@ registerL3More(cmd);
 
 // every mode below the global configuration has "exit", "end" and "do"
 const subModes = [...new Set(COMMANDS.flatMap((c) => c.modes))].filter((m) => !['user', 'priv', 'config', 'vlandb', 'rom'].includes(m)).join(',');
-cmd(subModes, 'exit', (c) => c.s.setMode('config'));
+cmd(subModes, 'exit', (c) => {
+  // a key belongs to its key chain
+  if (c.s.mode === 'keyid') c.s.sub = c.s.sub.split('|')[0];
+  c.s.setMode(c.s.mode === 'keyid' ? 'keychain' : 'config');
+});
 cmd('config,' + subModes, 'end', (c) => c.s.setMode('priv'));
 cmd('config,' + subModes, 'do <rest:cmd>', (c, a) => c.s.runAsPriv(str(a, 'cmd'), c.out));

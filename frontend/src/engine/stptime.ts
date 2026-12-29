@@ -8,6 +8,7 @@ import type { DerivedState, StpPortInfo } from './compute';
 import { isSwitchType } from './devices';
 import { farEnds, key } from './l2';
 import { netTime } from './time';
+import { instanceOf } from './stp';
 
 export interface PortTimer {
   s: StpPortInfo['state'];
@@ -16,6 +17,9 @@ export interface PortTimer {
   edge?: boolean;
 }
 export type PortTimers = Map<string, PortTimer>; // key dev|port|vlan
+
+/** the timers of MST belong to an instance, not to a VLAN: number of the instance + this */
+export const MST_KEY = 5000;
 
 const mem = new WeakMap<Topology, PortTimers>();
 export const portTimers = (topo: Topology): PortTimers | undefined => mem.get(topo);
@@ -95,7 +99,8 @@ export function stpTick(topo: Topology, st: DerivedState): boolean {
 export function topologyChange(topo: Topology, st: DerivedState, k: string) {
   const [dev, port, vlan] = k.split('|');
   const v = Number(vlan);
-  const all = st.stp.get(v)?.bridges;
+  const mst = v >= MST_KEY;
+  const all = (mst ? st.mst.get(v - MST_KEY) : st.stp.get(v))?.bridges;
   const me = all?.get(dev);
   const now = netTime(topo);
   const note = (d: Device, p?: string) => {
@@ -104,7 +109,7 @@ export function topologyChange(topo: Topology, st: DerivedState, k: string) {
     (d.runtime.tcn = d.runtime.tcn ?? {})[v] = { n: (old?.n ?? 0) + 1, t: now, port: p };
     const age = (d.ios.macAging ?? 300) * 1000;
     // the addresses of this VLAN live only for one more forward delay (15 seconds)
-    for (const m of d.runtime.mac) if (m.vlan === v && age) m.t = Math.min(m.t ?? now, now - age + 15000);
+    for (const m of d.runtime.mac) if ((mst ? instanceOf(d.ios.mst, m.vlan) === v - MST_KEY : m.vlan === v) && age) m.t = Math.min(m.t ?? now, now - age + 15000);
   };
   if (!all || !me) return;
   note(topo.devices[dev], port);
