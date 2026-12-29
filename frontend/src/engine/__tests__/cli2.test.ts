@@ -83,6 +83,30 @@ describe('help', () => {
   });
 });
 
+describe('interface range', () => {
+  it('every interface command reaches all interfaces of the range', () => {
+    const val: Record<string, string> = { num: '5', word: 'abc', ip: '10.0.0.1', if: 'fa0/9', vlist: '10', mac: '0001.0002.0003' };
+    const bad: string[] = [];
+    for (const [type, range] of [['switch', 'fa0/1-3'], ['l3switch', 'g1/0/1-3'], ['router', 'g0/0-2']] as const)
+      for (const c of COMMANDS) {
+        if (!c.modes.includes('if') || (c.devs && !c.devs.includes(type))) continue;
+        const l = c.toks.map((t) => (t.t === 'kw' ? t.words[t.words.length - 1] : t.min !== undefined ? String(t.min) : /mask/.test(t.name) ? '255.255.255.0' : (val[t.type] ?? 'x'))).join(' ');
+        // one address cannot be on three interfaces
+        if (/^(exit|end|do|no|shutdown|ip address|ipv6 address)\b/.test(l)) continue;
+        const t = one(type, 'X');
+        const run = open(t, 'X', 'config');
+        run.s.quiet = true;
+        const look = () => t.devices.X.interfaces.slice(0, 3).map((i) => JSON.stringify({ ...i, name: '', mac: '' }));
+        run(`interface range ${range}`);
+        const before = look();
+        run(l);
+        const changed = look().map((x, k) => x !== before[k]);
+        if (new Set(changed).size > 1) bad.push(`${type}: ${l}`);
+      }
+    expect(bad).toEqual([]);
+  });
+});
+
 describe('privilege levels, views, lines', () => {
   it('a level 5 user gets only the commands of that level', () => {
     const t = one('router', 'R1', 'privilege exec level 5 show running-config\nenable secret level 5 five555\nenable secret top123');

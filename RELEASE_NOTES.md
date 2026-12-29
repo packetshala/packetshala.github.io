@@ -1,5 +1,6 @@
-**What is new in 2.5.0: a complete command line**
+**What is new in 2.5.1: a complete command line**
 
+- **Fix in 2.5.1:** `interface range` and then `spanning-tree portfast` reached only the first port of the range.
 - **Almost 1000 new command forms (now 1930).** All `show`, `clear`, interface, DHCP, OSPF, EIGRP, switch and AAA commands of Packet Tracer for the topics that PacketShala has. `?` explains every word and every value, at every place.
 - **The start of a device is real:** boot text, Ctrl+C for ROMMON, `confreg 0x2142` for **password recovery**, `boot system`, and software images on flash: that you can copy from a TFTP server for an **upgrade**. Switches have the `switch:` prompt.
 - **Debug prints what really happens:** `debug ip icmp`, `ip packet`, `arp`, `ip nat`, `ip routing`, `ip ospf adj`, `eigrp`, `ppp authentication`, `ip dhcp server packet`, `standby`, `crypto isakmp` and more. Messages have time stamps, and `terminal monitor` brings them to a Telnet session.

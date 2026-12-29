@@ -531,20 +531,21 @@ function registerStp(cmd: Reg) {
       bump(c);
     }, { devs: SW });
   const WARN = '%Warning: portfast should only be enabled on ports connected to a single\n host. Connecting hubs, concentrators, switches, bridges, etc... to this\n interface  when portfast is enabled, can cause temporary bridging loops.\n Use with CAUTION\n';
-  each('spanning-tree portfast', (i) => {
-    i.portfast = true;
-    delete i.noPortfast;
-    return i.swMode === 'trunk' ? `%Portfast has been configured on ${i.name} but will only\n have effect when the interface is in a non-trunking mode.` : WARN + `%Portfast has been configured on ${i.name} but will only\n have effect when the interface is in a non-trunking mode.`;
-  });
-  each('spanning-tree portfast edge', (i) => {
-    i.portfast = true;
-    delete i.noPortfast;
-  });
-  each('spanning-tree portfast [edge] trunk', (i) => {
-    i.portfastTrunk = true;
-    delete i.noPortfast;
-    return WARN.trimEnd();
-  });
+  const portfast = (p: string, k: 'portfast' | 'portfastTrunk', text: (l: Iface[]) => string) =>
+    cmd(IFM, p, (c) => {
+      const l = ifs(c);
+      for (const i of l) {
+        i[k] = true;
+        delete i.noPortfast;
+      }
+      const t = text(l);
+      if (l.length && t) c.out.push(t);
+      bump(c);
+    }, { devs: SW });
+  // the warning comes once, also for a range
+  portfast('spanning-tree portfast', 'portfast', (l) => `${WARN}${l.length > 1 ? `%Portfast will be configured in ${l.length} interfaces due to the range command\n but will only have effect when the interfaces are in a non-trunking mode.` : `%Portfast has been configured on ${l[0].name} but will only\n have effect when the interface is in a non-trunking mode.`}`);
+  portfast('spanning-tree portfast edge', 'portfast', () => '');
+  portfast('spanning-tree portfast [edge] trunk', 'portfastTrunk', () => WARN.trimEnd());
   each('spanning-tree portfast disable', (i) => {
     delete i.portfast;
     delete i.portfastTrunk;
