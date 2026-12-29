@@ -10,6 +10,7 @@ import { entryText } from '../acl';
 import { farEnds, key } from '../l2';
 import { isFiberCable } from '../cables';
 import { netTime } from '../time';
+import { hms, holdLeft, routeAge, viaAge } from '../ages';
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
 const lpad = (s: string | number, n: number) => String(s).padStart(n);
@@ -43,7 +44,6 @@ function hwText(i: Iface) {
   return `Hardware is ${t}, ${adr}`;
 }
 
-const hms = (s: number) => [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((x) => String(x).padStart(2, '0')).join(':');
 const keep = (i: Iface) => (i.keepaliveSec === 0 ? 'Keepalive not set' : `Keepalive set (${i.keepaliveSec ?? 10} sec)`);
 
 export function showInterfaces(topo: Topology, d: Device, only?: string): string {
@@ -237,16 +237,16 @@ function classful(prefix: string): { net: string; bits: number } {
   return { net: networkOf(prefix, mask), bits };
 }
 
-function routeLine(r: Route): string[] {
-  const code = pad(r.code === 'O IA' ? 'O IA' : r.code, 8);
+function routeLine(topo: Topology, d: Device, r: Route): string[] {
+  const code = pad(r.cand && !r.code.includes('*') ? `${r.code[0]}*${r.code.slice(1).trim()}` : r.code, 8);
   const p = `${r.prefix}/${maskToPrefix(r.mask)}`;
   if (r.code === 'C' || r.code === 'L') return [`${code}${p} is directly connected, ${r.nh[0].iface}`];
   const out: string[] = [];
   r.nh.forEach((h, idx) => {
     const lead = idx === 0 ? `${code}${p} [${r.ad}/${r.metric}] ` : `${' '.repeat(8 + p.length)} [${r.ad}/${r.metric}] `;
-    if (h.iface === 'Null0' && !r.code.startsWith('S')) out.push(`${code}${p} is a summary, 00:00:12, Null0`);
-    else if (r.code.startsWith('B') && h.ip) out.push(`${lead}via ${h.ip}, 00:18:42`);
-    else if (h.ip && h.iface && /^[ODR]/.test(r.code)) out.push(`${lead}via ${h.ip}, 00:00:12, ${h.iface}`);
+    if (h.iface === 'Null0' && !r.code.startsWith('S')) out.push(`${code}${p} is a summary, ${routeAge(topo, d, r)}, Null0`);
+    else if (r.code.startsWith('B') && h.ip) out.push(`${lead}via ${h.ip}, ${routeAge(topo, d, r)}`);
+    else if (h.ip && h.iface && /^[ODR]/.test(r.code)) out.push(`${lead}via ${h.ip}, ${viaAge(topo, d, r, h.ip)}, ${h.iface}`);
     else if (h.ip && h.iface) out.push(`${code}${p} [${r.ad}/0] via ${h.ip}, ${h.iface}`);
     else if (h.ip) out.push(`${lead}via ${h.ip}`);
     else out.push(`${code}${p} is directly connected, ${h.iface}`);
@@ -271,8 +271,9 @@ export function showIpRoute(topo: Topology, d: Device, filter?: string, only?: (
     '       P - periodic downloaded static route',
     '',
   ];
-  const def = routes.find((r) => r.prefix === '0.0.0.0' && r.mask === '0.0.0.0');
-  L.push(def ? `Gateway of last resort is ${def.nh[0].ip ?? '0.0.0.0'} to network 0.0.0.0` : 'Gateway of last resort is not set', '');
+  const def = routes.find((r) => r.prefix === '0.0.0.0' && r.mask === '0.0.0.0' && !r.hidden);
+  const cand = routes.find((r) => r.hidden); // "ip default-network"
+  L.push(def || cand ? `Gateway of last resort is ${(def ?? cand)!.nh[0].ip ?? '0.0.0.0'} to network ${def ? '0.0.0.0' : cand!.hidden}` : 'Gateway of last resort is not set', '');
   let list = routes.filter((r) => !(r.prefix === '0.0.0.0' && r.mask === '0.0.0.0'));
   if (filter === 'connected') list = list.filter((r) => r.code === 'C' || r.code === 'L');
   if (filter === 'static') list = list.filter((r) => r.code.startsWith('S'));
@@ -299,9 +300,9 @@ export function showIpRoute(topo: Topology, d: Device, filter?: string, only?: (
       if (masks.size > 1) L.push(`     ${net}/${bits} is variably subnetted, ${rs.length} subnets, ${masks.size} masks`);
       else L.push(`     ${net}/${maskToPrefix(rs[0].mask)} is subnetted, ${rs.length} subnets`);
     }
-    for (const r of rs) L.push(...routeLine(r));
+    for (const r of rs) L.push(...routeLine(topo, d, r));
   }
-  if (def && !only && (!filter || (filter === 'static' && def.code.startsWith('S')) || (filter === 'ospf' && def.code.startsWith('O')) || (filter === 'eigrp' && def.code.startsWith('D')) || (filter === 'rip' && def.code.startsWith('R')) || (filter === 'bgp' && def.code.startsWith('B')))) L.push(...routeLine(def).map((l) => l.replace('0.0.0.0/0', '0.0.0.0/0')));
+  if (def && !only && (!filter || (filter === 'static' && def.code.startsWith('S')) || (filter === 'ospf' && def.code.startsWith('O')) || (filter === 'eigrp' && def.code.startsWith('D')) || (filter === 'rip' && def.code.startsWith('R')) || (filter === 'bgp' && def.code.startsWith('B')))) L.push(...routeLine(topo, d, def));
   return L.join('\n');
 }
 
@@ -416,14 +417,18 @@ export function showEtherchannel(topo: Topology, d: Device): string {
   return L.join('\n');
 }
 
-export function showOspfNeighbor(topo: Topology, d: Device): string {
+export function showOspfNeighbor(topo: Topology, d: Device, only?: string): string {
   const st = getState(topo);
   const od = st.ospf.get(d.id);
   if (!od) return '';
   const L = [`${pad('Neighbor ID', 16)}${pad('Pri', 6)}${pad('State', 16)}${pad('Dead Time', 12)}${pad('Address', 16)}Interface`];
-  for (const n of od.nbrs) L.push(`${pad(n.rid, 16)}${pad(n.prio, 6)}${pad(n.state, 16)}${pad('00:00:3' + (n.rid.length % 10), 12)}${pad(n.ip, 16)}${n.iface}`);
+  for (const n of od.nbrs) {
+    if (only && n.iface !== only) continue;
+    const oi = od.ifaces.find((x) => x.iface === n.iface)!;
+    L.push(`${pad(n.rid, 16)}${pad(oi.serial ? 0 : n.prio, 6)}${pad(n.state, 16)}${pad(hms(holdLeft(topo, d, oi.dead, oi.hello, n.ip)), 12)}${pad(n.ip, 16)}${n.iface}`);
+  }
   (od.vlinks || []).forEach((v, k) => {
-    if (v.up) L.push(`${pad(v.rid, 16)}${pad(0, 6)}${pad('FULL/  -', 16)}${pad('   -', 12)}${pad(v.nh?.[0]?.ip ?? '-', 16)}OSPF_VL${k}`);
+    if (v.up && !only) L.push(`${pad(v.rid, 16)}${pad(0, 6)}${pad('FULL/  -', 16)}${pad('   -', 12)}${pad(v.nh?.[0]?.ip ?? '-', 16)}OSPF_VL${k}`);
   });
   return L.join('\n');
 }
@@ -687,61 +692,5 @@ export function showStpSummary(topo: Topology, d: Device): string {
   L.push('---------------------- -------- --------- -------- ---------- ----------');
   const sum = (k: 'blk' | 'lis' | 'lrn' | 'fwd') => rows.reduce((s, r) => s + r[k], 0);
   L.push(row(`${rows.length} vlan${rows.length === 1 ? '' : 's'}`, { blk: sum('blk'), lis: sum('lis'), lrn: sum('lrn'), fwd: sum('fwd') }));
-  return L.join('\n');
-}
-
-export function showOspfDatabase(topo: Topology, d: Device): string {
-  const st = getState(topo);
-  const me = st.ospf.get(d.id);
-  if (!me) return '% OSPF is not configured on this device';
-  const full = (n: { state: string }) => n.state.startsWith('FULL');
-  const ck = (s: string) => {
-    let h = 0x1234;
-    for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) & 0xffff;
-    return `0x00${h.toString(16).toUpperCase().padStart(4, '0')}`;
-  };
-  const L = [`            OSPF Router with ID (${me.rid ?? '0.0.0.0'}) (Process ID ${me.pid})`];
-  const areas = [...new Set(me.ifaces.map((i) => i.area))].sort((a, b) => a - b);
-  for (const area of areas) {
-    // routers of this area that are reachable over FULL adjacencies
-    const seen = new Set([d.id]);
-    const queue = [d.id];
-    while (queue.length) {
-      const x = st.ospf.get(queue.shift()!);
-      for (const n of x?.nbrs || []) {
-        if (!full(n) || x!.ifaces.find((i) => i.iface === n.iface)?.area !== area || seen.has(n.dev)) continue;
-        seen.add(n.dev);
-        queue.push(n.dev);
-      }
-    }
-    const routers = [...seen].map((id) => ({ id, od: st.ospf.get(id)! })).filter((r) => r.od?.rid).sort((a, b) => ipToInt(a.od.rid!) - ipToInt(b.od.rid!));
-    L.push('', `                Router Link States (Area ${area})`, '', 'Link ID         ADV Router      Age         Seq#       Checksum Link count');
-    const nets: string[] = [];
-    for (const r of routers) {
-      let links = 0;
-      for (const i of r.od.ifaces.filter((x) => x.area === area)) {
-        const adj = r.od.nbrs.some((n) => n.iface === i.iface && full(n));
-        links += i.serial && adj ? 2 : 1;
-        if (!i.serial && !i.loopback && i.role === 'DR' && adj) nets.push(`${pad(i.ip, 16)}${pad(r.od.rid!, 16)}${pad(412, 12)}0x80000002 ${ck(i.ip)}`);
-      }
-      L.push(`${pad(r.od.rid!, 16)}${pad(r.od.rid!, 16)}${pad(412, 12)}0x80000004 ${ck(r.od.rid!)} ${links}`);
-    }
-    if (nets.length) L.push('', `                Net Link States (Area ${area})`, '', 'Link ID         ADV Router      Age         Seq#       Checksum', ...nets);
-  }
-  const db = st.ospfDb;
-  if (db) {
-    const row = (id: string, adv: string, extra = '') => `${pad(id, 16)}${pad(adv, 16)}${pad(388, 12)}0x80000001 ${ck(id + adv)}${extra}`;
-    const head = 'Link ID         ADV Router      Age         Seq#       Checksum';
-    for (const area of areas) {
-      const s = db.sum.get(area) || [];
-      if (s.length) L.push('', `                Summary Net Link States (Area ${area})`, '', head, ...s.map((x) => row(x.prefix, x.adv)));
-      const b = db.asbr.get(area) || [];
-      if (b.length) L.push('', `                Summary ASB Link States (Area ${area})`, '', head, ...b.map((x) => row(x.id, x.adv)));
-      const n = db.nssa.get(area) || [];
-      if (n.length) L.push('', `                Type-7 AS External Link States (Area ${area})`, '', head + ' Tag', ...n.map((x) => row(x.prefix, x.adv, ` ${x.tag ?? 0}`)));
-    }
-    const normal = areas.some((a) => !d.ios?.ospf[0]?.areas?.find((x) => x.id === a)?.type);
-    if (db.ext.length && normal) L.push('', '                Type-5 AS External Link States', '', head + ' Tag', ...db.ext.map((x) => row(x.prefix, x.adv, ` ${x.tag ?? 0}`)));
-  }
   return L.join('\n');
 }

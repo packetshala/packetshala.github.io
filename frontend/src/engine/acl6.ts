@@ -28,7 +28,7 @@ export function entry6Matches(e: Acl6Entry, pkt: Packet): boolean {
 export function entry6Text(e: Acl6Entry): string {
   if (e.remark !== undefined) return `remark ${e.remark}`;
   const a = (n: string) => (n.endsWith('/128') ? `host ${n.slice(0, -4)}` : n);
-  const p = (op?: string, ports?: number[]) => (op ? ` ${op} ${(ports || []).map(portName).join(' ')}` : '');
+  const p = (op?: string, ports?: number[]) => (op ? ` ${op} ${(ports || []).map((x) => portName(x)).join(' ')}` : '');
   return `${e.action} ${e.proto} ${a(e.src)}${p(e.srcPortOp, e.srcPort)} ${a(e.dst)}${p(e.dstPortOp, e.dstPort)}${e.icmpType ? ' ' + e.icmpType : ''}${e.established ? ' established' : ''}${e.log ? ' log' : ''}`;
 }
 

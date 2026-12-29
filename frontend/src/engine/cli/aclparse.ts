@@ -3,7 +3,7 @@
 //   deny tcp any host 10.1.1.10 eq 80 log
 import type { AclEntry } from '../types';
 import { isIp } from '../ip';
-import { PORT_NAMES } from '../acl';
+import { DSCP, ICMP_TYPES, portNo, PREC, PROTO_NO, TOS } from '../acl';
 
 export function parseAclEntry(type: 'standard' | 'extended', text: string, seq: number): AclEntry | { error: string } {
   const t = text.trim().split(/\s+/).map((x) => x.toLowerCase());
@@ -37,15 +37,17 @@ export function parseAclEntry(type: 'standard' | 'extended', text: string, seq: 
     const op = t[i];
     if (!['eq', 'neq', 'gt', 'lt', 'range'].includes(op)) return {};
     i++;
-    const num = (s: string | undefined) => (s === undefined ? NaN : /^\d+$/.test(s) ? Number(s) : PORT_NAMES[s] ?? NaN);
-    const a = num(t[i++]);
+    const a = portNo(t[i++], e.proto);
     if (isNaN(a)) return err(`% Invalid port after "${op}"`);
     if (op === 'range') {
-      const b = num(t[i++]);
+      const b = portNo(t[i++], e.proto);
       if (isNaN(b)) return err('% Invalid port range');
       return { op, ports: [a, b] };
     }
-    return { op, ports: [a] };
+    // "eq 80 443 8080": up to ten ports
+    const ports = [a];
+    while (op === 'eq' && ports.length < 10 && t[i] !== undefined && !isNaN(portNo(t[i], e.proto)) && !isIp(t[i])) ports.push(portNo(t[i++], e.proto));
+    return { op, ports };
   };
 
   if (type === 'standard') {
@@ -54,15 +56,17 @@ export function parseAclEntry(type: 'standard' | 'extended', text: string, seq: 
     e.src = s.a;
     e.srcWild = s.w;
   } else {
-    const p = t[i++];
+    let p = t[i++];
     if (!p) return err('% Incomplete command (protocol expected: ip | tcp | udp | icmp | ospf)');
-    if (!['ip', 'tcp', 'udp', 'icmp', 'ospf', 'eigrp', 'gre', 'esp'].includes(p) && !/^\d+$/.test(p)) return err(`% Invalid protocol "${p}"`);
+    if (/^\d+$/.test(p)) p = Object.entries(PROTO_NO).find(([, n]) => n === Number(p))?.[0] ?? p;
+    if (p !== 'ip' && !(p in PROTO_NO) && !(/^\d+$/.test(p) && Number(p) < 256)) return err(`% Invalid protocol "${p}"`);
     e.proto = p;
     const s = addr(false);
     if ('error' in s) return s;
     e.src = s.a;
     e.srcWild = s.w;
-    if (p === 'tcp' || p === 'udp') {
+    const ports = p === 'tcp' || p === 'udp';
+    if (ports) {
       const sp = port();
       if ('error' in sp) return sp;
       e.srcPortOp = sp.op;
@@ -72,21 +76,48 @@ export function parseAclEntry(type: 'standard' | 'extended', text: string, seq: 
     if ('error' in d) return d;
     e.dst = d.a;
     e.dstWild = d.w;
-    if (p === 'tcp' || p === 'udp') {
+    if (ports) {
       const dp = port();
       if ('error' in dp) return dp;
       e.dstPortOp = dp.op;
       e.dstPort = dp.ports;
     }
-    if (p === 'icmp' && ['echo', 'echo-reply', 'unreachable', 'time-exceeded'].includes(t[i])) e.icmpType = t[i++];
-    if (t[i] === 'established') {
-      if (p !== 'tcp') return err('% "established" is only valid for tcp');
-      e.established = true;
-      i++;
+    if (p === 'icmp' && t[i] !== undefined) {
+      if (/^\d+$/.test(t[i]) && Number(t[i]) < 256) {
+        e.icmpType = t[i++];
+        if (/^\d+$/.test(t[i] ?? '')) e.icmpCode = Number(t[i++]);
+      } else if (t[i] in ICMP_TYPES) e.icmpType = t[i++];
+    }
+    /** a value by name or by number */
+    const value = (names: Record<string, number>, max: number): number | undefined => {
+      const x = t[i++];
+      if (x === undefined) return undefined;
+      return /^\d+$/.test(x) ? (Number(x) <= max ? Number(x) : undefined) : names[x];
+    };
+    for (;;) {
+      const w = t[i];
+      if (w === 'established') {
+        if (p !== 'tcp') return err('% "established" is only valid for tcp');
+        e.established = true;
+        i++;
+      } else if (w === 'dscp' || w === 'precedence' || w === 'tos') {
+        i++;
+        const v = w === 'dscp' ? value(DSCP, 63) : w === 'precedence' ? value(PREC, 7) : value(TOS, 15);
+        if (v === undefined) return err(`% Invalid ${w} value`);
+        e[w === 'precedence' ? 'prec' : w] = v;
+      } else if (w === 'fragments') {
+        e.fragments = true;
+        i++;
+      } else if (w === 'time-range') {
+        i++;
+        if (!t[i]) return err('% Incomplete command (name of the time range expected)');
+        e.timeRange = text.trim().split(/\s+/)[i++];
+      } else break;
     }
   }
-  if (t[i] === 'log') {
+  if (t[i] === 'log' || (type === 'extended' && t[i] === 'log-input')) {
     e.log = true;
+    if (t[i] === 'log-input') e.logInput = true;
     i++;
   }
   if (i < t.length) return err(`% Invalid input detected at "${t[i]}"`);

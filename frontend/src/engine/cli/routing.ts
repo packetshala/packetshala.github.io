@@ -8,6 +8,8 @@ import { getState, lpm, type DerivedState, type Route } from '../compute';
 import { ipToInt, isIp, isValidMask, maskToPrefix, networkOf, prefixToMask } from '../ip';
 import { classfulBits } from '../redist';
 import { bgpRouterId, type BgpPath } from '../bgp';
+import { hms, nbrAge, nbrSince, sinceLast, viaAge } from '../ages';
+import { netTime } from '../time';
 
 export type Reg = (modes: string, pattern: string, handler: Handler, opts?: { devs?: string; approx?: boolean }) => void;
 const RT = 'router,l3switch,firewall';
@@ -336,11 +338,6 @@ function registerOspf(cmd: Reg) {
   each('ip ospf message-digest-key <num:id:1-255> md5 <word:k>', md5);
   each('ip ospf message-digest-key <num:id:1-255> md5 <num:e:0-7> <word:k>', md5);
   each('no ip ospf message-digest-key <num:id:1-255>', (i, a) => (i.ospfMd5 = (i.ospfMd5 || []).filter((k) => k.id !== Number(a.id))));
-
-  // ---- show
-  const show = (pattern: string, f: (c: CliCtx, a: Args) => string) => cmd(EXEC, pattern, (c, a) => void c.out.push(f(c, a)), { devs: RT });
-  show('show ip ospf border-routers', (c) => showBorderRouters(c.topo, c.d));
-  show('show ip ospf virtual-links', (c) => showVirtualLinks(c.topo, c.d));
 }
 
 export function showBorderRouters(topo: Topology, d: Device): string {
@@ -363,7 +360,7 @@ export function showVirtualLinks(topo: Topology, d: Device): string {
     L.push(`Virtual Link OSPF_VL${n} to router ${v.rid} is ${v.up ? 'up' : 'down'}`, '  Run as demand circuit', '  DoNotAge LSA allowed.');
     L.push(`  Transit area ${v.area}${v.up ? `, via interface ${v.nh?.[0]?.iface}` : ''}`, ` Topology-MTID    Cost    Disabled     Shutdown      Topology Name`, `        0           ${pad(v.up ? v.cost! : 65535, 8)}  no          no            Base`);
     L.push(`  Transmit Delay is 1 sec, State ${v.up ? 'POINT_TO_POINT' : 'DOWN'},`, '  Timer intervals configured, Hello 10, Dead 40, Wait 40, Retransmit 5');
-    if (v.up) L.push('    Hello due in 00:00:04', '    Adjacency State FULL (Hello suppressed)');
+    if (v.up) L.push(`    Hello due in ${hms(10 - sinceLast(topo, d, 10, v.rid))}`, '    Adjacency State FULL (Hello suppressed)');
     else L.push(`! ${v.why}`);
   });
   return L.join('\n');
@@ -387,6 +384,7 @@ export function ospfAreaLines(p: OspfProcess): string[] {
   for (const r of p.redist || []) L.push(redistLine('ospf', r));
   if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric}`);
   if (p.maxPaths) L.push(` maximum-paths ${p.maxPaths}`);
+  for (const x of p.extra ?? []) L.push(` ${x}`);
   const d = p.distance;
   if (d && d.intra === d.inter && d.inter === d.ext) L.push(` distance ${d.intra}`);
   else if (d) L.push(` distance ospf${d.intra ? ' intra-area ' + d.intra : ''}${d.inter ? ' inter-area ' + d.inter : ''}${d.ext ? ' external ' + d.ext : ''}`);
@@ -415,8 +413,6 @@ function registerDistance(cmd: Reg) {
     c.d.ios!.eigrp![0].distance = undefined;
     bump(c);
   });
-  cmd('eigrp', 'maximum-paths <num:n:1-32>', () => {}, { approx: true });
-  cmd('eigrp', 'eigrp log-neighbor-changes', () => {});
   cmd('rip', 'distance <num:d:1-255>', (c, a) => {
     c.d.ios!.rip!.distance = Number(a.d);
     bump(c);
@@ -631,8 +627,7 @@ function registerBgp(cmd: Reg) {
   opt('neighbor <ip:ip> default-originate', (n) => void (n.defaultOriginate = true));
   opt('neighbor <ip:ip> route-reflector-client', (n) => void (n.rrClient = true));
   opt('neighbor <ip:ip> weight <num:w:0-65535>', (n, a) => void (n.weight = Number(a.w)));
-  opt('neighbor <ip:ip> {activate|send-community|soft-reconfiguration}', () => {});
-  opt('neighbor <ip:ip> soft-reconfiguration inbound', () => {});
+  opt('neighbor <ip:ip> activate', () => undefined);
   set('no neighbor <ip:ip>', (p, a) => {
     p.neighbors = p.neighbors.filter((n) => n.ip !== str(a, 'ip'));
   });
@@ -663,10 +658,7 @@ function registerBgp(cmd: Reg) {
   set('no bgp default local-preference', (p) => void (p.localPref = undefined));
   set('default-information originate', (p) => void (p.defaultInfo = true));
   set('no default-information originate', (p) => void (p.defaultInfo = undefined));
-  cmd('bgp', 'bgp log-neighbor-changes', () => {});
-  cmd('bgp', 'no {synchronization|auto-summary}', () => {});
-  cmd('bgp', 'timers bgp <num:k:0-65535> <num:h:0-65535>', () => {}, { approx: true });
-  cmd('bgp', 'maximum-paths <num:n:1-32>', () => {}, { approx: true });
+  cmd('bgp', 'no auto-summary', () => {});
   cmd('bgp', 'address-family ipv4 [unicast]', () => {});
   cmd('bgp', 'exit-address-family', () => {});
 
@@ -677,11 +669,6 @@ function registerBgp(cmd: Reg) {
   show('show ip bgp summary', (c) => showBgpSummary(c.topo, c.d));
   show('show ip bgp neighbors', (c) => showBgpNeighbors(c.topo, c.d));
   show('show ip bgp neighbors <ip:ip>', (c, a) => showBgpNeighbors(c.topo, c.d, str(a, 'ip')));
-  cmd('priv', 'clear ip bgp <word:who>', (c) => {
-    bump(c);
-    c.out.push('! PacketShala: the BGP sessions are built again at once');
-  }, { devs: RT });
-  cmd('priv', 'clear ip bgp <word:who> {soft|in|out}', (c) => bump(c), { devs: RT });
 }
 
 const NO_BGP = '% BGP not active';
@@ -753,10 +740,12 @@ export function showBgpSummary(topo: Topology, d: Device): string {
   if (!b) return NO_BGP;
   const L = [`BGP router identifier ${b.rid ?? '0.0.0.0'}, local AS number ${b.asn}`, `BGP table version is ${b.table.size + 1}, main routing table version ${b.table.size + 1}`];
   if (b.table.size) L.push(`${b.table.size} network entries using ${b.table.size * 144} bytes of memory`, `${[...b.table.values()].reduce((s, l) => s + l.length, 0)} path entries using ${[...b.table.values()].reduce((s, l) => s + l.length, 0) * 80} bytes of memory`);
+  // an OPEN, the updates and a KEEPALIVE every minute
+  const msgs = (ip: string) => 3 + Math.floor((netTime(topo) - nbrSince(d, `bgp|${ip}`)) / 60000);
   L.push('', 'Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd');
   for (const n of b.nbrs) {
     const up = n.state === 'Established';
-    L.push(`${pad(n.ip, 16)}4 ${lpad(n.remoteAs ?? '-', 12)}${lpad(up ? 24 : 0, 8)}${lpad(up ? 25 : 0, 8)}${lpad(up ? b.table.size + 1 : 1, 9)}    0    0 ${up ? '00:18:42' : 'never   '} ${up ? n.received : n.state}`);
+    L.push(`${pad(n.ip, 16)}4 ${lpad(n.remoteAs ?? '-', 12)}${lpad(up ? msgs(n.ip) : 0, 8)}${lpad(up ? msgs(n.ip) + 1 : 0, 8)}${lpad(up ? b.table.size + 1 : 1, 9)}    0    0 ${pad(up ? nbrAge(topo, d, `bgp|${n.ip}`) : 'never', 9)}${up ? n.received : n.state}`);
   }
   for (const n of b.nbrs) if (n.why && n.state !== 'Established') L.push(`! ${n.ip}: ${n.why}`);
   return L.join('\n');
@@ -771,9 +760,9 @@ function showBgpNeighbors(topo: Topology, d: Device, only?: string): string {
     const cfg = d.ios!.bgp!.neighbors.find((x) => x.ip === n.ip);
     L.push(`BGP neighbor is ${n.ip},  remote AS ${n.remoteAs ?? '-'}, ${n.ibgp ? 'internal' : 'external'} link`);
     if (cfg?.desc) L.push(` Description: ${cfg.desc}`);
-    L.push(`  BGP version 4, remote router ID ${n.peerRid ?? '0.0.0.0'}`, `  BGP state = ${n.state}${n.state === 'Established' ? ', up for 00:18:42' : ''}`);
+    L.push(`  BGP version 4, remote router ID ${n.peerRid ?? '0.0.0.0'}`, `  BGP state = ${n.state}${n.state === 'Established' ? `, up for ${nbrAge(topo, d, `bgp|${n.ip}`)}` : ''}`);
     if (n.state === 'Established') {
-      L.push('  Last read 00:00:12, last write 00:00:18, hold time is 180, keepalive interval is 60 seconds', '  For address family: IPv4 Unicast', `    ${n.received} accepted prefixes, ${n.sent} advertised prefixes`);
+      L.push(`  Last read ${hms(sinceLast(topo, d, 60, n.ip))}, last write ${hms(sinceLast(topo, d, 60, n.local ?? ''))}, hold time is 180, keepalive interval is 60 seconds`, '  For address family: IPv4 Unicast', `    ${n.received} accepted prefixes, ${n.sent} advertised prefixes`);
       if (cfg?.nextHopSelf) L.push('    NEXT_HOP is always this router for eBGP paths');
       if (cfg?.multihop) L.push(`  External BGP neighbor may be up to ${cfg.multihop} hops away.`);
       L.push(`Local host: ${n.local}, Local port: 179`, `Foreign host: ${n.ip}, Foreign port: 41000`);
@@ -788,7 +777,8 @@ export function bgpLines(d: Device): string[] {
   if (!p) return [];
   const L = [`router bgp ${p.asn}`];
   if (p.routerId) L.push(` bgp router-id ${p.routerId}`);
-  L.push(' bgp log-neighbor-changes');
+  if (!p.extra?.some((x) => x.startsWith('no bgp log'))) L.push(' bgp log-neighbor-changes');
+  for (const x of p.extra ?? []) L.push(` ${x}`);
   if (p.localPref !== undefined) L.push(` bgp default local-preference ${p.localPref}`);
   for (const n of p.networks) L.push(` network ${n.ip}${maskToPrefix(n.mask) === classfulBits(n.ip) ? '' : ` mask ${n.mask}`}`);
   for (const r of p.redist || []) L.push(redistLine('bgp', r));
@@ -804,6 +794,7 @@ export function bgpLines(d: Device): string[] {
     if (n.nextHopSelf) L.push(`${s} next-hop-self`);
     if (n.defaultOriginate) L.push(`${s} default-originate`);
     if (n.weight !== undefined) L.push(`${s} weight ${n.weight}`);
+    for (const x of n.extra ?? []) L.push(`${s} ${x}`);
   }
   if (p.defaultInfo) L.push(' default-information originate');
   L.push('!');
@@ -818,7 +809,7 @@ export function bgpProtocolsText(c: { d: Device; topo: Topology }): string {
   const L = [`Routing Protocol is "bgp ${p.asn}"`, '  Outgoing update filter list for all interfaces is not set', '  Incoming update filter list for all interfaces is not set', '  IGP synchronization is disabled', '  Automatic route summarization is disabled'];
   if (p.redist?.length) L.push(`  Redistributing: ${p.redist.map((r) => `${r.from}${r.id ? ' ' + r.id : ''}`).join(', ')}`);
   L.push('  Neighbor(s):', '    Address          FiltIn FiltOut DistIn DistOut Weight RouteMap', ...p.neighbors.map((n) => `    ${n.ip}`), '  Maximum path: 1', '  Routing Information Sources:', '    Gateway         Distance      Last Update');
-  for (const n of b.nbrs) if (n.state === 'Established') L.push(`    ${pad(n.ip, 16)}${pad(n.ibgp ? 200 : 20, 14)}00:18:42`);
+  for (const n of b.nbrs) if (n.state === 'Established') L.push(`    ${pad(n.ip, 16)}${pad(n.ibgp ? 200 : 20, 14)}${nbrAge(c.topo, c.d, `bgp|${n.ip}`)}`);
   L.push('  Distance: external 20 internal 200 local 200');
   return L.join('\n');
 }
@@ -861,9 +852,9 @@ export function showRouteFor(topo: Topology, d: Device, ip: string, mask?: strin
     return l?.some((x) => via.startsWith(x.from)) ? `${name}${id ? ' ' + id : ''}` : '';
   }
   if (red.length) L.push(`  Redistributing via ${red.join(', ')}`);
-  if (!['connected', 'static'].includes(via) && r.nh[0]?.ip) L.push(`  Last update from ${r.nh[0].ip} ${r.nh[0].iface ? `on ${r.nh[0].iface}, ` : ''}00:00:12 ago`);
+  if (!['connected', 'static'].includes(via) && r.nh[0]?.ip) L.push(`  Last update from ${r.nh[0].ip} ${r.nh[0].iface ? `on ${r.nh[0].iface}, ` : ''}${viaAge(topo, d, r, r.nh[0].ip)} ago`);
   L.push('  Routing Descriptor Blocks:');
-  r.nh.forEach((h, n) => L.push(`  ${n ? ' ' : '*'} ${h.iface && !h.ip ? `directly connected, via ${h.iface}` : `${h.ip}${via === 'static' ? '' : `, from ${h.ip}, 00:00:12 ago`}${h.iface ? `, via ${h.iface}` : ''}`}`, `      Route metric is ${r.metric}, traffic share count is 1`));
+  r.nh.forEach((h, n) => L.push(`  ${n ? ' ' : '*'} ${h.iface && !h.ip ? `directly connected, via ${h.iface}` : `${h.ip}${via === 'static' ? '' : `, from ${h.ip}, ${viaAge(topo, d, r, h.ip!)} ago`}${h.iface ? `, via ${h.iface}` : ''}`}`, `      Route metric is ${r.metric}, traffic share count is 1`));
   return L.join('\n');
 }
 

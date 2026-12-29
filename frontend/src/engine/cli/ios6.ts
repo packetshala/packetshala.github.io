@@ -1,4 +1,5 @@
 // IPv6 commands: addressing, static routes, OSPFv3, show commands, ping/traceroute.
+import { netTime } from '../time';
 import type { Device, Iface, Ospf6Process, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx, Handler } from './ios';
@@ -235,7 +236,7 @@ export function registerIpv6(cmd: Reg) {
   cmd(EXEC, 'show ipv6 route {connected|static|ospf|local}:f', (c, a) => c.out.push(showIpv6Route(c.topo, c.d, str(a, 'f'))), { devs: RT });
   cmd(EXEC, 'show ipv6 neighbors', (c) => {
     c.out.push('IPv6 Address                              Age Link-layer Addr State Interface');
-    for (const n of c.d.runtime.nd || []) c.out.push(`${pad(n.ip, 42)}${pad('0', 4)}${pad(n.mac, 15)}REACH ${shortIfName(n.iface)}`);
+    for (const n of c.d.runtime.nd || []) c.out.push(`${pad(n.ip, 42)}${pad(String(Math.floor((netTime(c.topo) - (n.t ?? netTime(c.topo))) / 60000)), 4)}${pad(n.mac, 15)}REACH ${shortIfName(n.iface)}`);
   });
   cmd(EXEC, 'show ipv6 ospf neighbor', (c) => c.out.push(showOspf6Nbr(c.topo, c.d)), { devs: RT });
   cmd(EXEC, 'show ipv6 ospf interface brief', (c) => c.out.push(showOspf6IntBrief(c.topo, c.d)), { devs: RT });

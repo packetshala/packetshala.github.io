@@ -1,6 +1,7 @@
 // Commands of the newer CCNA topics: HSRP / VRRP with tracking, AAA (RADIUS, TACACS+),
 // storm control, RA guard, Power over Ethernet, speed / duplex, cable diagnostics,
 // interface counters, router DHCP client, extended ping and traceroute.
+import { keep } from './keep';
 import type { AaaServer, Device, FhrpGroup, Iface, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx, Handler } from './ios';
@@ -305,6 +306,8 @@ export function aaaLines(d: Device): { top: string[]; servers: string[] } {
     if (a.enable) top.push(`aaa authentication enable default ${a.enable.join(' ')}`);
     if (a.exec) top.push(`aaa authorization exec default ${a.exec.join(' ')}`);
     if (a.acct) top.push(`aaa accounting exec default start-stop ${a.acct.join(' ')}`);
+    for (const [n, m] of Object.entries(a.ppp ?? {})) top.push(`aaa authentication ppp ${n} ${m.join(' ')}`);
+    if (a.maxFail) top.push(`aaa local authentication attempts max-fail ${a.maxFail}`);
   }
   if (a.radiusSource) servers.push(`ip radius source-interface ${a.radiusSource}`);
   if (a.tacacsSource) servers.push(`ip tacacs source-interface ${a.tacacsSource}`);
@@ -318,6 +321,7 @@ export function aaaLines(d: Device): { top: string[]; servers: string[] } {
     if (s.ip) servers.push(r ? ` address ipv4 ${s.ip} auth-port ${s.port ?? 1645} acct-port ${s.acctPort ?? 1646}` : ` address ipv4 ${s.ip}`);
     if (s.key) servers.push(` key ${pw(s.key)}`);
     if (!r && s.port) servers.push(` port ${s.port}`);
+    for (const x of s.extra ?? []) servers.push(` ${x}`);
     servers.push('!');
   }
   if (a.radiusKey) servers.push(`radius-server key ${pw(a.radiusKey)}`);
@@ -371,7 +375,6 @@ function registerAaa(cmd: Reg) {
   });
   cmd('config', 'no aaa accounting exec default [<rest:m>]', (c) => void delete aaaOf(c.d).acct);
   cmd('config', 'aaa accounting {network|commands|connection|system} <rest:m>', (c) => void on(c), { approx: true });
-  cmd('config', 'aaa local authentication attempts max-fail <num:n:1-65535>', (c) => void on(c), { approx: true });
 
   // servers: new form
   const server = (c: CliCtx, kind: AaaServer['kind'], name: string, create = true): AaaServer | undefined => {
@@ -401,7 +404,8 @@ function registerAaa(cmd: Reg) {
     cmd(mode, 'key 0 <word:k>', (c, a) => void (cur(c).key = str(a, 'k')));
     cmd(mode, 'key 7 <word:k>', (c, a) => void (cur(c).key = plain7(str(a, 'k'))));
     cmd(mode, 'no key', (c) => void delete cur(c).key);
-    cmd(mode, 'timeout <num:n:1-1000>', () => {}, { approx: true });
+    cmd(mode, 'timeout <num:n:1-1000>', (c, a) => keep(cur(c), 'timeout ', `timeout ${a.n}`), { approx: true });
+    cmd(mode, 'no timeout [<num:n:1-1000>]', (c) => keep(cur(c), 'timeout '));
     cmd('config', `${word}-server host <ip:ip>`, (c, a) => old(c, kind, str(a, 'ip'), {}));
     cmd('config', `${word}-server host <ip:ip> key <word:k>`, (c, a) => old(c, kind, str(a, 'ip'), { key: str(a, 'k') }));
     cmd('config', `${word}-server host <ip:ip> key 7 <word:k>`, (c, a) => old(c, kind, str(a, 'ip'), { key: plain7(str(a, 'k')) }));
@@ -413,10 +417,12 @@ function registerAaa(cmd: Reg) {
   cmd('config', 'radius-server host <ip:ip> auth-port <num:p:0-65535> acct-port <num:q:0-65535> key <word:k>', (c, a) => old(c, 'radius', str(a, 'ip'), { port: Number(a.p), acctPort: Number(a.q), key: str(a, 'k') }));
   cmd('radius', 'address ipv4 <ip:ip>', (c, a) => void Object.assign(cur(c), { ip: str(a, 'ip') }));
   cmd('radius', 'address ipv4 <ip:ip> auth-port <num:p:0-65535> acct-port <num:q:0-65535>', (c, a) => void Object.assign(cur(c), { ip: str(a, 'ip'), port: Number(a.p), acctPort: Number(a.q) }));
-  cmd('radius', 'retransmit <num:n:0-100>', () => {}, { approx: true });
+  cmd('radius', 'retransmit <num:n:0-100>', (c, a) => keep(cur(c), 'retransmit ', `retransmit ${a.n}`), { approx: true });
+  cmd('radius', 'no retransmit [<num:n:0-100>]', (c) => keep(cur(c), 'retransmit '));
   cmd('tacacs', 'address ipv4 <ip:ip>', (c, a) => void Object.assign(cur(c), { ip: str(a, 'ip') }));
   cmd('tacacs', 'port <num:p:1-65535>', (c, a) => void (cur(c).port = Number(a.p)));
-  cmd('tacacs', 'single-connection', () => {}, { approx: true });
+  cmd('tacacs', 'single-connection', (c) => keep(cur(c), 'single-connection', 'single-connection'), { approx: true });
+  cmd('tacacs', 'no single-connection', (c) => keep(cur(c), 'single-connection'));
 
   // server groups
   const grp = (c: CliCtx) => aaaOf(c.d).groups.find((g) => g.name === c.s.sub)!;

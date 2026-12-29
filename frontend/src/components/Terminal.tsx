@@ -11,7 +11,13 @@ import { cx } from './ui';
 const buffers = new WeakMap<Session, string[]>();
 const histPos = new WeakMap<Session, number>();
 const shownPrompt = new WeakMap<Session, unknown>();
+/** the rest of a long output, behind "--More--" */
+const rest = new WeakMap<Session, string[]>();
+/** a message of the device came in between: the prompt is gone until the next RETURN ("logging synchronous" writes it again) */
+const bare = new WeakMap<Session, boolean>();
 const MAX_LINES = 3000;
+/** pause between two pieces of the text of a starting device */
+const BOOT_MS = 450;
 
 const KEYS = [
   { id: 'tab', label: 'Tab', name: 'Tab: complete', ios: false },
@@ -30,6 +36,8 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const [, force] = useState(0);
   const [value, setValue] = useState('');
   const [guideOn, setGuideOn] = usePref('cli.portguide', true);
+  const [pages, setPages] = usePref('cli.more', true);
+  const leave = useRef(false); // Ctrl+Shift+6 was pressed: the next key is x
   const phone = usePhone();
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -56,6 +64,32 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   useEffect(() => {
     scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight);
   });
+  // messages the device prints by itself (links, neighbours, debug), also those from while the window was closed
+  useEffect(() => {
+    if (session.booting || rest.get(session)) return;
+    const text = session.poll();
+    if (!text) return;
+    if (!session.active.isPc && !session.booting) {
+      const line = session.active.syncLog;
+      if (!line && value) push(session.prompt() + value);
+      bare.set(session, !line);
+    }
+    push(text);
+    flushPreamble();
+    force((n) => n + 1);
+  }, [version, session]);
+  // a starting device prints its text piece by piece
+  const booting = !!session.booting;
+  useEffect(() => {
+    if (!booting) return;
+    const t = setInterval(() => {
+      const text = session.bootStep();
+      if (text) push(text);
+      flushPreamble();
+      force((n) => n + 1);
+    }, BOOT_MS);
+    return () => clearInterval(t);
+  }, [booting, session]);
   useEffect(() => {
     if (autoFocus) inputRef.current?.focus();
     setValue('');
@@ -67,9 +101,30 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
   };
 
-  const run = (raw: string, echo: string) => {
-    const prompt = session.prompt();
+  /** output of a command: a long one stops after each page, like the terminal of a router */
+  const show = (text: string, paged: boolean) => {
+    const l = text ? text.split('\n') : [];
+    const el = scrollRef.current;
+    const s = session.active;
+    const own = s.termLen !== 24 ? s.termLen : Math.max(12, Math.floor((el?.clientHeight ?? 400) / 17.55) - 1);
+    if (!paged || !pages || s.isPc || !own || l.length <= own) return push(text);
+    push(l.slice(0, own - 1).join('\n'));
+    rest.set(session, l.slice(own - 1));
+  };
+  /** the next page or the next line of a long output, or its end */
+  const more = (k: 'page' | 'line' | 'stop') => {
+    const l = rest.get(session);
+    if (!l) return;
+    const n = k === 'page' ? Math.max(10, Math.floor((scrollRef.current?.clientHeight ?? 400) / 17.55) - 2) : 1;
+    if (k !== 'stop') push(l.splice(0, n).join('\n'));
+    if (k === 'stop' || !l.length) rest.delete(session);
+    force((x) => x + 1);
+  };
+
+  const run = (raw: string, echo: string, paged = true) => {
+    const prompt = bare.get(session) ? '' : session.prompt();
     const rev = topo.rev;
+    bare.delete(session);
     push(prompt + echo);
     let out;
     try {
@@ -79,7 +134,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
       console.error(e);
     }
     if (out.clear) lines.length = 0;
-    else push(out.text);
+    else show(out.text, paged);
     const s = session.remote ?? session;
     const sim = s.lastSim ?? session.lastSim;
     if (sim) {
@@ -97,6 +152,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const helpOk = () => !session.secretInput && !session.isPc && session.pending.length === 0 && !session.remote?.pending.length;
   /** The special keys; phones have buttons for them. */
   const act = (k: 'help' | 'tab' | 'up' | 'down' | 'end' | 'stop') => {
+    if (rest.get(session)) return more(k === 'down' ? 'line' : 'stop');
     if (k === 'help') {
       if (helpOk()) run(value + '?', value + '?');
     } else if (k === 'tab') {
@@ -115,12 +171,40 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     } else {
       push(session.prompt() + value + '^C');
       setValue('');
+      const text = session.interrupt();
+      if (text) push(text);
       force((n) => n + 1);
     }
   };
+  /** Ctrl+Shift+6, then x: back to the first device, the Telnet or SSH connection stays open */
+  const suspend = () => {
+    const from = session.remote;
+    if (!session.suspend()) return;
+    push(`${from ? from.prompt() : ''}${value}`);
+    setValue('');
+    force((n) => n + 1);
+  };
 
+  const caret = (n: number) => requestAnimationFrame(() => inputRef.current?.setSelectionRange(n, n));
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const secret = session.secretInput;
+    if (leave.current && e.key.length === 1) {
+      leave.current = false;
+      e.preventDefault();
+      if (e.key.toLowerCase() === 'x') suspend();
+      return;
+    }
+    if (e.ctrlKey && e.shiftKey && (e.code === 'Digit6' || e.key === '^')) {
+      e.preventDefault();
+      leave.current = !!session.remote;
+      return;
+    }
+    if (rest.get(session)) {
+      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || (e.ctrlKey && e.key.toLowerCase() === 'c' && window.getSelection()?.toString())) return;
+      e.preventDefault();
+      more(e.key === ' ' ? 'page' : e.key === 'Enter' ? 'line' : 'stop');
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
       run(value, secret ? '' : value);
@@ -143,6 +227,26 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
       e.preventDefault();
       lines.length = 0;
       force((n) => n + 1);
+    } else if (e.ctrlKey && !e.altKey && !e.metaKey && !session.active.isPc) {
+      // the editing keys of IOS
+      const at = inputRef.current?.selectionStart ?? value.length;
+      const k = e.key.toLowerCase();
+      if (!'aebfupnkd'.includes(k) || k.length > 1 || (k === 'a' && !value)) return;
+      e.preventDefault();
+      if (k === 'a') caret(0);
+      else if (k === 'e') caret(value.length);
+      else if (k === 'b') caret(Math.max(0, at - 1));
+      else if (k === 'f') caret(at + 1);
+      else if (k === 'p') act('up');
+      else if (k === 'n') act('down');
+      else if (k === 'u') {
+        setValue(value.slice(at));
+        caret(0);
+      } else if (k === 'k') setValue(value.slice(0, at));
+      else {
+        setValue(value.slice(0, at) + value.slice(at + 1));
+        caret(at);
+      }
     }
   };
 
@@ -155,12 +259,12 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     const parts = text.replace(/\t/g, ' ').split(/\r?\n/);
     const last = parts.pop() ?? '';
     parts[0] = value + parts[0];
-    for (const line of parts) run(line, session.secretInput ? '' : line);
+    for (const line of parts) run(line, session.secretInput ? '' : line, false);
     setValue(last);
   };
 
   const secret = session.secretInput;
-  void version;
+  const waiting = !!rest.get(session);
   // the device this terminal is talking to now (Telnet / SSH moves it to another device)
   const here = session.remote ?? session;
   const guide = !here.isPc && !!here.d && isIosDevice(here.d);
@@ -175,7 +279,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-3 pt-2 pb-1">
         {lines.length > 0 && <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{lines.join('\n')}</pre>}
         <div className="flex items-baseline">
-          <span className="whitespace-pre">{session.prompt()}</span>
+          <span className="whitespace-pre">{waiting ? <button type="button" className="bg-white/15 px-1 text-termfg" onClick={() => more('page')}>--More--</button> : bare.get(session) ? '' : session.prompt()}</span>
           <input
             ref={inputRef}
             value={value}
@@ -187,7 +291,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
             autoCapitalize="off"
             aria-label="Command line"
             type={secret ? 'password' : 'text'}
-            className={cx('min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[13px] text-termfg caret-termfg outline-none', secret && 'text-transparent')}
+            className={cx('min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[13px] text-termfg caret-termfg outline-none', (secret || waiting) && 'text-transparent')}
           />
         </div>
       </div>
@@ -213,11 +317,28 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
             Port guide: {guideOn ? 'on' : 'off'}
           </button>
         )}
+        {!session.isPc && (
+          <button
+            type="button"
+            className="rounded px-1 -mx-1 text-white/60 underline decoration-white/25 underline-offset-2 hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              setPages(!pages);
+              if (pages && rest.get(session)) {
+                push(rest.get(session)!.join('\n'));
+                rest.delete(session);
+              }
+            }}
+            title="Long outputs stop after every page. Space: next page, Enter: next line, another key: stop. IOS command: terminal length 0"
+          >
+            --More--: {pages ? 'on' : 'off'}
+          </button>
+        )}
         <span>Enter: run</span>
         {!session.isPc && <span>?: help</span>}
         {!session.isPc && <span>Tab: complete</span>}
         <span>↑/↓: history</span>
         {!session.isPc && <span>Ctrl+Z: end</span>}
+        {session.remote && !session.remote.isPc && <span>Ctrl+Shift+6, x: leave the connection open</span>}
         <span>Ctrl+L: clear</span>
         {!session.isPc && <span>Paste: runs every line</span>}
       </div>

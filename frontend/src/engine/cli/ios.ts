@@ -32,6 +32,7 @@ import { registerVoice } from './voice';
 import { registerSystem } from './system';
 import { registerSwitching2 } from './switching2';
 import { registerIpMore } from './ipmore';
+import { registerL3More } from './l3more';
 import { vtpChanged, vtpMode } from '../vtp';
 import { isIp6 } from '../ip6';
 import { appRequest6 } from '../sim6';
@@ -151,12 +152,6 @@ cmd(EXEC, 'show ip route', (c) => c.out.push(S.showIpRoute(c.topo, c.d)));
 cmd(EXEC, 'show ip route {connected|static|ospf|eigrp|rip|bgp}:f', (c, a) => c.out.push(S.showIpRoute(c.topo, c.d, str(a, 'f'))));
 cmd(EXEC, 'show vlan brief', (c) => c.out.push(S.showVlanBrief(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show mac address-table', (c) => c.out.push(S.showMacTable(c.topo, c.d)), { devs: SW });
-cmd(EXEC, 'show ip ospf neighbor', (c) => c.out.push(S.showOspfNeighbor(c.topo, c.d)), { devs: RT });
-cmd(EXEC, 'show ip ospf database', (c) => c.out.push(S.showOspfDatabase(c.topo, c.d)), { devs: RT });
-cmd(EXEC, 'show ip ospf interface', (c) => c.out.push(showOspfInterface(c.topo, c.d)), { devs: RT });
-cmd(EXEC, 'show ip ospf interface <if:if>', (c, a) => c.out.push(showOspfInterface(c.topo, c.d, findIface(c.d, str(a, 'if'))?.name ?? '-')), { devs: RT });
-cmd(EXEC, 'show ip ospf interface brief', (c) => c.out.push(S.showOspfIntBrief(c.topo, c.d)), { devs: RT });
-cmd(EXEC, 'show ip ospf', (c) => c.out.push(S.showOspf(c.topo, c.d)), { devs: RT });
 cmd(EXEC, 'show ip protocols', (c) => c.out.push([S.showIpProtocols(c.topo, c.d), eigrpProtocolsText(c).join('\n'), ripProtocolsText(c), bgpProtocolsText(c)].filter(Boolean).join('\n\n')), { devs: RT });
 cmd(EXEC, '{show} {arp}', (c) => c.out.push(S.showArp(c.topo, c.d)));
 cmd(EXEC, 'show ip arp', (c) => c.out.push(S.showArp(c.topo, c.d)));
@@ -238,7 +233,8 @@ cmd('config', 'no ip domain-lookup', (c) => void (ios(c).domainLookup = false));
 cmd('config', 'no ip domain lookup', (c) => void (ios(c).domainLookup = false));
 cmd('config', 'ip domain-lookup', (c) => void (ios(c).domainLookup = true));
 cmd('config', 'ip host <word:h> <ip:ip>', (c, a) => void (ios(c).hosts[str(a, 'h').toLowerCase()] = str(a, 'ip')));
-cmd('config', 'ip dns server', (c) => void (ios(c).extraLines.includes('ip dns server') || ios(c).extraLines.push('ip dns server')), { approx: true });
+cmd('config', 'ip dns server', (c) => void (ios(c).extraLines.includes('ip dns server') || ios(c).extraLines.push('ip dns server')));
+cmd('config', 'no ip dns server', (c) => void (ios(c).extraLines = ios(c).extraLines.filter((x) => x !== 'ip dns server')));
 
 const addUser = (c: CliCtx, name: string, pw: string, secret: boolean, priv = 1) => {
   if (pwTooShort(c, pw)) return;
@@ -465,7 +461,6 @@ cmd('router', 'auto-cost reference-bandwidth <num:bw:1-4294967>', (c, a) => {
   c.out.push('% OSPF: Reference bandwidth is changed.', '        Please ensure reference bandwidth is consistent across all routers.');
   bump(c);
 });
-cmd('router', 'log-adjacency-changes', () => {});
 
 // DHCP server
 cmd('config', 'ip dhcp pool <word:n>', (c, a) => {
@@ -1016,7 +1011,15 @@ const pppOnly = (c: CliCtx, f: (i: Iface) => void) => serialOnly(c, (i) => {
   if (i.encap !== 'ppp') return void c.out.push(`% ${i.name}: PPP commands need "encapsulation ppp" first`);
   f(i);
 });
-cmd('if,ifrange', 'ppp authentication {chap|pap}:m', (c, a) => pppOnly(c, (i) => void (i.pppAuth = [str(a, 'm') as 'chap'])), { devs: L3 });
+cmd('if,ifrange', 'ppp authentication {chap|pap}:m', (c, a) => pppOnly(c, (i) => {
+  i.pppAuth = [str(a, 'm') as 'chap'];
+  delete i.pppList;
+}), { devs: L3 });
+cmd('if,ifrange', 'ppp authentication {chap|pap}:m <word:l>', (c, a) => pppOnly(c, (i) => {
+  i.pppAuth = [str(a, 'm') as 'chap'];
+  if (str(a, 'l') === 'default') delete i.pppList;
+  else i.pppList = str(a, 'l');
+}), { devs: L3 });
 cmd('if,ifrange', 'ppp authentication {chap|pap}:m {chap|pap}:n', (c, a) => pppOnly(c, (i) => void (i.pppAuth = [...new Set([str(a, 'm'), str(a, 'n')])] as ('chap' | 'pap')[])), { devs: L3 });
 cmd('if,ifrange', 'no ppp authentication', (c) => serialOnly(c, (i) => void delete i.pppAuth), { devs: L3 });
 cmd('if,ifrange', 'ppp pap sent-username <word:u> password <word:p>', (c, a) => pppOnly(c, (i) => void (i.papSent = { user: str(a, 'u'), password: str(a, 'p') })), { devs: L3 });
@@ -1173,3 +1176,4 @@ registerVoice(cmd);
 registerSystem(cmd);
 registerSwitching2(cmd);
 registerIpMore(cmd);
+registerL3More(cmd);

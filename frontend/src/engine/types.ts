@@ -63,7 +63,7 @@ export interface Iface {
   eigrpHelloSet?: boolean;
   delay?: number; // interface delay in tens of microseconds ("delay" command, EIGRP metric)
   dhcpClient?: boolean; // router "ip address dhcp": address from a DHCP server
-  lease?: { server: string; gateway?: string; dns?: string; domain?: string }; // details of that lease
+  lease?: { server: string; gateway?: string; dns?: string; domain?: string; end?: number; secs?: number }; // details of that lease
   // --- layer 2 (switch ports) ---
   switchport?: boolean; // true = L2 port
   swMode?: SwMode;
@@ -166,6 +166,7 @@ export interface Iface {
   clockRate?: number;
   encap?: 'hdlc' | 'ppp'; // serial encapsulation (default HDLC)
   pppAuth?: ('chap' | 'pap')[];
+  pppList?: string; // method list of "ppp authentication chap LIST"
   papSent?: { user: string; password: string };
   cdp?: boolean; // per-interface cdp enable (default true)
   bandwidthSet?: boolean;
@@ -219,6 +220,7 @@ export interface AaaServer {
   port?: number; // RADIUS authentication port (1645 / 1812) or TACACS+ port (49)
   acctPort?: number;
   old?: boolean; // written with the old one-line command
+  extra?: string[];
 }
 export interface AaaConfig {
   servers: AaaServer[];
@@ -227,6 +229,8 @@ export interface AaaConfig {
   enable?: string[];
   exec?: string[]; // "aaa authorization exec default ...": who decides the privilege level
   acct?: string[]; // "aaa accounting exec default start-stop ..."
+  ppp?: Record<string, string[]>; // "aaa authentication ppp ..."
+  maxFail?: number; // "aaa local authentication attempts max-fail N"
   radiusKey?: string; // global "radius-server key"
   tacacsKey?: string;
   radiusSource?: string; // "ip radius source-interface"
@@ -366,6 +370,7 @@ export interface BgpNeighbor {
   defaultOriginate?: boolean;
   rrClient?: boolean;
   weight?: number;
+  extra?: string[];
 }
 export interface BgpProcess {
   asn: number;
@@ -374,6 +379,7 @@ export interface BgpProcess {
   networks: { ip: string; mask: string }[];
   redist?: Redist[];
   localPref?: number; // "bgp default local-preference"
+  extra?: string[];
   defaultInfo?: boolean; // "default-information originate"
 }
 
@@ -411,6 +417,7 @@ export interface OspfProcess {
   summaries?: { ip: string; mask: string; notAdvertise?: boolean }[]; // "summary-address" (external routes)
   maxPaths?: number;
   noLog?: boolean; // "no log-adjacency-changes"
+  extra?: string[]; // lines that are only stored
 }
 
 export interface AclEntry {
@@ -425,9 +432,16 @@ export interface AclEntry {
   dstWild: string;
   dstPortOp?: string;
   dstPort?: number[];
-  icmpType?: string; // echo | echo-reply | ...
+  icmpType?: string; // echo | echo-reply | host-unreachable ... or a number
+  icmpCode?: number; // only with a number
+  dscp?: number;
+  prec?: number; // IP precedence
+  tos?: number;
   established?: boolean;
+  fragments?: boolean;
   log?: boolean;
+  logInput?: boolean;
+  timeRange?: string;
   remark?: string;
   hits: number;
 }
@@ -484,6 +498,7 @@ export interface CryptoMapEntry {
   acl?: string;
   pfs?: string;
   desc?: string;
+  extra?: string[];
 }
 /** IPsec site-to-site VPN configuration */
 export interface CryptoConfig {
@@ -492,6 +507,7 @@ export interface CryptoConfig {
   sets: { name: string; transforms: string[]; mode?: 'tunnel' | 'transport' }[];
   maps: CryptoMapEntry[];
   profiles: { name: string; sets: string[]; pfs?: string }[];
+  extra?: string[]; // global lines that are only stored
 }
 
 /** IPv6 access list ("ipv6 access-list NAME") */
@@ -653,6 +669,7 @@ export interface HostConfig {
   ipv6Mode?: 'off' | 'static' | 'auto'; // auto = SLAAC
   ipv6Gateway?: string;
   apipa?: boolean;
+  lease?: { server: string; from: number; end?: number; domain?: string; wins?: string[]; node?: string }; // DHCP lease (network time)
   tftp?: string; // IP phone: call manager address from DHCP option 150
   vlan?: number; // IP phone: voice VLAN in which it got its address (0 = untagged)
   os?: 'windows' | 'linux' | 'macos'; // command prompt style (default Windows)
@@ -732,9 +749,10 @@ export interface TelCfg {
   port?: number;
   auto?: [number, number]; // auto assign <first> to <last>
   msg?: string;
-  dns: { id: number; number?: string; name?: string; dual?: boolean }[];
-  phones: { id: number; mac?: string; type?: string; buttons: [number, number][] }[];
-  peers: { id: number; pattern?: string; target?: string }[];
+  extra?: string[];
+  dns: { id: number; number?: string; name?: string; dual?: boolean; extra?: string[] }[];
+  phones: { id: number; mac?: string; type?: string; buttons: [number, number][]; extra?: string[] }[];
+  peers: { id: number; pattern?: string; target?: string; extra?: string[] }[];
 }
 
 export interface FirewallRule {
@@ -838,10 +856,15 @@ export interface Runtime {
   image?: string; // name of the software image that runs
   imageVer?: string;
   dhcpStat?: Record<string, number>; // DHCP server messages
-  conflicts?: { ip: string; how: 'Ping' | 'Gratuitous ARP'; t: number }[];
+  conflicts?: { ip: string; how: 'Ping' | 'Gratuitous ARP'; t: number; pool?: string }[];
   cdpStat?: number; // frames sent, for "show cdp traffic"
   vtpStat?: { sent: number; recv: number };
   natStat?: { hits: number; miss: number; expired: number };
+  lock?: Record<string, { n: number; at?: number }>; // wrong passwords of local users; at = locked since
+  vtpClear?: number;
+  ospfRid?: string; // router ID the running OSPF process has chosen
+  dr?: Record<string, { dr?: string; bdr?: string }>; // OSPF: who was elected on an interface (router IDs)
+  aclLog?: Record<string, { t: number; n: number }>; // packets of "log" entries since the last message
   tcn?: Record<number, { n: number; t: number; port?: string }>; // spanning tree topology changes per VLAN
   dai?: Record<number, { fwd: number; drop: number; dhcpDrop: number; aclDrop: number; dhcpOk: number; aclOk: number }>; // Dynamic ARP Inspection per VLAN
   nd?: ArpEntry[]; // IPv6 neighbour cache (NDP)
@@ -976,7 +999,9 @@ export interface Packet {
   dst: string;
   v6?: boolean;
   proto: 'icmp' | 'tcp' | 'udp' | 'ospf' | 'eigrp' | 'gre' | 'esp';
-  icmpType?: 'echo' | 'echo-reply' | 'unreachable' | 'time-exceeded' | 'nd-ns' | 'nd-na';
+  icmpType?: 'echo' | 'echo-reply' | 'unreachable' | 'time-exceeded' | 'redirect' | 'nd-ns' | 'nd-na';
+  icode?: number; // code of an ICMP error: 1 host, 3 port, 4 fragmentation needed, 13 prohibited
+  dscp?: number; // DiffServ code point of the IP header
   sport?: number;
   dport?: number;
   ttl: number;

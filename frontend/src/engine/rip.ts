@@ -23,7 +23,8 @@ export interface RipIf {
   ip: string;
   mask: string;
   passive: boolean;
-  send: 1 | 2;
+  send: 1 | 2; // version of the updates
+  sends?: (1 | 2)[]; // "ip rip send version 1 2"
   recv: (1 | 2)[];
 }
 export interface RipSource {
@@ -83,21 +84,25 @@ export function ripAdjacency(topo: Topology, st: DerivedState, routerOk: (d: Dev
       if (!i.ip || !i.mask || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
       if (!p.networks.includes(classfulNet(i.ip))) continue;
       const listed = p.passive.includes(i.name);
-      rd.ifaces.push({ iface: i.name, ip: i.ip, mask: i.mask, passive: p.passiveDefault ? !listed : listed, send, recv });
+      const own = i.ripSend;
+      rd.ifaces.push({ iface: i.name, ip: i.ip, mask: i.mask, passive: p.passiveDefault ? !listed : listed, send: own ? own[own.length - 1] : send, sends: own, recv: i.ripRecv ?? recv });
     }
     res.set(d.id, rd);
   }
 
   for (const d of devs) {
     const rd = res.get(d.id)!;
-    for (const ri of rd.ifaces) {
-      const me = findIface(d, ri.iface)!;
-      if (ri.passive || me.kind === 'loopback') continue;
+    for (const ri0 of rd.ifaces) {
+      const me = findIface(d, ri0.iface)!;
+      if (ri0.passive || me.kind === 'loopback') continue;
       for (const c of l3Peers(topo, st, d.id, me).map((e) => ({ dev: topo.devices[e.device], iface: e.iface }))) {
         if (c.dev.id === d.id) continue;
         const prd = res.get(c.dev.id);
         const pri = prd?.ifaces.find((x) => x.iface === c.iface);
         if (!prd || !pri) continue;
+        // two versions are sent: the neighbour takes the better one it accepts
+        const ver = [...(ri0.sends ?? [ri0.send])].sort((a, b) => b - a).find((v) => pri.recv.includes(v)) ?? ri0.send;
+        const ri = { ...ri0, send: ver };
         const tag = `${d.name} ${ri.iface} -> ${c.dev.name} ${c.iface}`;
         if (!pri.recv.includes(ri.send)) {
           prd.problems.push(`${tag}: ignored RIPv${ri.send} update from ${ri.ip} (${c.dev.name} receives only version ${pri.recv.join(' and ')}) - use the same "version" on both routers`);
@@ -136,7 +141,10 @@ export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ext
     rd.problems = [...(rd.adjProblems || [])];
     rd.db = [];
     const t = new Map<string, Ent>();
-    for (const ri of rd.ifaces) t.set(`${networkOf(ri.ip, ri.mask)}/${ri.mask}`, { metric: 0, nhs: [], connected: ri.iface, own: true });
+    for (const ri of rd.ifaces) {
+      t.set(`${networkOf(ri.ip, ri.mask)}/${ri.mask}`, { metric: 0, nhs: [], connected: ri.iface, own: true });
+      for (const x of findIface(d, ri.iface)?.secondary ?? []) if (ripProc(d)!.networks.includes(classfulNet(x.ip))) t.set(`${networkOf(x.ip, x.mask)}/${x.mask}`, { metric: 0, nhs: [], connected: ri.iface, own: true });
+    }
     // the seed metric is what the neighbour sees
     for (const x of ext.get(d.id) || []) {
       const k = `${x.prefix}/${x.mask}`;
@@ -188,7 +196,7 @@ export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ext
         if (!ex || metric < ex.metric) {
           t.set(k, { metric, nhs: [nh], isDefault, tag });
           changed = true;
-        } else if (metric === ex.metric && !ex.nhs.some((n) => n.ip === nh.ip) && ex.nhs.length < 4) {
+        } else if (metric === ex.metric && !ex.nhs.some((n) => n.ip === nh.ip) && ex.nhs.length < (ripProc(topo.devices[e.to])!.maxPaths ?? 4)) {
           ex.nhs.push(nh);
           changed = true;
         }

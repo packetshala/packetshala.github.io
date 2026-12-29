@@ -1,4 +1,5 @@
 import { withImages } from './images';
+import { sameSubnet } from './ip';
 import { defaultHw, hasHardware, hwModel, hardwarePorts, portsDriven, type HwState } from './hardware';
 import type { Device, DeviceType, Iface, IfaceKind, IosConfig, Runtime, ServerServices, Topology } from './types';
 
@@ -368,6 +369,12 @@ export function ifOrder(d: Device, list: Iface[] = d.interfaces): Iface[] {
     return (a.parent ? num(a.name) + 1 : 0) - (b.parent ? num(b.name) + 1 : 0);
   });
 }
+
+/** all IPv4 addresses of an interface: the primary one first */
+export const addrsOf = (i: Iface): { ip: string; mask: string }[] => (i.ip && i.mask ? [{ ip: i.ip, mask: i.mask }, ...(i.secondary ?? [])] : []);
+export const hasIp = (i: Iface | undefined, ip: string): boolean => !!i && (i.ip === ip || !!i.secondary?.some((x) => x.ip === ip));
+/** the address of an interface in the network of another address (else the primary one) */
+export const addrNear = (i: Iface, ip: string) => addrsOf(i).find((x) => sameSubnet(ip, x.ip, x.mask)) ?? (i.ip ? { ip: i.ip, mask: i.mask! } : undefined);
 
 export function isPhysical(i: Iface): boolean {
   return i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless';

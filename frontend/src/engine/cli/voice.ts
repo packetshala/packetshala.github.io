@@ -1,4 +1,5 @@
 // CLI for IP phones: telephony-service (Call Manager Express), ephone-dn, ephone, dial-peer.
+import { keep } from './keep';
 import type { Device, IosConfig, TelCfg } from '../types';
 import type { Args } from './parser';
 import type { CliCtx } from './ios';
@@ -66,11 +67,11 @@ export function registerVoice(cmd: Reg) {
   T('no system message', (t) => delete t.msg);
   T('create cnf-files', (_t, _a, c) => void c.out.push('Creating CNF files...', 'CNF files update complete (post init)'));
   T('no auto-reg-ephone', (_t, _a, c) => void c.out.push('% PacketShala: phones are always allowed to register, as with the default "auto-reg-ephone".'), true);
-  T('auto-reg-ephone', () => {}, true);
-  T('time-zone <num:n:1-60>', () => {}, true);
-  T('time-format {12|24}:f', () => {}, true);
-  T('keepalive <num:n:10-65535>', () => {}, true);
-  T('load <word:m> <word:f>', () => {}, true);
+  T('auto-reg-ephone', () => undefined);
+  T('time-zone <num:n:1-60>', (t, a) => keep(t, 'time-zone ', `time-zone ${a.n}`), true);
+  T('time-format {12|24}:f', (t, a) => keep(t, 'time-format ', `time-format ${a.f}`), true);
+  T('keepalive <num:n:10-65535>', (t, a) => keep(t, 'keepalive ', `keepalive ${a.n}`), true);
+  T('load <word:m> <word:f>', (t, a) => keep(t, `load ${str(a, 'm')} `, `load ${str(a, 'm')} ${str(a, 'f')}`), true);
 
   // ---- ephone-dn: a line with a number
   const dnOf = (c: CliCtx) => tel(c).dns.find((x) => String(x.id) === c.s.sub);
@@ -106,9 +107,10 @@ export function registerVoice(cmd: Reg) {
   D('no number [<word:n>]', (d) => delete d.number);
   D('name <rest:n>', (d, a) => (d.name = str(a, 'n')));
   D('no name [<rest:n>]', (d) => delete d.name);
-  D('label <rest:n>', () => {}, true);
-  D('description <rest:n>', () => {}, true);
-  D('preference <num:n:0-10>', () => {}, true);
+  D('label <rest:n>', (d, a) => keep(d, 'label ', `label ${str(a, 'n')}`), true);
+  D('description <rest:n>', (d, a) => keep(d, 'description ', `description ${str(a, 'n')}`), true);
+  D('preference <num:n:0-10>', (d, a) => keep(d, 'preference ', `preference ${a.n}`), true);
+  D('no {label|description|preference}:w [<rest:x>]', (d, a) => keep(d, `${str(a, 'w')} `));
 
   // ---- ephone: a phone, known by its MAC address
   const phOf = (c: CliCtx) => tel(c).phones.find((x) => String(x.id) === c.s.sub);
@@ -154,9 +156,10 @@ export function registerVoice(cmd: Reg) {
     const n = str(a, 'b').split(/\s+/).map((x) => Number(x.split(':')[0]));
     p.buttons = p.buttons.filter((b) => !n.includes(b[0]));
   });
-  E('device-security-mode {none|authenticated|encrypted}:m', () => {}, true);
-  E('description <rest:n>', () => {}, true);
-  E('username <word:u> password <word:p>', () => {}, true);
+  E('device-security-mode {none|authenticated|encrypted}:m', (p, a) => keep(p, 'device-security-mode ', str(a, 'm') === 'none' ? undefined : `device-security-mode ${str(a, 'm')}`), true);
+  E('description <rest:n>', (p, a) => keep(p, 'description ', `description ${str(a, 'n')}`), true);
+  E('username <word:u> password <word:p>', (p, a) => keep(p, 'username ', `username ${str(a, 'u')} password ${str(a, 'p')}`), true);
+  E('no {description|username}:w [<rest:x>]', (p, a) => keep(p, `${str(a, 'w')} `));
   E('{reset|restart}:r', (p, _a, c) => void c.out.push(p.mac ? `% ephone ${p.id} is restarting` : `% ephone ${p.id} has no MAC address`), true);
 
   // ---- dial-peer: numbers behind another router
@@ -186,11 +189,12 @@ export function registerVoice(cmd: Reg) {
     p.target = m[1];
   });
   P('no session target [<word:t>]', (p) => delete p.target);
-  P('session protocol {sipv2|cisco}:s', () => {}, true);
-  P('codec <word:x>', () => {}, true);
-  P('description <rest:n>', () => {}, true);
-  P('dtmf-relay <word:x>', () => {}, true);
-  P('no vad', () => {}, true);
+  P('session protocol {sipv2|cisco}:s', (p, a) => keep(p, 'session protocol ', str(a, 's') === 'cisco' ? undefined : 'session protocol sipv2'), true);
+  P('codec <word:x>', (p, a) => keep(p, 'codec ', `codec ${str(a, 'x')}`), true);
+  P('description <rest:n>', (p, a) => keep(p, 'description ', `description ${str(a, 'n')}`), true);
+  P('dtmf-relay <word:x>', (p, a) => keep(p, 'dtmf-relay ', `dtmf-relay ${str(a, 'x')}`), true);
+  P('no vad', (p) => keep(p, 'no vad', 'no vad'), true);
+  P('no {codec|description|dtmf-relay}:w [<rest:x>]', (p, a) => keep(p, `${str(a, 'w')} `));
 
   // ---- show
   cmd(EXEC, 'show ephone', (c) => void c.out.push(showEphone(c, false)), R);
@@ -251,6 +255,7 @@ export function voiceLines(ios: IosConfig): string[] {
     L.push(`dial-peer voice ${p.id} voip`);
     if (p.pattern) L.push(` destination-pattern ${p.pattern}`);
     if (p.target) L.push(` session target ipv4:${p.target}`);
+    for (const x of p.extra ?? []) L.push(` ${x}`);
     L.push('!');
   }
   if (t.on) {
@@ -260,16 +265,18 @@ export function voiceLines(ios: IosConfig): string[] {
     if (t.source) L.push(` ip source-address ${t.source} port ${t.port ?? 2000}`);
     if (t.auto) L.push(` auto assign ${t.auto[0]} to ${t.auto[1]}`);
     if (t.msg) L.push(` system message ${t.msg}`);
+    for (const x of t.extra ?? []) L.push(` ${x}`);
     L.push('!');
   }
   for (const d of t.dns) {
     L.push(`ephone-dn ${d.id}${d.dual ? ' dual-line' : ''}`);
     if (d.number) L.push(` number ${d.number}`);
     if (d.name) L.push(` name ${d.name}`);
+    for (const x of d.extra ?? []) L.push(` ${x}`);
     L.push('!');
   }
   for (const p of t.phones) {
-    L.push(`ephone ${p.id}`, ' device-security-mode none');
+    L.push(`ephone ${p.id}`, ...(p.extra?.some((x) => x.startsWith('device-security')) ? [] : [' device-security-mode none']), ...(p.extra ?? []).map((x) => ` ${x}`));
     if (p.mac) L.push(` mac-address ${upMac(p.mac)}`);
     if (p.type) L.push(` type ${p.type}`);
     if (p.buttons.length) L.push(` button ${p.buttons.map((b) => b.join(':')).join(' ')}`);

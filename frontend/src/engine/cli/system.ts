@@ -8,18 +8,17 @@ import { isModified, restoreStartup, saveStartup } from './ios';
 import { askAll, plain7, storeLine } from './ccna2';
 import { duplexWarning } from './ccna2';
 import { flashText } from './files';
-import { CliError, loginQuietLeft, startAgain, vtyList, type Session } from './session';
+import { loginQuietLeft, startAgain, vtyList, type Session } from './session';
 import { editLine, lineOf, vtyMax } from './lines';
 import { configDialog } from './setup';
 import { runningConfig } from './runconfig';
 import * as S from './show';
 import * as T from './show2';
-import { feedEnd, levelNo, logMessage, message, SEVERITY } from '../console';
+import { levelNo, logMessage, message, SEVERITY } from '../console';
 import { regText } from '../boot';
 import { familyOf, flashOf } from '../images';
 import { clockOf, fmtDate, monthNo, netTime, setClock, showClock, zoneOf } from '../time';
 import { findIface, hostOf, isSwitchType } from '../devices';
-import { isIp } from '../ip';
 import { isType5 } from '../md5crypt';
 import { ntpSync } from '../services';
 
@@ -1087,8 +1086,4 @@ function registerMisc(cmd: Reg) {
     T.archiveNow(c.topo, c.d);
   });
   cmd(EXEC, 'show archive', (c) => c.out.push(T.showArchive(c.d)));
-  void isIp;
-  void feedEnd;
-  void CliError;
-  void S;
 }

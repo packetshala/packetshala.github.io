@@ -1,5 +1,7 @@
 // IPv6 packet simulation: routing decisions, Neighbor Discovery (NDP),
 // hop limit, firewall policy. Used by IPv6 ping and traceroute.
+import { dbg } from './dbg';
+import { netTime } from './time';
 import type { Device, Iface, Packet, SimStep, Topology } from './types';
 import { getState, type DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
@@ -135,12 +137,17 @@ function ndAsk(ctx: SimCtx, s6: State6, d: Device, egress: Iface, nextHop: bigin
   if (ctx.commit) {
     d.runtime.nd = d.runtime.nd || [];
     const ent = d.runtime.nd.find((a) => a.ip === nhs);
-    if (ent) Object.assign(ent, { mac: ti.mac, iface: egress.name });
-    else d.runtime.nd.push({ ip: nhs, mac: ti.mac, iface: egress.name });
+    const t = netTime(topo);
+    if (ent) Object.assign(ent, { mac: ti.mac, iface: egress.name, ...(cached ? {} : { t }) });
+    else d.runtime.nd.push({ ip: nhs, mac: ti.mac, iface: egress.name, t });
+    if (!cached) {
+      dbg(ctx, d, 'ipv6 nd', () => [`ICMPv6-ND: DELETE -> INCMP: ${nhs}`, `ICMPv6-ND: Sending NS for ${nhs} on ${egress.name}`, `ICMPv6-ND: Received NA for ${nhs} on ${egress.name} from ${nhs}`, `ICMPv6-ND: Neighbour ${nhs} on ${egress.name} : LLA ${ti.mac}`, `ICMPv6-ND: INCMP -> REACH: ${nhs}`]);
+      dbg(ctx, td, 'ipv6 nd', () => [`ICMPv6-ND: Received NS for ${nhs} on ${ti.name} from ${src !== undefined ? fmt6(src) : '::'}`, `ICMPv6-ND: Sending NA for ${nhs} on ${ti.name}`]);
+    }
     if (src !== undefined) {
       td.runtime.nd = td.runtime.nd || [];
       const ss = fmt6(src);
-      if (!td.runtime.nd.some((a) => a.ip === ss)) td.runtime.nd.push({ ip: ss, mac: egress.mac, iface: ti.name });
+      if (!td.runtime.nd.some((a) => a.ip === ss)) td.runtime.nd.push({ ip: ss, mac: egress.mac, iface: ti.name, t });
     }
     learnAlongPath(topo, st, target.path, ti.mac);
   }
@@ -197,6 +204,8 @@ function walk6(ctx: SimCtx, s6: State6, devId: string, pkt0: Packet, opts: Send6
         }
       }
       if (owns(s6, st, d, dst)) {
+        const got = pkt;
+        if (got.proto === 'icmp') dbg(ctx, d, 'ipv6 icmp', () => (got.icmpType === 'echo' ? [`ICMPv6: Received echo request, Src=${got.src}, Dst=${got.dst}`, `ICMPv6: Sent echo reply, Src=${got.dst}, Dst=${got.src}`] : got.icmpType === 'echo-reply' ? `ICMPv6: Received echo reply, Src=${got.src}, Dst=${got.dst}` : `ICMPv6: Received ${got.icmpType} from ${got.src}`));
         step(ctx, d, { kind: 'deliver', text: `IPv6 packet delivered to ${d.name} (${pkt.dst})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
         return { ok: true, device: d, pkt, hops };
       }

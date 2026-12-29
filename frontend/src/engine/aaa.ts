@@ -7,6 +7,8 @@ import { findIface } from './devices';
 import { appRequest } from './sim';
 import { lineOf } from './cli/lines';
 import { pwOk } from './md5crypt';
+import { debugging, debugLine, logMessage } from './console';
+import { netTime } from './time';
 
 export function aaaOf(d: Device): AaaConfig {
   const ios = d.ios!;
@@ -108,8 +110,12 @@ export function authenticate(topo: Topology, d: Device, kind: LineKind, user: st
   const line = lineOf(ios, kind, no);
   const hints: string[] = [];
   if (!plan) return { ok: true, priv: false, hints };
+  const say = (t: string) => debugging(d, 'aaa authentication') && debugLine(topo, d, t);
+  say(`AAA/BIND(00000005): Bind i/f`);
+  say(`AAA/AUTHEN/${enable ? 'ENABLE' : 'LOGIN'} (00000005): Pick method list '${plan.list || 'default'}'`);
   if (!plan.methods.length) hints.push(`the line uses the list "${plan.list}", but there is no "aaa authentication login ${plan.list} ..."`);
   for (const m of plan.methods) {
+    say(`AAA/AUTHEN/LOGIN (00000005): Method=${m.toUpperCase()}`);
     if (m === 'none') return { ok: true, method: m, priv: false, hints };
     if (m === 'enable' || m === 'line') {
       const lvl = enable && enable.level < 15 ? ios.enableLevels?.[enable.level] : undefined;
@@ -122,12 +128,24 @@ export function authenticate(topo: Topology, d: Device, kind: LineKind, user: st
     }
     if (m === 'local' || m === 'local-case') {
       const u = ios.users.find((x) => (m === 'local' ? x.name.toLowerCase() === user.toLowerCase() : x.name === user));
+      const max = ios.aaaNewModel ? ios.aaa?.maxFail : undefined;
+      if (u && max && d.runtime.lock?.[u.name]?.at !== undefined) return { ok: false, method: m, priv: false, hints: [...hints, `user "${u.name}" is locked after too many wrong passwords ("clear aaa local user lockout username ${u.name}")`] };
       if (!u) {
         hints.push(`${d.name} has no local user "${user}"`);
         if (ios.aaaNewModel) continue; // unknown user = no answer, a wrong password is final
         return { ok: false, method: m, priv: false, hints };
       }
-      if (!pwOk(u.password, pw)) return { ok: false, method: m, priv: false, hints: [...hints, 'wrong password for the local user'] };
+      if (!pwOk(u.password, pw)) {
+        if (max) {
+          const l = ((d.runtime.lock = d.runtime.lock ?? {})[u.name] ??= { n: 0 });
+          if (++l.n >= max && u.privilege < 15) {
+            l.at = netTime(topo);
+            logMessage(topo, d, `%AAA-5-USER_LOCKED: User ${u.name} locked out on authentication failure`);
+          }
+        }
+        return { ok: false, method: m, priv: false, hints: [...hints, 'wrong password for the local user'] };
+      }
+      delete d.runtime.lock?.[u.name];
       // with AAA the privilege level of the user counts only after "aaa authorization exec default local"
       const own = u.privilege !== 1;
       const use = own && (!ios.aaaNewModel || (kind === 'vty' && !!ios.aaa?.exec?.includes('local')));

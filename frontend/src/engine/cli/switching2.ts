@@ -6,6 +6,7 @@ import type { Args } from './parser';
 import type { CliCtx } from './ios';
 import type { Reg } from './routing';
 import { storeLine } from './ccna2';
+import { keep } from './keep';
 import * as S from './show';
 import { stpTimer } from './show';
 import { getState, type ChannelInfo } from '../compute';
@@ -29,12 +30,6 @@ const lpad = (s: string | number, n: number) => String(s).padStart(n);
 const ifs = (c: CliCtx): Iface[] => c.s.ifaces.map((n) => findIface(c.d, n)).filter((x): x is Iface => !!x);
 const INVALID = "% Invalid input detected at '^' marker.";
 const mac = (m: string) => m.toLowerCase();
-/** keep one line of an interface that is only shown again */
-export const keep = (i: Iface, prefix: string, line?: string) => {
-  i.extra = (i.extra ?? []).filter((x) => !x.startsWith(prefix));
-  if (line) i.extra.push(line);
-  if (!i.extra.length) delete i.extra;
-};
 
 export function registerSwitching2(cmd: Reg) {
   registerVlanShow(cmd);

@@ -61,7 +61,7 @@ export function runRouteMap(d: Device, name: string, r: { prefix: string; mask: 
 
 /** the routes of the routing table that belong to one source of "redistribute" */
 export function routesFrom(st: DerivedState, d: Device, from: RouteSource): Route[] {
-  const rib = st.routes.get(d.id) || [];
+  const rib = (st.routes.get(d.id) || []).filter((r) => !r.hidden);
   const conn = (names: string[]) => rib.filter((r) => r.code === 'C' && names.includes(r.nh[0].iface!));
   const real = (r: Route) => r.nh[0]?.iface !== 'Null0';
   switch (from) {

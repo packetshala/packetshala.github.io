@@ -389,7 +389,6 @@ export function showHosts(topo: Topology, d: Device): string {
   const o = d.ios!;
   const perm = Object.entries(o.hosts).map(([h, ip]) => ({ h, ip, f: '(perm, OK)' }));
   const temp = Object.entries(d.runtime.names ?? {}).filter(([h]) => !o.hosts[h]).map(([h, ip]) => ({ h, ip, f: '(temp, OK)' }));
-  void topo;
   return [
     `Default domain is ${o.domainName ?? 'not set'}`,
     o.domainLookup ? 'Name/address lookup uses domain service' : 'Name/address lookup uses static mappings',
@@ -429,7 +428,6 @@ export function archiveNow(topo: Topology, d: Device) {
   const mine = files.filter((f) => f.name.startsWith(base + '-'));
   const max = a.max ?? 10;
   for (const f of mine.slice(0, Math.max(0, mine.length - max))) files.splice(files.indexOf(f), 1);
-  void topo;
 }
 /** "write-memory" in archive mode: every save makes a copy too */
 export function autoArchive(topo: Topology, d: Device) {

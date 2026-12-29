@@ -1,20 +1,20 @@
 // More IP commands: secondary addresses and other interface settings, static routes with
 // options, DHCP server details, ARP, NAT timeouts, "clear" commands, CDP and LLDP details.
+import { keep } from './keep';
 import type { Device, DhcpPool, Iface, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx } from './ios';
 import type { Reg } from './routing';
 import { ifaces, storeLine } from './ccna2';
-import { keep } from './switching2';
-import { pid as platformId, serialNo } from './show2';
+import { pid as platformId } from './show2';
 import * as S from './show';
 import { getState } from '../compute';
-import { ifaceMaker, findIface, hostOf, isSwitchType, shortIfName } from '../devices';
+import { ifaceMaker, findIface, isSwitchType, shortIfName } from '../devices';
 import { hwModel, hwOf } from '../hardware';
 import { key } from '../l2';
-import { broadcastOf, ipToInt, isIp, isValidMask, isValidMac, maskToPrefix, networkOf, prefixToMask, sameSubnet } from '../ip';
+import { broadcastOf, ipToInt, isIp, isValidMask, maskToPrefix, networkOf, prefixToMask, sameSubnet } from '../ip';
 import { PORT_NAMES } from '../acl';
-import { clockOf, fmtAge, fmtLease, netTime, zoneOf } from '../time';
+import { clockOf, fmtLease, netTime, zoneOf } from '../time';
 import { runningImage } from '../images';
 import { portMax } from '../phy';
 
@@ -125,6 +125,20 @@ function registerIface(cmd: Reg) {
   face('no lldp transmit', (i) => void (i.noLldpTx = true));
   face('lldp receive', (i) => void delete i.noLldpRx);
   face('no lldp receive', (i) => void (i.noLldpRx = true));
+
+  face('keepalive <num:n:0-32767> [<num:r:1-255>]', (i, a) => {
+    if (i.kind === 'tunnel') return void (i.tunKeepalive = [Number(a.n), Number(a.r ?? 3)]);
+    if (Number(a.n) === 10) delete i.keepaliveSec;
+    else i.keepaliveSec = Number(a.n);
+  }, { devs: RT });
+  face('keepalive', (i) => {
+    if (i.kind === 'tunnel') i.tunKeepalive = [10, 3];
+    else delete i.keepaliveSec;
+  }, { devs: RT });
+  face('no keepalive', (i) => {
+    if (i.kind === 'tunnel') delete i.tunKeepalive;
+    else i.keepaliveSec = 0;
+  }, { devs: RT });
 
   // ---- IP behaviour
   const flag = (p: string, k: 'noProxyArp' | 'noSplitHorizon' | 'noUnreach' | 'noRedirects') => {
@@ -371,7 +385,7 @@ function registerGlobal(cmd: Reg) {
   cmd('config', 'no ip name-server [<ip:ip>]', (c, a) => void (ios(c).nameServers = a.ip ? ios(c).nameServers.filter((x) => x !== a.ip) : []));
   cmd('config', 'ip domain lookup', (c) => void (ios(c).domainLookup = true));
   cmd('config', 'no ip domain name', (c) => void delete ios(c).domainName);
-  cmd('config', 'ip domain-list <word:n>', (c, a) => storeLine(c, `ip domain-list ${str(a, 'n')}`), { approx: true });
+  cmd('config', 'ip domain-list <word:n>', (c, a) => storeLine(c, `ip domain-list ${str(a, 'n')}`));
   cmd('config', 'no ip domain-list <word:n>', (c, a) => storeLine(c, `ip domain-list ${str(a, 'n')}`, false));
   cmd('config', 'ip host <word:h> <num:p:0-65535> <ip:ip>', (c, a) => void (ios(c).hosts[str(a, 'h').toLowerCase()] = str(a, 'ip')));
   cmd('config', 'ip host <word:h> <ip:ip> <rest:more>', (c, a) => {
@@ -833,8 +847,4 @@ function registerCdp(cmd: Reg) {
     c.out.push('LLDP traffic statistics:', `    Total frames out: ${n}`, '    Total entries aged: 0', `    Total frames in: ${n}`, '    Total frames received in error: 0', '    Total frames discarded: 0', '    Total TLVs discarded: 0', '    Total TLVs unrecognized: 0');
   });
   cmd('priv', 'clear lldp {table|counters}', () => {});
-  void isValidMac;
-  void serialNo;
-  void hostOf;
-  void fmtAge;
 }

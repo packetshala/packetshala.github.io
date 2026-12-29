@@ -23,6 +23,8 @@ import { inView, levelOf } from './levels';
 import { configDialog } from './setup';
 import { lineOf, vtyMax } from './lines';
 import { netTime } from '../time';
+import { CliError } from './error';
+export { CliError };
 
 export interface Output {
   text: string;
@@ -192,6 +194,11 @@ export class Session {
   /** the session the keys go to: a remote one, or this one */
   get active(): Session {
     return this.remote ? this.remote.active : this;
+  }
+
+  /** "logging synchronous" on the line of this session */
+  get syncLog(): boolean {
+    return !!this.d?.ios && !!lineOf(this.d.ios, this.vty ? 'vty' : 'con', this.vtyNo).sync;
   }
 
   setTopology(t: Topology) {
@@ -943,5 +950,3 @@ export function startAgain(topo: Topology, d: Device) {
   bootDevice(topo, d, 'reload');
 }
 export { forget };
-
-export class CliError extends Error {}

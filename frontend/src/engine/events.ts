@@ -2,10 +2,12 @@
 // neighbours of the routing protocols, HSRP, spanning tree, duplicate addresses.
 // The calculated state before and after a change is compared; every device prints its part.
 import type { Device, Iface, Topology } from './types';
-import { getState, type DerivedState } from './compute';
+import { getState, type DerivedState, type Route } from './compute';
 import { findIface, isIosDevice, isSwitchType, shortIfName } from './devices';
 import { farEnds, key, l3Peers } from './l2';
-import { logMessage } from './console';
+import { debugging, debugLine, logMessage } from './console';
+import { netTime } from './time';
+import { maskToPrefix } from './ip';
 
 const last = new WeakMap<Topology, DerivedState>();
 
@@ -25,15 +27,45 @@ export function announce(topo: Topology): boolean {
   if (before === now) return false;
   last.set(topo, now);
   if (!before) return false;
+  noteTimes(topo, before, now);
   for (const d of Object.values(topo.devices)) {
     if (!d.ios || !isIosDevice(d) || now.off.has(d.id)) continue;
     const say = (m: string) => logMessage(topo, d, m);
     links(topo, d, before, now, say);
     neighbours(topo, d, before, now, say);
+    if (d.runtime.dbg) debugState(topo, d, before, now);
     if (isSwitchType(d.type)) switching(topo, d, before, now, say);
   }
   duplicates(topo, before, now);
   return true;
+}
+
+const rk = (r: Route) => `${r.prefix}/${r.mask}`;
+/** since when a route is in the table, a neighbour is up and an interface has its state ("show ip route", "show ip eigrp neighbors") */
+function noteTimes(topo: Topology, before: DerivedState, now: DerivedState) {
+  const t = netTime(topo);
+  for (const d of Object.values(topo.devices)) {
+    if (!d.ios) continue;
+    const put = (box: 'routeAt' | 'nbrAt', a: Map<string, string>, b: Map<string, string>) => {
+      const m = { ...(d.runtime[box] ?? {}) };
+      for (const [k, v] of b) if (a.get(k) !== v) m[k] = t;
+      for (const k of Object.keys(m)) if (!b.has(k)) delete m[k];
+      if (Object.keys(m).length) d.runtime[box] = m;
+      else delete d.runtime[box];
+    };
+    const routes = (st: DerivedState) => new Map((st.routes.get(d.id) ?? []).filter((r) => r.code !== 'C' && r.code !== 'L').map((r) => [rk(r), `${r.code}|${r.metric}|${r.nh.map((h) => h.ip ?? h.iface).join()}`] as const));
+    put('routeAt', routes(before), routes(now));
+    const nbrs = (st: DerivedState) => {
+      const m = new Map<string, string>();
+      for (const n of st.ospf.get(d.id)?.nbrs ?? []) m.set(`ospf|${n.iface}|${n.rid}`, n.state.split('/')[0]);
+      for (const n of st.eigrp?.get(d.id)?.nbrs ?? []) m.set(`eigrp|${n.iface}|${n.ip}`, 'up');
+      for (const n of st.bgp?.get(d.id)?.nbrs ?? []) m.set(`bgp|${n.ip}`, n.state);
+      for (const i of d.interfaces) for (const h of st.hsrp.get(key(d.id, i.name)) ?? []) m.set(`${h.proto}|${i.name}|${h.group}`, h.state);
+      return m;
+    };
+    put('nbrAt', nbrs(before), nbrs(now));
+    for (const i of d.interfaces) if (!!before.up.get(key(d.id, i.name))?.proto !== !!now.up.get(key(d.id, i.name))?.proto) i.since = t;
+  }
 }
 
 type Say = (m: string) => void;
@@ -197,4 +229,105 @@ function duplicates(topo: Topology, before: DerivedState, now: DerivedState) {
       if (o) logMessage(topo, x.d, `%IP-4-DUPADDR: Duplicate address ${m[1]} on ${x.i.name}, sourced by ${o.i.mac}`);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// debug output of the control plane: what a change of the network makes the protocols do
+// ---------------------------------------------------------------------------
+const SRC: Record<string, string> = { S: 'static', O: 'ospf', D: 'eigrp', R: 'rip', B: 'bgp', C: 'connected', L: 'connected' };
+function debugState(topo: Topology, d: Device, before: DerivedState, now: DerivedState) {
+  const say = (what: string, l: string[]) => debugging(d, what) && l.forEach((x) => debugLine(topo, d, x));
+  const pre = (r: Route) => `${r.prefix}/${maskToPrefix(r.mask)}`;
+  const via = (r: Route) => r.nh[0]?.ip ?? '0.0.0.0';
+  if (debugging(d, 'ip routing')) {
+    const [a, b] = [before.routes.get(d.id) ?? [], now.routes.get(d.id) ?? []];
+    const same = (x: Route, y: Route) => rk(x) === rk(y) && x.code === y.code && x.metric === y.metric && x.nh.map((h) => h.ip ?? h.iface).join() === y.nh.map((h) => h.ip ?? h.iface).join();
+    const src = (r: Route) => SRC[r.code[0]] ?? 'unknown';
+    for (const r of a) if (!r.hidden && r.code !== 'L' && !b.some((x) => same(x, r))) say('ip routing', [`RT: del ${pre(r)} via ${via(r)}, ${src(r)} metric [${r.ad}/${r.metric}]`, ...(b.some((x) => rk(x) === rk(r)) ? [] : [`RT: delete subnet route to ${pre(r)}`])]);
+    for (const r of b) if (!r.hidden && r.code !== 'L' && !a.some((x) => same(x, r))) say('ip routing', [`RT: updating ${src(r)} ${pre(r)} (0x0):`, `    via ${r.nh.map((h) => [h.ip, h.iface].filter(Boolean).join(' ')).join(', ')}`, `RT: add ${pre(r)} via ${via(r)}, ${src(r)} metric [${r.ad}/${r.metric}]`]);
+  }
+  const [o1, o2] = [before.ospf.get(d.id), now.ospf.get(d.id)];
+  const pid = o2?.pid ?? o1?.pid ?? 1;
+  const adj = (l: string[]) => {
+    say('ip ospf adj', l);
+    if (!debugging(d, 'ip ospf adj')) say('ip ospf events', l);
+  };
+  for (const n of o2?.nbrs ?? []) {
+    const old = o1?.nbrs.find((x) => x.iface === n.iface && x.rid === n.rid);
+    if (old?.state === n.state) continue;
+    const i = shortIfName(n.iface);
+    const oi = o2!.ifaces.find((x) => x.iface === n.iface);
+    if (!old) adj([`OSPF-${pid} ADJ   ${i}: 2 Way Communication to ${n.rid}, state 2WAY`]);
+    if (n.state.startsWith('FULL') && !old?.state.startsWith('FULL')) {
+      if (!oi?.serial) adj([`OSPF-${pid} ADJ   ${i}: DR/BDR election`, `OSPF-${pid} ADJ   ${i}: Elect BDR ${oi?.bdr ?? '0.0.0.0'}`, `OSPF-${pid} ADJ   ${i}: Elect DR ${oi?.dr ?? '0.0.0.0'}`]);
+      adj([`OSPF-${pid} ADJ   ${i}: Nbr ${n.rid}: Prepare dbase exchange`, `OSPF-${pid} ADJ   ${i}: Send DBD to ${n.rid} seq 0x1A2B opt 0x52 flag 0x7 len 32`, `OSPF-${pid} ADJ   ${i}: Rcv DBD from ${n.rid} seq 0x1A2B opt 0x52 flag 0x2 len 92  mtu 1500 state EXSTART`, `OSPF-${pid} ADJ   ${i}: NBR Negotiation Done. We are the ${ipNum(o2?.rid) > ipNum(n.rid) ? 'MASTER' : 'SLAVE'}`, `OSPF-${pid} ADJ   ${i}: Exchange Done with ${n.rid}`, `OSPF-${pid} ADJ   ${i}: Synchronized with ${n.rid}, state FULL`]);
+    } else if (n.stuck) adj([`OSPF-${pid} ADJ   ${i}: Nbr ${n.rid} has larger interface MTU`]);
+  }
+  for (const n of o1?.nbrs ?? []) if (!o2?.nbrs.some((x) => x.iface === n.iface && x.rid === n.rid)) adj([`OSPF-${pid} ADJ   ${shortIfName(n.iface)}: Neighbor change event`, `OSPF-${pid} ADJ   ${shortIfName(n.iface)}: ${n.rid} address ${n.ip} is dead, state DOWN`]);
+  const [e1, e2] = [before.eigrp?.get(d.id), now.eigrp?.get(d.id)];
+  const asn = e2?.asn ?? e1?.asn ?? 1;
+  for (const n of e2?.nbrs ?? [])
+    if (!e1?.nbrs.some((x) => x.iface === n.iface && x.ip === n.ip)) {
+      const i = shortIfName(n.iface);
+      say('eigrp packets', [`EIGRP: Received HELLO on ${i} nbr ${n.ip}`, `  AS ${asn}, Flags 0x0, Seq 0/0 interfaceQ 0/0`, `EIGRP: Enqueueing UPDATE on ${i} nbr ${n.ip} iidbQ un/rely 0/1 peerQ un/rely 0/0`, `EIGRP: Sending UPDATE on ${i} nbr ${n.ip}`, `  AS ${asn}, Flags 0x1, Seq 1/0 interfaceQ 0/0 iidbQ un/rely 0/0 peerQ un/rely 0/1`, `EIGRP: Received ACK on ${i} nbr ${n.ip}`]);
+    }
+  if (debugging(d, 'eigrp fsm')) {
+    for (const t of e2?.topo ?? []) {
+      const old = e1?.topo.find((x) => x.prefix === t.prefix && x.mask === t.mask);
+      const s = (x: typeof t | undefined) => x?.paths.filter((p) => p.successor).map((p) => p.via ?? 'connected').join();
+      if (s(old) !== s(t)) say('eigrp fsm', [`DUAL: rcvupdate: ${t.prefix}/${maskToPrefix(t.mask)} via ${t.paths[0]?.via ?? 'Connected'} metric ${t.fd}/${t.paths[0]?.rd ?? 0}`, `DUAL: Find FS for dest ${t.prefix}/${maskToPrefix(t.mask)}. FD is ${old?.fd ?? 4294967295}, RD is ${old?.fd ?? 4294967295}`, `DUAL: RT installed ${t.prefix}/${maskToPrefix(t.mask)} via ${t.paths[0]?.via ?? 'Connected'}`]);
+    }
+    for (const t of e1?.topo ?? []) if (!e2?.topo.some((x) => x.prefix === t.prefix && x.mask === t.mask)) say('eigrp fsm', [`DUAL: Dest ${t.prefix}/${maskToPrefix(t.mask)} entering active state.`, `DUAL: Removing dest ${t.prefix}/${maskToPrefix(t.mask)}, nexthop ${t.paths[0]?.via ?? 'Connected'}`, `DUAL: No routes.  Flushing dest ${t.prefix}/${maskToPrefix(t.mask)}`]);
+  }
+  for (const i of d.interfaces) {
+    const s = shortIfName(i.name);
+    for (const h of now.hsrp.get(key(d.id, i.name)) ?? []) {
+      if (h.proto !== 'hsrp') continue;
+      const old = before.hsrp.get(key(d.id, i.name))?.find((x) => x.group === h.group && x.proto === 'hsrp');
+      if (old?.state === h.state) continue;
+      const l = [`HSRP: ${s} Grp ${h.group} ${old?.state ?? 'Listen'} -> ${h.state}`];
+      if (h.state === 'Active') l.unshift(`HSRP: ${s} Grp ${h.group} Active router is local${old?.activeIp && old.activeIp !== i.ip ? `, was ${old.activeIp}` : ''}`);
+      if (h.state === 'Standby') l.unshift(`HSRP: ${s} Grp ${h.group} Standby router is local`);
+      say('standby', l);
+    }
+    if (i.encap === 'ppp') pppDebug(topo, d, i, before, now, say);
+  }
+  if (isSwitchType(d.type) && debugging(d, 'spanning-tree events'))
+    for (const [v, m] of now.stp) {
+      const a = before.stp.get(v)?.bridges.get(d.id);
+      const b = m.bridges.get(d.id);
+      if (!b) continue;
+      const w = `VLAN${String(v).padStart(4, '0')}`;
+      if (a && a.rootDev !== b.rootDev && b.rootDev === d.id) say('spanning-tree events', [`STP: ${w} we are the spanning tree root`]);
+      else if (a && (a.rootDev !== b.rootDev || a.rootPort !== b.rootPort) && b.rootPort) say('spanning-tree events', [`STP: ${w} new root port ${shortIfName(b.rootPort)}, cost ${b.rootCost}`]);
+      for (const p of b.ports) {
+        const q = a?.ports.find((x) => x.port === p.port);
+        if (q?.state === p.state) continue;
+        const word = { FWD: 'forwarding', BLK: 'blocking', LIS: 'listening', LRN: 'learning' }[p.state];
+        say('spanning-tree events', [`STP: ${w} ${shortIfName(p.port)} -> ${word}`]);
+      }
+    }
+}
+const ipNum = (ip: string | undefined) => (ip ?? '0').split('.').reduce((n, x) => n * 256 + Number(x), 0);
+
+function pppDebug(topo: Topology, d: Device, i: Iface, before: DerivedState, now: DerivedState, say: (what: string, l: string[]) => unknown) {
+  const [a, b] = [before.up.get(key(d.id, i.name)), now.up.get(key(d.id, i.name))];
+  if (!b?.line || (a?.line && a.proto === b.proto)) return;
+  const e = l3Peers(topo, now, d.id, i)[0];
+  const peer = e && topo.devices[e.device];
+  const pi = peer && findIface(peer, e.iface);
+  if (!peer || !pi) return;
+  const s = shortIfName(i.name);
+  say('ppp negotiation', [`${s} PPP: Using default call direction`, `${s} PPP: Treating connection as a dedicated line`, `${s} LCP: O CONFREQ [Closed] id 1 len 10`, `${s} LCP: I CONFACK [Closed] id 1 len 10`, `${s} LCP: State is Open`, `${s} PPP: Phase is ${i.pppAuth?.length ? 'AUTHENTICATING, by this end' : 'FORWARDING, Attempting Forward'}`]);
+  const m = i.pppAuth?.[0];
+  const [me, he] = [d.name, peer.name];
+  if (m === 'chap') {
+    const l = [`${s} PPP: Authorization required`, `${s} CHAP: O CHALLENGE id 1 len 23 from "${me}"`];
+    if (pi.pppAuth?.[0] === 'chap') l.push(`${s} CHAP: I CHALLENGE id 1 len 23 from "${he}"`, `${s} CHAP: O RESPONSE id 1 len 23 from "${me}"`);
+    l.push(`${s} CHAP: I RESPONSE id 1 len 23 from "${he}"`);
+    if (b.proto) l.push(`${s} CHAP: O SUCCESS id 1 len 4`, ...(pi.pppAuth?.[0] === 'chap' ? [`${s} CHAP: I SUCCESS id 1 len 4`] : []));
+    else l.push(d.ios?.users.some((u) => u.name === he) ? `${s} CHAP: O FAILURE id 1 len 25 msg is "Authentication failed"` : `${s} CHAP: Unable to authenticate for peer`);
+    say('ppp authentication', l);
+  } else if (m === 'pap') say('ppp authentication', [`${s} PPP: Authorization required`, `${s} PAP: I AUTH-REQ id 1 len 18 from "${pi.papSent?.user ?? he}"`, `${s} PAP: Authenticating peer ${pi.papSent?.user ?? he}`, b.proto ? `${s} PAP: O AUTH-ACK id 1 len 5` : `${s} PAP: O AUTH-NAK id 1 len 26 msg is "Authentication failed"`]);
+  if (b.proto) say('ppp negotiation', [`${s} IPCP: O CONFREQ [Closed] id 1 len 10`, `${s} IPCP:    Address ${i.ip ?? '0.0.0.0'}`, `${s} IPCP: I CONFACK [REQsent] id 1 len 10`, `${s} IPCP: State is Open`, `${s} IPCP: Install route to ${pi.ip ?? '0.0.0.0'}`]);
 }

@@ -7,6 +7,7 @@ import { findIface } from '../devices';
 import { getState } from '../compute';
 import { maskToPrefix } from '../ip';
 import { classfulMask, classfulNet, type RipDev } from '../rip';
+import { hms, sinceLast } from '../ages';
 
 type Reg = (modes: string, pattern: string, handler: Handler, opts?: { devs?: string; approx?: boolean }) => void;
 const RT = 'router,l3switch,firewall';
@@ -23,6 +24,8 @@ function proc(c: CliCtx): RipProcess {
 function rd(c: { d: CliCtx['d']; topo: CliCtx['topo'] }): RipDev | undefined {
   return getState(c.topo).rip?.get(c.d.id);
 }
+
+const every = (d: CliCtx['d']) => d.ios?.rip?.timers?.[0] ?? 30;
 
 export function registerRip(cmd: Reg) {
   cmd('config', 'router rip', (c) => {
@@ -88,8 +91,26 @@ export function registerRip(cmd: Reg) {
     proc(c).defaultOriginate = false;
     bump(c);
   });
-  cmd('rip', 'timers basic <num:u:1-4294967295> <num:i:1-4294967295> <num:h:0-4294967295> <num:f:1-4294967295>', () => {}, { approx: true });
-  cmd('rip', 'maximum-paths <num:n:1-32>', () => {}, { approx: true });
+  cmd('rip', 'timers basic <num:u:1-4294967295> <num:i:1-4294967295> <num:h:0-4294967295> <num:f:1-4294967295>', (c, a) => {
+    proc(c).timers = [a.u, a.i, a.h, a.f].map(Number) as [number, number, number, number];
+  });
+  cmd('rip', 'no timers basic', (c) => void delete proc(c).timers);
+  cmd('rip', 'maximum-paths <num:n:1-32>', (c, a) => {
+    proc(c).maxPaths = Number(a.n);
+    bump(c);
+  });
+  cmd('rip', 'no maximum-paths', (c) => {
+    delete proc(c).maxPaths;
+    bump(c);
+  });
+  cmd('rip', 'no version {1|2}', (c) => {
+    proc(c).version = undefined;
+    bump(c);
+  });
+  cmd('rip', 'no default-information', (c) => {
+    proc(c).defaultOriginate = false;
+    bump(c);
+  });
 
   // ---- show
   cmd(EXEC, 'show ip rip database', (c) => {
@@ -105,7 +126,7 @@ export function registerRip(cmd: Reg) {
       }
       L.push(`${e.prefix}/${maskToPrefix(e.mask)}${e.connected ? `    directly connected, ${e.connected}` : ''}`);
       if (e.redist) L.push(`    [${e.metric}] via 0.0.0.0, from ${e.redist} (redistributed)`);
-      for (const v of e.via) L.push(`    [${e.metric}] via ${v.ip}, 00:00:12, ${v.iface}`);
+      for (const v of e.via) L.push(`    [${e.metric}] via ${v.ip}, ${hms(sinceLast(c.topo, c.d, every(c.d), v.ip))}, ${v.iface}`);
     }
     for (const p of r.problems) L.push(`! ${p}`);
     c.out.push(L.join('\n'));
@@ -118,23 +139,24 @@ export function ripProtocolsText(c: { d: CliCtx['d']; topo: CliCtx['topo'] }): s
   if (!p || !r) return '';
   const sendV = p.version ?? 1;
   const recvV = p.version ? String(p.version) : '1 2';
+  const t = p.timers ?? [30, 180, 180, 240];
   const L = [
     'Routing Protocol is "rip"',
     '  Outgoing update filter list for all interfaces is not set',
     '  Incoming update filter list for all interfaces is not set',
-    '  Sending updates every 30 seconds, next due in 12 seconds',
-    '  Invalid after 180 seconds, hold down 180, flushed after 240',
+    `  Sending updates every ${t[0]} seconds, next due in ${t[0] - sinceLast(c.topo, c.d, t[0], c.d.id)} seconds`,
+    `  Invalid after ${t[1]} seconds, hold down ${t[2]}, flushed after ${t[3]}`,
     `  Redistributing: ${['rip', ...(p.redist || []).map((x) => `${x.from}${x.id ? ' ' + x.id : ''}`)].join(', ')}`,
     `  Default version control: send version ${sendV}, receive ${p.version ? `version ${p.version}` : 'any version'}`,
     '    Interface             Send  Recv  Triggered RIP  Key-chain',
   ];
-  for (const i of r.ifaces.filter((x) => !x.passive)) L.push(`    ${pad(i.iface, 22)}${pad(sendV, 6)}${recvV}`);
-  L.push(`  Automatic network summarization is ${r.autoSummary ? 'in effect' : 'not in effect'}`, '  Maximum path: 4', '  Routing for Networks:');
+  for (const i of r.ifaces.filter((x) => !x.passive)) L.push(`    ${pad(i.iface, 22)}${pad(i.sends?.join(' ') ?? sendV, 6)}${i.recv.join(' ') || recvV}`);
+  L.push(`  Automatic network summarization is ${r.autoSummary ? 'in effect' : 'not in effect'}`, `  Maximum path: ${p.maxPaths ?? 4}`, '  Routing for Networks:');
   for (const n of p.networks) L.push(`    ${n}`);
   const pas = r.ifaces.filter((x) => x.passive);
   if (pas.length) L.push('  Passive Interface(s):', ...pas.map((x) => `    ${x.iface}`));
   L.push('  Routing Information Sources:', '    Gateway         Distance      Last Update');
-  for (const s of r.sources) L.push(`    ${pad(s.ip, 16)}${pad(p.distance ?? 120, 14)}00:00:12`);
+  for (const s of r.sources) L.push(`    ${pad(s.ip, 16)}${pad(p.distance ?? 120, 14)}${hms(sinceLast(c.topo, c.d, t[0], s.ip))}`);
   L.push(`  Distance: ${p.distance ? `${p.distance} ` : ''}(default is 120)`, ...r.problems.filter((x) => x.includes('redistribute')).map((x) => `! ${x}`));
   return L.join('\n');
 }

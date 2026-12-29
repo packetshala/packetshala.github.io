@@ -5,6 +5,7 @@ import { CliError } from './session';
 import { pingView, traceView } from '../flow';
 import { ping, traceroute } from '../sim';
 import { dhcpRelease, dhcpRenew, dnsResolve, dnsResolve6 } from '../services';
+import { netTime } from '../time';
 import { isIp, isValidMask, macToWindows, sameSubnet } from '../ip';
 import { fmt6, isIp6, parse6, parseCidr6 } from '../ip6';
 import { dns6Of, getState6, hostNic6 } from '../compute6';
@@ -38,6 +39,12 @@ export function runPc(s: Session, line: string, out: string[]): string | void {
   }
 }
 
+/** a moment of the network time on the clock of this PC, as Windows writes it */
+function winDate(topo: Session['topo'], at: number): string {
+  const t = new Date(Date.now() - (netTime(topo) - at));
+  return `${t.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} ${t.toLocaleTimeString('en-US')}`;
+}
+
 function run(s: Session, line: string, out: string[]): string | void {
   const d = s.d;
   const args = line.split(/\s+/).filter(Boolean);
@@ -60,7 +67,7 @@ function run(s: Session, line: string, out: string[]): string | void {
     for (const i of d.interfaces) {
       out.push('', `${i.kind === 'wireless' ? 'Wireless LAN adapter' : 'Ethernet adapter'} ${i.name}:`, '');
       if (all) {
-        out.push(`   Physical Address. . . . . . . . . : ${macToWindows(i.mac)}`, `   DHCP Enabled. . . . . . . . . . . : ${d.host?.dhcp ? 'Yes' : 'No'}`);
+        out.push(`   Physical Address. . . . . . . . . : ${macToWindows(i.mac)}`, `   DHCP Enabled. . . . . . . . . . . : ${d.host?.dhcp ? 'Yes' : 'No'}`, '   Autoconfiguration Enabled . . . . : Yes');
       }
       if (!i.ip) {
         if (hostNic6(d)?.name === i.name && v6Lines(i.name)) {
@@ -70,12 +77,18 @@ function run(s: Session, line: string, out: string[]): string | void {
         out.push('   Media State . . . . . . . . . . . : Media disconnected / no IP address');
         continue;
       }
-      out.push('   Connection-specific DNS Suffix  . :');
+      const lease = d.host?.dhcp && !d.host.apipa ? d.host.lease : undefined;
+      out.push(`   Connection-specific DNS Suffix  . :${lease?.domain ? ' ' + lease.domain : ''}`);
       if (hostNic6(d)?.name === i.name) v6Lines(i.name);
       if (d.host?.apipa) out.push(`   Autoconfiguration IPv4 Address. . : ${i.ip}`);
       else out.push(`   IPv4 Address. . . . . . . . . . . : ${i.ip}`);
-      out.push(`   Subnet Mask . . . . . . . . . . . : ${i.mask}`, `   Default Gateway . . . . . . . . . : ${d.host?.gateway ?? ''}`);
-      if (all) out.push(`   DNS Servers . . . . . . . . . . . : ${[...(hostNic6(d)?.name === i.name ? dns6Of(s.topo, d) : []), ...(d.host?.dns ? [d.host.dns] : [])].join('\n                                       ')}`);
+      out.push(`   Subnet Mask . . . . . . . . . . . : ${i.mask}`);
+      if (all && lease) out.push(`   Lease Obtained. . . . . . . . . . : ${winDate(s.topo, lease.from)}`, ...(lease.end !== undefined ? [`   Lease Expires . . . . . . . . . . : ${winDate(s.topo, lease.end)}`] : []));
+      out.push(`   Default Gateway . . . . . . . . . : ${d.host?.gateway ?? ''}`);
+      if (all && lease) out.push(`   DHCP Server . . . . . . . . . . . : ${lease.server}`);
+      if (all) out.push(`   DNS Servers . . . . . . . . . . . : ${[...(hostNic6(d)?.name === i.name ? dns6Of(s.topo, d) : []), ...(d.host?.dns ? [d.host.dns, ...(d.host.dnsMore ?? [])] : [])].join('\n                                       ')}`);
+      if (all && lease?.wins) out.push(`   Primary WINS Server . . . . . . . : ${lease.wins[0]}`, ...lease.wins.slice(1).map((w) => `   Secondary WINS Server . . . . . . : ${w}`));
+      if (all) out.push(`   NetBIOS over Tcpip. . . . . . . . : Enabled`);
     }
   };
   if (d.host?.os === 'linux' || d.host?.os === 'macos') return runUnix(s, args, out);

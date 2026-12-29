@@ -1,270 +1,16 @@
-// Application-layer services: DHCP (incl. relay + snooping), DNS, HTTP,
-// TFTP, NTP and Syslog. All use the packet simulator for reachability.
-import type { Device, DnsType, Iface, Packet, SimMsg, SimStep, Topology } from './types';
-import { getState, isUp } from './compute';
-import { findIface, isHostType, shortIfName } from './devices';
-import { inPrefix, intToIp, ipToInt, isIp, networkOf, broadcastOf, sameSubnet } from './ip';
-import { backPath, l2Flood, type L2Endpoint, type L2Hop } from './l2';
+// Application-layer services: DNS, HTTP, TFTP, NTP and Syslog (DHCP: dhcp.ts).
+// All use the packet simulator for reachability.
+import type { Device, DnsType, SimMsg, SimStep, Topology } from './types';
+import { isIp } from './ip';
+import { hostOf } from './devices';
+import { pwOk } from './md5crypt';
 import { appRequest, deviceOwning, type AppResult } from './sim';
-import { newMsg, pduOf, sameWay, showFlood, showPath, step, type SimCtx } from './steps';
 import { appRequest6 } from './sim6';
 import { dns6Of, getState6, globalsOf } from './compute6';
 import { fmt6, isIp6, parse6 } from './ip6';
-import { logMessage, onSyslog, severityOf } from './console';
+import { debugging, debugLine, logMessage, onSyslog, severityOf } from './console';
 import { clockOf, netTime, setClock, stampOf } from './time';
-
-export interface DhcpResult {
-  ok: boolean;
-  message: string;
-  ip?: string;
-  steps: SimStep[];
-}
-
-interface Offer {
-  server: Device;
-  ip: string;
-  mask: string;
-  gateway?: string;
-  dns?: string;
-  domain?: string;
-  tftp?: string;
-  poolName: string;
-  via: string;
-  path: L2Hop[];
-}
-
-function allocate(topo: Topology, server: Device, mac: string, candidates: string[], poolName: string): string | undefined {
-  const existing = server.runtime.leases.find((l) => l.mac === mac && l.pool === poolName);
-  if (existing) return existing.ip;
-  const leased = new Set(server.runtime.leases.map((l) => l.ip));
-  const st = getState(topo);
-  const owned = new Set<string>();
-  for (const d of Object.values(topo.devices))
-    for (const i of d.interfaces) if (i.ip && (isUp(st, d.id, i.name) || isHostType(d.type)) && !(i.mac === mac)) owned.add(i.ip);
-  return candidates.find((c) => !leased.has(c) && !owned.has(c));
-}
-
-function ciscoCandidates(server: Device, network: string, mask: string): string[] {
-  const out: string[] = [];
-  const ex = server.ios!.dhcpExcluded;
-  const start = ipToInt(network) + 1;
-  const end = ipToInt(broadcastOf(network, mask)) - 1;
-  for (let n = start; n <= end && out.length < 1024; n++) {
-    const ip = intToIp(n);
-    if (ex.some((e) => n >= ipToInt(e.start) && n <= ipToInt(e.end))) continue;
-    out.push(ip);
-  }
-  return out;
-}
-
-function offerFrom(topo: Topology, server: Device, giaddrOrIface: string, mac: string, path: L2Hop[], via: string): Offer | { error: string } {
-  // Cisco IOS DHCP server
-  if (server.ios && server.ios.dhcpPools.length) {
-    const pool = server.ios.dhcpPools.find((p) => p.network && p.mask && inPrefix(giaddrOrIface, p.network, p.mask));
-    if (!pool) return { error: `${server.name} has DHCP pools but none matches subnet of ${giaddrOrIface}` };
-    const ip = allocate(topo, server, mac, ciscoCandidates(server, pool.network!, pool.mask!), pool.name);
-    if (!ip) return { error: `${server.name}: DHCP pool ${pool.name} has no free addresses (check excluded-address ranges)` };
-    return { server, ip, mask: pool.mask!, gateway: pool.defaultRouter, dns: pool.dns, domain: pool.domain, tftp: pool.tftp, poolName: pool.name, via, path };
-  }
-  // server-style DHCP service
-  if (server.services?.dhcp.enabled) {
-    const nic = server.interfaces.find((i) => i.ip);
-    const pools = server.services.dhcp.pools;
-    let pool = pools.find((p) => isIp(p.start) && isIp(p.mask) && inPrefix(giaddrOrIface, networkOf(p.start, p.mask), p.mask));
-    if (!pool && nic) pool = pools.find((p) => isIp(p.start) && sameSubnet(p.start, nic.ip!, p.mask));
-    if (!pool) return { error: `${server.name}: no DHCP pool matches subnet of ${giaddrOrIface}` };
-    const cands: string[] = [];
-    for (let i = 0; i < pool.max; i++) cands.push(intToIp(ipToInt(pool.start) + i));
-    const ip = allocate(topo, server, mac, cands, pool.name);
-    if (!ip) return { error: `${server.name}: DHCP pool ${pool.name} is exhausted` };
-    return { server, ip, mask: pool.mask, gateway: pool.gateway && pool.gateway !== '0.0.0.0' ? pool.gateway : undefined, dns: pool.dns && pool.dns !== '0.0.0.0' ? pool.dns : undefined, tftp: pool.tftp || undefined, poolName: pool.name, via, path };
-  }
-  return { error: `${server.name} does not run a DHCP server` };
-}
-
-/** DHCP snooping: offers coming back towards the client must enter snooping switches on trusted ports */
-function snoopingBlocks(topo: Topology, path: L2Hop[]): { reason: string; at: Device } | null {
-  // the offer meets the switch next to the server first
-  for (const h of path.slice().reverse()) {
-    const d = topo.devices[h.device];
-    if (!d?.ios?.dhcpSnooping || h.vlan === undefined || !h.outPort) continue;
-    if (!d.ios.dhcpSnoopingVlans.includes(h.vlan)) continue;
-    const port = findIface(d, h.outPort);
-    if (port && !port.dhcpSnoopTrust) return { at: d, reason: `${d.name}: DHCP snooping dropped the DHCPOFFER received on untrusted port ${shortIfName(h.outPort)} (VLAN ${h.vlan})` };
-  }
-  return null;
-}
-
-export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpResult {
-  const d = topo.devices[devId];
-  const nic = ifName ? findIface(d, ifName) : d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0];
-  const steps: SimStep[] = [];
-  if (!nic) return { ok: false, message: 'No network interface', steps };
-  const st = getState(topo);
-  const ctx: SimCtx = { topo, st, steps, commit: true, arpMiss: false, lastIngress: new Map() };
-  const say = (dev: Device, text: string, status: SimStep['status'] = 'ok') => step(ctx, dev, { kind: 'info', text, status, proto: 'DHCP', l4: 'udp', app: 'DHCP', sport: 68, dport: 67 });
-  const apipa = (why: string): DhcpResult => {
-    if (d.ios) {
-      // a router keeps "no address" - APIPA is a host feature
-      nic.ip = undefined;
-      nic.mask = undefined;
-      delete nic.lease;
-      topo.rev++;
-      say(d, `DHCP failed: ${why}`, 'drop');
-      return { ok: false, message: `DHCP request failed: ${why}`, steps };
-    }
-    if (d.type === 'ipphone') {
-      // a phone shows "Configuring IP" and asks again
-      nic.ip = nic.mask = d.host!.gateway = d.host!.tftp = undefined;
-      topo.rev++;
-      say(d, `DHCP failed: ${why}`, 'drop');
-      return { ok: false, message: `DHCP request failed: ${why}`, steps };
-    }
-    nic.ip = `169.254.${(parseInt(nic.mac.slice(-4, -2), 16) % 254) + 1}.${(parseInt(nic.mac.slice(-2), 16) % 254) + 1}`;
-    nic.mask = '255.255.0.0';
-    if (d.host) {
-      d.host.gateway = undefined;
-      d.host.apipa = true;
-    }
-    topo.rev++;
-    say(d, `DHCP failed: ${why}. Using APIPA address ${nic.ip}`, 'drop');
-    return { ok: false, message: `DHCP request failed: ${why}\nAPIPA is being used: ${nic.ip}`, ip: nic.ip, steps };
-  };
-  if (!isUp(st, d.id, nic.name)) return apipa(`${shortIfName(nic.name)} is not connected / link is down`);
-  // clear old address before discovering
-  nic.ip = undefined;
-  nic.mask = undefined;
-  topo.rev++;
-  const st2 = getState(topo);
-  ctx.st = st2;
-  const fl = l2Flood(topo, st2, d.id, nic.name, { srcMac: nic.mac, kind: 'dhcp', learn: true, enforce: true });
-  const isServer = (ed: Device, ei: Iface) => !!((ed.services?.dhcp.enabled && ei.ip) || (ed.ios && ed.ios.dhcpPools.length && ei.ip && ed.ios.dhcpPools.some((p) => p.network && inPrefix(ei.ip!, p.network, p.mask!))));
-  const isRelay = (ed: Device, ei: Iface) => !!(ed.ios && ei.helpers && ei.helpers.length && ei.ip);
-  const takes = fl.endpoints.filter((e) => [isServer, isRelay].some((is) => is(topo.devices[e.device], findIface(topo.devices[e.device], e.iface)!))).map((e) => e.device);
-  /** DISCOVER and REQUEST: the client has no address yet, so it asks everybody */
-  const ask = (op: 'DISCOVER' | 'REQUEST', text: string, note?: string) => {
-    ctx.msg = newMsg({ proto: 'DHCP', title: `DHCP ${op}`, from: d.name, to: 'everybody', note });
-    const p: Packet = { src: '0.0.0.0', dst: '255.255.255.255', proto: 'udp', sport: 68, dport: 67, ttl: isHostType(d.type) ? 128 : 255, app: 'DHCP' };
-    showFlood(ctx, d, fl, { ...pduOf(p), kind: 'info', op, text, outIface: nic.name, srcIp: p.src, dstIp: p.dst, srcMac: nic.mac, dstMac: 'ffff.ffff.ffff', proto: 'DHCP' }, { takes, word: 'broadcast', ignore: 'they are no DHCP server' });
-  };
-  /** OFFER and ACK: from the server (or the relay agent) on this network to the MAC address of the client */
-  const give = (op: 'OFFER' | 'ACK', e: L2Endpoint, o: Offer, text: string, stopAt?: Device) => {
-    const by = topo.devices[e.device];
-    const bi = findIface(by, e.iface)!;
-    ctx.msg = newMsg({ proto: 'DHCP', title: `DHCP ${op}`, from: by.name, to: d.name, note: o.ip });
-    const p: Packet = { src: bi.ip ?? '', dst: o.ip, proto: 'udp', sport: 67, dport: 68, ttl: 128, app: 'DHCP' };
-    const way = backPath(st2, e.path);
-    showPath(ctx, stopAt ? way.slice(0, way.findIndex((h) => h.device === stopAt.id) + 1) : way, { ...pduOf(p), op, srcIp: p.src, dstIp: p.dst, srcMac: bi.mac, dstMac: nic.mac, proto: 'DHCP' }, { first: { kind: 'info', text } });
-  };
-  /** the offer of a server, or what stops it */
-  const accept = (e: L2Endpoint, o: Offer): boolean => {
-    const block = snoopingBlocks(topo, e.path);
-    const terms = `${o.ip} ${o.mask}, gateway ${o.gateway ?? '-'}, DNS ${o.dns ?? '-'}`;
-    give('OFFER', e, o, `DHCPOFFER from ${o.server.name} (${o.via}, pool ${o.poolName}): ${terms}`, block?.at);
-    if (!block) {
-      step(ctx, d, { kind: 'deliver', l4: 'udp', app: 'DHCP', op: 'OFFER', text: `${d.name} gets the offer of ${o.ip}`, proto: 'DHCP' });
-      return true;
-    }
-    step(ctx, block.at, { kind: 'drop', l4: 'udp', app: 'DHCP', op: 'OFFER', text: `DROPPED: ${block.reason}`, proto: 'DHCP' });
-    errors.push(block.reason);
-    return false;
-  };
-  ask('DISCOVER', `DHCPDISCOVER broadcast from ${nic.mac} (src 0.0.0.0 -> 255.255.255.255): is there a DHCP server?`);
-  const errors: string[] = fl.drops.map((x) => x.reason);
-  let offer: Offer | null = null;
-  let giver: L2Endpoint | null = null;
-  let relayed: { r: AppResult; from: number } | null = null;
-  for (const e of fl.endpoints) {
-    const ed = topo.devices[e.device];
-    const ei = findIface(ed, e.iface)!;
-    // direct server on the segment
-    if (isServer(ed, ei)) {
-      const o = offerFrom(topo, ed, ei.ip!, nic.mac, e.path, 'direct');
-      if ('error' in o) {
-        errors.push(o.error);
-        continue;
-      }
-      if (!accept(e, o)) continue;
-      offer = o;
-      giver = e;
-      break;
-    }
-    // relay agent
-    if (isRelay(ed, ei)) {
-      say(ed, `DHCP relay on ${shortIfName(ei.name)}: forwarding request as unicast to ${ei.helpers!.join(', ')} (giaddr ${ei.ip})`);
-      for (const h of ei.helpers!) {
-        const r = appRequest(topo, ed.id, h, 'udp', 67, 'DHCP', { source: ei.ip });
-        const from = steps.length;
-        steps.push(...r.steps);
-        if (r.ask) r.ask.title = 'DHCP DISCOVER, relayed';
-        if (r.answer) r.answer.title = 'DHCP OFFER to the relay';
-        for (const s of r.steps) if (s.app === 'DHCP') s.op = s.msg === r.answer ? 'OFFER' : 'DISCOVER';
-        if (!r.ok || !r.device) {
-          errors.push(`relay ${ed.name} could not reach DHCP server ${h}: ${r.reason}`);
-          continue;
-        }
-        const o = offerFrom(topo, r.device, ei.ip!, nic.mac, e.path, `relay ${ed.name}`);
-        if ('error' in o) {
-          errors.push(o.error);
-          continue;
-        }
-        if (!accept(e, o)) continue;
-        offer = o;
-        giver = e;
-        relayed = { r, from };
-        break;
-      }
-      if (offer) break;
-    }
-  }
-  if (!offer || !giver) return apipa(errors.length ? errors[0] : 'no DHCP server answered on this network (no server, or no "ip helper-address" on the gateway)');
-  // the second half of DORA takes the same way as the first
-  ask('REQUEST', `DHCPREQUEST broadcast: ${d.name} takes ${offer.ip} (every server hears it, so the others keep their address)`, offer.ip);
-  if (relayed?.r.ask && relayed.r.answer) {
-    const { r, from } = relayed;
-    const k = from + r.steps.findIndex((s) => s.msg === r.answer);
-    const [relay, srv] = [r.ask!.from, r.ask!.to];
-    sameWay(ctx, { msg: r.ask, range: [from, k] }, newMsg({ proto: 'DHCP', title: 'DHCP REQUEST, relayed', from: relay, to: srv }), { op: 'REQUEST' }, `${srv} writes down the lease: ${offer.ip} belongs to ${nic.mac}`);
-    sameWay(ctx, { msg: r.answer, range: [k, from + r.steps.length] }, newMsg({ proto: 'DHCP', title: 'DHCP ACK to the relay', from: srv, to: relay }), { op: 'ACK' }, `${relay} gets the ACK for ${d.name}`);
-  }
-  give('ACK', giver, offer, `DHCPACK: ${offer.ip} ${offer.mask}, gateway ${offer.gateway ?? '-'}, DNS ${offer.dns ?? '-'} (from ${offer.server.name})`);
-  step(ctx, d, { kind: 'deliver', l4: 'udp', app: 'DHCP', op: 'ACK', text: `${d.name} now uses ${offer.ip}`, proto: 'DHCP', srcIp: undefined, dstIp: offer.ip });
-  nic.ip = offer.ip;
-  nic.mask = offer.mask;
-  if (d.host) {
-    d.host.gateway = offer.gateway;
-    d.host.dns = offer.dns;
-    if (d.type === 'ipphone') d.host.tftp = offer.tftp;
-    d.host.apipa = false;
-  } else if (d.ios) {
-    nic.lease = { server: offer.server.interfaces.find((i) => i.ip)?.ip ?? offer.server.name, gateway: offer.gateway, dns: offer.dns, domain: offer.domain };
-  }
-  offer.server.runtime.leases = offer.server.runtime.leases.filter((l) => l.mac !== nic.mac || l.pool !== offer!.poolName);
-  offer.server.runtime.leases.push({ ip: offer.ip, mac: nic.mac, pool: offer.poolName, clientId: d.name });
-  // snooping bindings on every snooping switch on the path
-  for (const h of offer.path) {
-    const sw = topo.devices[h.device];
-    if (sw?.ios?.dhcpSnooping && h.vlan !== undefined && sw.ios.dhcpSnoopingVlans.includes(h.vlan) && h.inPort) {
-      sw.runtime.snoopBindings = sw.runtime.snoopBindings.filter((b) => b.mac !== nic.mac);
-      sw.runtime.snoopBindings.push({ mac: nic.mac, ip: offer.ip, vlan: h.vlan, port: h.inPort });
-    }
-  }
-  topo.rev++;
-  return { ok: true, message: `DHCP request successful.\nIP ${offer.ip}  mask ${offer.mask}  gateway ${offer.gateway ?? '-'}  DNS ${offer.dns ?? '-'}  (from ${offer.server.name})`, ip: offer.ip, steps };
-}
-
-export function dhcpRelease(topo: Topology, devId: string, ifName?: string) {
-  const d = topo.devices[devId];
-  for (const nic of d.interfaces) {
-    if (!nic.ip || (ifName && nic.name !== ifName)) continue;
-    delete nic.lease;
-    for (const s of Object.values(topo.devices)) s.runtime.leases = s.runtime.leases.filter((l) => l.mac !== nic.mac);
-    nic.ip = undefined;
-    nic.mask = undefined;
-  }
-  if (d.host) d.host.gateway = undefined;
-  topo.rev++;
-}
+export { clientIdOf, dhcpRelease, dhcpRenew, type DhcpResult } from './dhcp';
 
 // ---------------------------------------------------------------------------
 export interface DnsResult {
@@ -329,12 +75,13 @@ export interface DnsQuery {
   reason?: string;
   steps: SimStep[];
 }
-/** the DNS server a device uses: its IPv4 setting, else the one it learned with DHCPv6 */
-export function dnsServerOf(topo: Topology, d: Device): string | undefined {
-  if (d.ios) return d.ios.nameServers[0];
-  if (d.host) return d.host.dns || dns6Of(topo, d)[0];
-  return d.wrouter?.dns;
+/** the DNS servers of a device in order: its IPv4 settings, else the ones it learned with DHCPv6 */
+export function dnsServersOf(topo: Topology, d: Device): string[] {
+  if (d.ios) return d.ios.nameServers;
+  if (d.host) return d.host.dns ? [d.host.dns, ...(d.host.dnsMore ?? [])] : dns6Of(topo, d);
+  return d.wrouter?.dns ? [d.wrouter.dns] : [];
 }
+export const dnsServerOf = (topo: Topology, d: Device): string | undefined => dnsServersOf(topo, d)[0];
 /** write into the packet flow what was asked and answered; the server's own question to its forwarder comes before its answer */
 function dnsSteps(r: AppResult, name: string, type: DnsType, answer: string, forwarded: SimStep[] = []): SimStep[] {
   if (r.ask) r.ask.note = `${name} (${type})?`;
@@ -365,13 +112,32 @@ export function dnsQuery(topo: Topology, devId: string, name: string, type: DnsT
 
 export function dnsResolve(topo: Topology, devId: string, name: string, depth = 0): DnsResult {
   if (isIp(name)) return { ok: true, ip: name, steps: [] };
+  const me = topo.devices[devId];
+  const l = dnsServersOf(topo, me);
+  // a router adds its domain ("ip domain-name", "ip domain-list") to a name without one
+  if (me.ios?.domainLookup && !name.includes('.') && !me.ios.hosts[name.toLowerCase()] && l.length) {
+    const doms = me.ios.extraLines.filter((x) => x.startsWith('ip domain-list ')).map((x) => x.slice(15));
+    for (const dom of doms.length ? doms : me.ios.domainName ? [me.ios.domainName] : []) {
+      const r = resolveAt(topo, devId, `${name}.${dom}`, depth, l[0]);
+      if (r.ok) return r;
+    }
+  }
+  // the next server is asked only when the one before does not answer at all
+  let r = resolveAt(topo, devId, name, depth, l[0]);
+  for (const s of l.slice(1)) {
+    if (r.ok || !/timed out/.test(r.reason ?? '')) break;
+    const n = resolveAt(topo, devId, name, depth, s);
+    r = { ...n, steps: [...r.steps, ...n.steps] };
+  }
+  return r;
+}
+function resolveAt(topo: Topology, devId: string, name: string, depth: number, dnsServer: string | undefined): DnsResult {
   const d = topo.devices[devId];
   if (d.ios) {
     const st = d.ios.hosts[name.toLowerCase()];
     if (st) return { ok: true, ip: st, steps: [] };
     if (!d.ios.domainLookup) return { ok: false, reason: `% Unrecognized host or address (ip domain-lookup is disabled)`, steps: [] };
   }
-  const dnsServer = dnsServerOf(topo, d);
   if (!dnsServer) return { ok: false, reason: 'no DNS server configured', steps: [] };
   const r = askDns(topo, devId, dnsServer);
   if (!r.ok || !r.device) return { ok: false, server: dnsServer, reason: `DNS request to ${dnsServer} timed out (${r.reason})`, steps: dnsSteps(r, name, 'A', '') };
@@ -401,9 +167,26 @@ export interface HttpResult {
   reason?: string;
   steps: SimStep[];
   ip?: string;
+  auth?: boolean; // the page asks for a login
+}
+
+/** the page of a router or switch with "ip http server": it asks for the enable password or a local user */
+function devicePage(d: Device, login: { user: string; pw: string } | undefined, page: string): { body: string; auth?: boolean } {
+  const o = d.ios!;
+  const how = o.extraLines.find((x) => x.startsWith('ip http authentication '))?.split(' ')[3] ?? 'enable';
+  const u = login && o.users.find((x) => x.name === login.user);
+  const secret = o.enableSecret ?? o.enablePassword;
+  const ok = how === 'enable' ? !!login && (secret ? pwOk(secret, login.pw) : false) : !!u && u.privilege >= 15 && pwOk(u.password, login!.pw);
+  if (!ok) return { auth: true, body: `<h2>401 Unauthorized</h2><p>${d.name} asks for a login ("ip http authentication ${how}").</p><p>${how === 'enable' ? `Any user name and the enable password${secret ? '' : ' (this device has none yet: "enable secret ...")'}` : 'A local user with privilege 15'}: <code>http://USER:PASSWORD@ADDRESS/</code></p>` };
+  const row = (a: string, b: string) => `<tr><td style="padding:2px 12px 2px 0">${a}</td><td>${b}</td></tr>`;
+  const ports = d.interfaces.map((i) => row(i.name, i.ip ?? 'unassigned')).join('');
+  return { body: `<h2>${hostOf(d)}</h2><p>PacketShala web page of ${d.model} (${page})</p><table>${row('Host name', hostOf(d))}${row('Model', d.model)}${row('MAC address', d.interfaces[0]?.mac ?? '-')}</table><h3>Interfaces</h3><table>${ports}</table><p>Real devices offer more here. In PacketShala the settings are made in the CLI.</p>` };
 }
 
 export function httpGet(topo: Topology, devId: string, url: string): HttpResult {
+  const cred = /^((?:https?:\/\/)?)([^/:@]+):([^/@]*)@/i.exec(url.trim());
+  const login = cred ? { user: decodeURIComponent(cred[2]), pw: decodeURIComponent(cred[3]) } : undefined;
+  if (cred) url = url.trim().replace(cred[0], cred[1]);
   const u = isIp6(url.trim()) ? `[${url.trim()}]` : url.trim();
   const m = /^(https?):\/\/(\[[^\]]+\]|[^/:]+)(?::(\d+))?/i.exec(u) || /^()(\[[^\]]+\]|[^/:]+)(?::(\d+))?/.exec(u);
   if (!m) return { ok: false, reason: 'Invalid URL', steps: [] };
@@ -433,6 +216,7 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
     const h = (r.device.publicHosts || []).find((x) => x.ip === dns.ip);
     return { ok: true, body: `<h1>${h?.name ?? dns.ip}</h1><p>Simulated public website on the Internet. If you can see this page, your DNS, routing and NAT are working.</p>`, steps, ip: dns.ip };
   }
+  if (r.device.ios && !r.device.services && r.device.type !== 'wrouter') return { ok: true, ...devicePage(r.device, login, page), steps, ip: dns.ip };
   return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps, ip: dns.ip };
 }
 
@@ -506,6 +290,10 @@ export function ntpStatus(topo: Topology, devId: string, depth = 0): NtpState {
 export function ntpSync(topo: Topology, d: Device): NtpState | undefined {
   if (!d.ios?.ntpServers.length) return undefined;
   const s = ntpStatus(topo, d.id);
+  if (debugging(d, 'ntp packets')) for (const p of s.peers) {
+    debugLine(topo, d, `NTP message sent to ${p.ip}, from interface 'NULL' (0.0.0.0).`);
+    if (p.ok) debugLine(topo, d, `NTP message received from ${p.ip} on interface 'NULL' (0.0.0.0). stratum ${p.stratum}, refid ${p.ref}`);
+  }
   if (s.synced && s.server && s.time !== undefined) {
     setClock(topo, d, s.time, 'ntp');
     if (d.ios.ntp?.calendar) d.runtime.cal = { v: s.time, at: netTime(topo) };

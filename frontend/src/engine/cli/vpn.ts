@@ -1,4 +1,5 @@
 // CLI for tunnel interfaces (GRE) and IPsec site-to-site VPN.
+import { keep } from './keep';
 import type { CryptoMapEntry, Device, Iface, IosConfig, IsakmpPolicy, Packet, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx } from './ios';
@@ -49,10 +50,6 @@ function registerTunnel(cmd: Reg) {
   tun('no tunnel mode', (i) => void (i.tunMode = undefined));
   tun('tunnel key <num:k:0-4294967295>', (i, a) => void (i.tunKey = Number(a.k)));
   tun('no tunnel key', (i) => void (i.tunKey = undefined));
-  tun('keepalive', (i) => void (i.tunKeepalive = [10, 3]));
-  tun('keepalive <num:s:1-32767>', (i, a) => void (i.tunKeepalive = [Number(a.s), 3]));
-  tun('keepalive <num:s:1-32767> <num:n:1-255>', (i, a) => void (i.tunKeepalive = [Number(a.s), Number(a.n)]));
-  tun('no keepalive', (i) => void (i.tunKeepalive = undefined));
   tun('tunnel protection ipsec profile <word:p>', (i, a, c) => {
     i.tunProtect = str(a, 'p');
     if (!cryptoOf(c.d)?.profiles.some((p) => p.name === i.tunProtect)) return `% PacketShala note: the IPsec profile "${i.tunProtect}" does not exist yet (crypto ipsec profile ${i.tunProtect})`;
@@ -153,8 +150,11 @@ function registerCrypto(cmd: Reg) {
   cmd('config', 'no crypto isakmp key <word:k> address <ip:ip>', delKey, { devs: L3 });
   cmd('config', 'no crypto isakmp key <word:k> address <ip:ip> <ip:mask>', delKey, { devs: L3 });
   cmd('config', 'crypto isakmp enable', () => {}, { devs: L3 });
-  cmd('config', 'crypto isakmp keepalive <num:s:10-3600> [<num:r:2-60>]', () => {}, { devs: L3, approx: true });
-  cmd('config', 'crypto ipsec security-association lifetime {seconds|kilobytes} <num:n:120-4294967295>', () => {}, { devs: L3, approx: true });
+  cmd('config', 'crypto isakmp keepalive <num:s:10-3600> [<num:r:2-60>]', (c, a) => keep(cryptoCfg(c.d), 'crypto isakmp keepalive ', `crypto isakmp keepalive ${a.s}${a.r ? ' ' + a.r : ''}`), { devs: L3, approx: true });
+  cmd('config', 'no crypto isakmp keepalive [<rest:x>]', (c) => keep(cryptoCfg(c.d), 'crypto isakmp keepalive '), { devs: L3 });
+  const life = 'crypto ipsec security-association lifetime';
+  cmd('config', `${life} {seconds|kilobytes}:u <num:n:120-4294967295>`, (c, a) => keep(cryptoCfg(c.d), `${life} ${str(a, 'u')} `, `${life} ${str(a, 'u')} ${a.n}`), { devs: L3, approx: true });
+  cmd('config', `no ${life} {seconds|kilobytes}:u`, (c, a) => keep(cryptoCfg(c.d), `${life} ${str(a, 'u')} `), { devs: L3 });
 
   cmd('config', 'crypto ipsec transform-set <word:n> <rest:transforms>', (c, a) => {
     const t: string[] = [];
@@ -252,7 +252,10 @@ function registerCrypto(cmd: Reg) {
   });
   set('no set pfs', (m) => void (m.pfs = undefined));
   set('description <rest:text>', (m, a) => void (m.desc = str(a, 'text')));
-  cmd('cryptomap,ipsecprof', 'set security-association lifetime {seconds|kilobytes} <num:n:120-4294967295>', () => {}, { approx: true });
+  cmd('cryptomap', 'set security-association lifetime {seconds|kilobytes}:u <num:n:120-4294967295>', (c, a) => {
+    const m = map(c);
+    if (m) keep(m, `set security-association lifetime ${str(a, 'u')} `, `set security-association lifetime ${str(a, 'u')} ${a.n}`);
+  }, { approx: true });
 
   cmd('if,subif', 'crypto map <word:n>', (c, a) => {
     for (const i of ifs(c)) {
@@ -430,6 +433,7 @@ export function cryptoLines(ios: IosConfig): string[] {
     if (p.lifetime) L.push(` lifetime ${p.lifetime}`);
     L.push('!');
   }
+  L.push(...(o.extra ?? []));
   for (const k of o.keys) L.push(`crypto isakmp key ${k.key} address ${k.ip}${k.mask ? ' ' + k.mask : ''}`);
   for (const s of o.sets) L.push(`crypto ipsec transform-set ${s.name} ${s.transforms.join(' ')}`, ...(s.mode ? [` mode ${s.mode}`] : []), '!');
   for (const p of o.profiles) L.push(`crypto ipsec profile ${p.name}`, ...(p.sets.length ? [` set transform-set ${p.sets.join(' ')}`] : []), '!');
@@ -439,6 +443,7 @@ export function cryptoLines(ios: IosConfig): string[] {
     if (m.peer) L.push(` set peer ${m.peer}`);
     if (m.sets?.length) L.push(` set transform-set ${m.sets.join(' ')}`);
     if (m.pfs) L.push(` set pfs ${m.pfs}`);
+    for (const x of m.extra ?? []) L.push(` ${x}`);
     if (m.acl) L.push(` match address ${m.acl}`);
     L.push('!');
   }

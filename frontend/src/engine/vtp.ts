@@ -1,6 +1,7 @@
 // VTP (VLAN Trunking Protocol): switches of one domain that are connected by trunks use the
 // VLAN list with the highest configuration revision. Servers and clients take it over,
 // transparent switches only pass it on.
+import { debugging, debugLine } from './console';
 import type { Device, Iface, Link, Topology } from './types';
 import type { DerivedState } from './compute';
 import { isSwitchType } from './devices';
@@ -69,6 +70,7 @@ export function syncVtp(topo: Topology, st: DerivedState, peerOf: PeerOf) {
         const own = Object.fromEntries(Object.entries(d.ios!.vlans).filter(([v]) => Number(v) >= 1006));
         d.ios!.vlans = { ...JSON.parse(JSON.stringify(announced(top))), ...own };
         d.ios!.vtpRev = rev;
+        if (debugging(d, 'sw-vlan vtp events')) for (const x of [`VTP LOG RUNTIME: Summary packet received, domain = ${d.ios!.vtpDomain}, rev = ${rev}, followers = 1, length 77, trunk Fa0/1`, 'VTP LOG RUNTIME: Summary packet rev ' + rev + ' greater than domain ' + d.ios!.vtpDomain + ' rev', 'VTP LOG RUNTIME: Subset packet received, domain = ' + d.ios!.vtpDomain + ', rev = ' + rev, 'VTP LOG RUNTIME: Transmit vtp summary, domain ' + d.ios!.vtpDomain + ', rev ' + rev]) debugLine(topo, d, x);
       }
     }
   }

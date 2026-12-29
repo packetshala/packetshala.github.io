@@ -2,6 +2,7 @@
 // (transform set, crypto ACL) must fit on both ends. Used by crypto maps on an interface and
 // by "tunnel protection ipsec profile". No real encryption is calculated: the simulation
 // shows what is protected, by which method, and why a VPN does not come up.
+import { debugging, debugLine } from './console';
 import type { CryptoConfig, CryptoMapEntry, Device, Iface, IsakmpPolicy, Packet, Topology } from './types';
 import type { DerivedState } from './compute';
 import { findIface } from './devices';
@@ -138,13 +139,40 @@ export function negotiateTunnel(topo: Topology, st: DerivedState, a: { d: Device
   return { ok: true, peer: b.d, peerIf: b.i, policy: p1.policy, transforms: p2.transforms };
 }
 
+/** "debug crypto isakmp" and "debug crypto ipsec": the VPN is built when the first packet needs it */
+function saDebug(topo: Topology, d: Device, e: { peer: string; local: string; srcNet: string; dstNet: string }, ike: IkeResult, first: boolean) {
+  const who = first ? 'I' : 'R';
+  const p = ike.policy;
+  const say = (what: string, l: string[]) => debugging(d, what) && l.forEach((x) => debugLine(topo, d, x));
+  say('crypto isakmp', [
+    `ISAKMP:(0): Created a peer struct for ${e.peer}, peer port 500`,
+    ...(first ? ['ISAKMP:(0): beginning Main Mode exchange', `ISAKMP:(0): sending packet to ${e.peer} my_port 500 peer_port 500 (I) MM_NO_STATE`] : []),
+    `ISAKMP (0): received packet from ${e.peer} dport 500 sport 500 Global (${who}) MM_NO_STATE`,
+    `ISAKMP:(0):Checking ISAKMP transform 1 against priority ${p?.prio ?? 1} policy`,
+    `ISAKMP:      encryption ${(p?.enc ?? 'des').toUpperCase()}`,
+    `ISAKMP:      hash ${(p?.hash ?? 'sha').toUpperCase()}`,
+    `ISAKMP:      default group ${p?.group ?? 1}`,
+    `ISAKMP:      auth ${p?.auth ?? 'pre-share'}`,
+    'ISAKMP:(0):atts are acceptable. Next payload is 0',
+    'ISAKMP:(1001):SA authentication status:\n        authenticated',
+    `ISAKMP:(1001):SA has been authenticated with ${e.peer}`,
+    'ISAKMP:(1001):Old State = IKE_I_MM5  New State = IKE_P1_COMPLETE',
+    ...(first ? ['ISAKMP:(1001):beginning Quick Mode exchange, M-ID of 1845210113'] : []),
+    'ISAKMP:(1001): Creating IPSec SAs',
+  ]);
+  const t = `protocol= ESP, transform= ${ike.transforms?.join(' ') ?? ''}  (Tunnel)`;
+  const nets = [`  (key eng. msg.) ${first ? 'OUTBOUND' : 'INBOUND'} local= ${e.local}:500, remote= ${e.peer}:500,`, `    local_proxy= ${e.srcNet}/0/0 (type=4),`, `    remote_proxy= ${e.dstNet}/0/0 (type=4),`, `    ${t},`, '    lifedur= 3600s and 4608000kb,'];
+  say('crypto ipsec', [`IPSEC(${first ? 'sa_request' : 'validate_proposal_request'}): ,`, ...nets, 'IPSEC(create_sa): sa created,', `  (sa) sa_dest= ${e.peer}, sa_proto= 50,`, `    sa_trans= ${ike.transforms?.join(' ') ?? ''} , sa_conn_id= 2001`]);
+}
+
 /** count protected packets for "show crypto ipsec sa" */
-export function countSa(d: Device, e: { peer: string; local: string; iface: string; map: string; id: string; srcNet: string; dstNet: string }, dir: 'sent' | 'recv', n: number) {
+export function countSa(d: Device, e: { peer: string; local: string; iface: string; map: string; id: string; srcNet: string; dstNet: string }, dir: 'sent' | 'recv', n: number, dbg?: { topo: Topology; ike: IkeResult }) {
   const list = (d.runtime.sa = d.runtime.sa || []);
   let s = list.find((x) => x.peer === e.peer && x.iface === e.iface && x.id === e.id && x.srcNet === e.srcNet && x.dstNet === e.dstNet);
   if (!s) {
     s = { ...e, sent: 0, recv: 0 };
     list.push(s);
+    if (dbg && d.runtime.dbg) saDebug(dbg.topo, d, e, dbg.ike, dir === 'sent');
   }
   s[dir] += n;
 }

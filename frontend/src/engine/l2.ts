@@ -97,6 +97,9 @@ export function farEnds(topo: Topology, st: Pick<DerivedState, 'byEnd' | 'off'>,
   return out;
 }
 
+/** size of the largest IP packet of an interface */
+export const ifMtu = (i: Iface | undefined) => i?.ipMtu ?? i?.ifMtu ?? (i?.kind === 'tunnel' ? 1476 : 1500);
+
 const macNum = (m: string) => BigInt('0x' + m.replace(/\W/g, ''));
 /** MAC address against an address with a wildcard mask */
 export const macMatch = (m: string, a: string, w: string): boolean => ((macNum(m) ^ macNum(a)) & (0xffffffffffffn ^ macNum(w))) === 0n;

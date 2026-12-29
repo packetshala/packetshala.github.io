@@ -9,7 +9,7 @@ import { syncVtp } from './vtp';
 import type { BgpDev } from './bgp';
 import type { IkeResult } from './ipsec';
 import type { TunnelInfo } from './tunnel';
-import { findIface, isHostType, isL3Iface, isSwitchType } from './devices';
+import { addrsOf, findIface, isHostType, isL3Iface, isSwitchType } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList } from './ip';
 import { carry, farEnds, key, l2Flood, otherEnd } from './l2';
 import type { EigrpDev } from './eigrp';
@@ -78,6 +78,7 @@ export interface Route {
   nh: RouteNH[];
   tag?: number; // tag of an external route
   cand?: boolean; // candidate default ("ip default-network")
+  hidden?: string; // default route made from this candidate network: used, but not a line of its own
   ibgp?: boolean; // learned from an iBGP neighbour
 }
 export interface OspfIf {
@@ -106,6 +107,7 @@ export interface OspfNbr {
   dev: string;
   peerIface: string;
   broken?: boolean; // FULL, but the network type does not fit: no routes over this link
+  stuck?: boolean; // EXSTART: the MTU of the two ends is different
 }
 export interface OspfVlink {
   area: number; // transit area
@@ -468,13 +470,15 @@ export function computeState(topo: Topology): DerivedState {
           // so a missing clock rate does not keep the line protocol down.
           // HDLC / PPP must match and PPP authentication must pass.
           if (line && p && i.kind === 'serial' && p.iface.kind === 'serial') {
-            const sp = serialProtoProblem(d, i, p.dev, p.iface);
+            const sp = serialProtoProblem(topo, d, i, p.dev, p.iface);
             if (sp) {
               proto = false;
               why = sp;
             }
           }
         }
+        // an Ethernet port with "no keepalive" does not test the cable: it is up without one
+        if (i.kind === 'eth' && i.keepaliveSec === 0 && !i.switchport && admin && !err) line = true;
         if (st.off.has(d.id)) {
           line = false;
           if (d.runtime.rom) why = `${d.name} has not started: it waits in ${isSwitchType(d.type) ? 'its boot loader (switch:)' : 'ROMMON'}`;
@@ -679,8 +683,10 @@ export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
       if (!i.ip || !st.up.get(key(d.id, i.name))?.proto) continue;
-      if (seen.has(i.ip) && seen.get(i.ip) !== d.id) st.warnings.push(`Duplicate IP address ${i.ip} (${topo.devices[seen.get(i.ip)!]?.name} and ${d.name})`);
-      seen.set(i.ip, d.id);
+      for (const { ip } of addrsOf(i)) {
+        if (seen.has(ip) && seen.get(ip) !== d.id) st.warnings.push(`Duplicate IP address ${ip} (${topo.devices[seen.get(ip)!]?.name} and ${d.name})`);
+        seen.set(ip, d.id);
+      }
     }
   }
   return st;
@@ -909,8 +915,10 @@ function connectedRoutes(d: Device, st: DerivedState): Route[] {
     if (!i.ip || !i.mask) continue;
     if (!st.up.get(key(d.id, i.name))?.proto) continue;
     if (!isL3Iface(d, i)) continue;
-    out.push({ code: 'C', prefix: networkOf(i.ip, i.mask), mask: i.mask, ad: 0, metric: 0, nh: [{ iface: i.name }] });
-    out.push({ code: 'L', prefix: i.ip, mask: '255.255.255.255', ad: 0, metric: 0, nh: [{ iface: i.name }] });
+    for (const x of addrsOf(i)) {
+      out.push({ code: 'C', prefix: networkOf(x.ip, x.mask), mask: x.mask, ad: 0, metric: 0, nh: [{ iface: i.name }] });
+      out.push({ code: 'L', prefix: x.ip, mask: '255.255.255.255', ad: 0, metric: 0, nh: [{ iface: i.name }] });
+    }
   }
   return out;
 }
@@ -938,6 +946,8 @@ export function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | nul
   for (const s of ios?.staticRoutes || []) {
     let ok = false;
     const nh: RouteNH = {};
+    // "track N": the route is used only while the tracked object is up
+    if (s.track !== undefined && trackIsDown(d, st, { obj: s.track })) continue;
     if (s.iface) {
       ok = s.iface === 'Null0' || !!st.up.get(key(d.id, s.iface))?.proto;
       nh.iface = s.iface;
@@ -948,9 +958,9 @@ export function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | nul
       ok = !!r && !(r.prefix === s.prefix && r.mask === s.mask);
       nh.ip = s.nextHop;
     }
-    if (!ok) continue;
+    if (!ok && !s.permanent) continue; // "permanent" keeps the route in the table
     const isDefault = s.prefix === '0.0.0.0' && s.mask === '0.0.0.0';
-    statics.push({ code: isDefault ? 'S*' : 'S', prefix: networkOf(s.prefix, s.mask), mask: s.mask, ad: s.ad, metric: 0, nh: [nh] });
+    statics.push({ code: isDefault ? 'S*' : 'S', prefix: networkOf(s.prefix, s.mask), mask: s.mask, ad: s.ad, metric: 0, nh: [nh], ...(s.tag !== undefined ? { tag: s.tag } : {}) });
   }
   // "ip address dhcp": the gateway of the lease becomes a default route with distance 254
   for (const i of d.interfaces) {
@@ -978,6 +988,15 @@ export function buildBaseRoutes(d: Device, st: DerivedState, ospf: Route[] | nul
     else {
       const w = { ...winners[0], nh: winners.flatMap((r) => r.nh) };
       out.push(w);
+    }
+  }
+  // "ip default-network N": the way to this network is also the way to all unknown ones
+  if (!out.some((r) => r.mask === '0.0.0.0')) {
+    for (const n of ios?.defaultNetworks ?? []) {
+      const r = out.find((x) => x.prefix === n && x.code !== 'C' && x.code !== 'L');
+      if (!r) continue;
+      r.cand = true;
+      if (!out.some((x) => x.hidden)) out.push({ ...r, prefix: '0.0.0.0', mask: '0.0.0.0', cand: undefined, hidden: n });
     }
   }
   return out;

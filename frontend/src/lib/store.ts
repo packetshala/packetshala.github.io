@@ -7,6 +7,7 @@ import { readPref, savePref } from './prefs';
 import type { OwnLab } from '../engine/ownlab';
 import { createDevice, emptyTopology, findIface, newId } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
+import { announce, watch } from '../engine/events';
 import { Session } from '../engine/cli/session';
 import { isCalm, isPhone } from './usePhone';
 import { api, type LabProg, type TopicProg, type TroubleProg } from './api';
@@ -266,12 +267,14 @@ function autosave(s: SimState) {
 }
 
 const initial = loadWorkspace();
+watch(initial.topo);
 const HISTORY = 60;
 
 /** put an undo/redo snapshot in place without resetting terminals (sessions re-attach in getSession) */
 function restore(t: Topology) {
   const st = useSim.getState();
   for (const id of [...sessions.keys()]) if (!t.devices[id]) sessions.delete(id);
+  watch(t);
   useSim.setState({
     topo: t,
     version: st.version + 1,
@@ -316,6 +319,7 @@ export const useSim = create<SimState>((set, get) => ({
   newModels: { ...DEFAULT_MODEL },
   load: (t, meta = {}) => {
     resetSessions();
+    watch(t);
     set({
       topo: t,
       version: get().version + 1,
@@ -336,7 +340,10 @@ export const useSim = create<SimState>((set, get) => ({
     autosave(get());
   },
   touch: () => {
-    bootPhones(get().topo);
+    const t = get().topo;
+    bootPhones(t);
+    // links, neighbours and spanning tree may have changed: the devices write their messages
+    announce(t);
     set({ version: get().version + 1, dirty: true });
     autosave(get());
   },

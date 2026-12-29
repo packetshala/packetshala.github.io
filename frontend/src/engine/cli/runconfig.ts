@@ -84,7 +84,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.speedSetting && i.speedSetting !== 'auto') L.push(` speed ${i.speedSetting}`);
   if (i.duplexSetting && i.duplexSetting !== 'auto') L.push(` duplex ${i.duplexSetting}`);
   if (i.encap === 'ppp') L.push(' encapsulation ppp');
-  if (i.pppAuth?.length) L.push(` ppp authentication ${i.pppAuth.join(' ')}`);
+  if (i.pppAuth?.length) L.push(` ppp authentication ${i.pppAuth.join(' ')}${i.pppList ? ' ' + i.pppList : ''}`);
   if (i.papSent) L.push(` ppp pap sent-username ${i.papSent.user} password 0 ${i.papSent.password}`);
   if (i.clockRate) L.push(` clock rate ${i.clockRate}`);
   if (i.bandwidthSet) L.push(` bandwidth ${i.bandwidth}`);

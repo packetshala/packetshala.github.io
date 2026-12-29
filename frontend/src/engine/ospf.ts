@@ -11,7 +11,7 @@ import type { ExtRoute } from './redist';
 import { findIface, isL3Iface } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, wildMatch } from './ip';
 import { evalAcl } from './acl';
-import { key, l3Peers } from './l2';
+import { ifMtu, key, l3Peers } from './l2';
 
 const DEF = '0.0.0.0/0.0.0.0';
 const areaOf = (p: OspfProcess, id: number): OspfArea | undefined => p.areas?.find((x) => x.id === id);
@@ -49,7 +49,8 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
     const nets = [...proc.networks].sort((a, b) => ipToInt(a.wildcard) - ipToInt(b.wildcard));
     for (const i of d.interfaces) {
       if (!i.ip || !i.mask || !st.up.get(key(d.id, i.name))?.proto || !isL3Iface(d, i)) continue;
-      const n = nets.find((x) => wildMatch(i.ip!, x.ip, x.wildcard));
+      // "ip ospf 1 area 0" on the interface comes before the network lines
+      const n = i.ospfIf ?? nets.find((x) => wildMatch(i.ip!, x.ip, x.wildcard));
       if (!n) continue;
       const listed = proc.passive.includes(i.name);
       const passive = proc.passiveDefault ? !listed : listed;
@@ -143,9 +144,13 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
           bad('OSPF hellos blocked by an inbound ACL');
           continue;
         }
-        const broken = oi.serial !== pi.serial;
-        if (broken) bad(`network type mismatch (${oi.serial ? 'point-to-point' : 'broadcast'} vs ${pi.serial ? 'point-to-point' : 'broadcast'}): the neighbours reach FULL, but no routes are learned over this link - use the same "ip ospf network" on both ends`);
-        od.nbrs.push({ rid: pod.rid, prio: pi.prio, state: '', ip: pi.ip, iface: oi.iface, dev: c.device, peerIface: c.iface, broken: broken || undefined });
+        // the routers compare their MTU when they exchange the database; "ip ospf mtu-ignore" on the side with the smaller one switches it off
+        const [m1, m2] = [ifMtu(myIf), ifMtu(pIface)];
+        const stuck = m1 !== m2 && !(m1 < m2 ? myIf : pIface).ospfMtuIgnore;
+        if (stuck) bad(`MTU mismatch (${m1} vs ${m2} bytes): the neighbours stay in EXSTART - use the same "ip mtu" on both ends, or "ip ospf mtu-ignore"`);
+        const broken = stuck || oi.serial !== pi.serial;
+        if (broken && !stuck) bad(`network type mismatch (${oi.serial ? 'point-to-point' : 'broadcast'} vs ${pi.serial ? 'point-to-point' : 'broadcast'}): the neighbours reach FULL, but no routes are learned over this link - use the same "ip ospf network" on both ends`);
+        od.nbrs.push({ rid: pod.rid, prio: pi.prio, state: '', ip: pi.ip, iface: oi.iface, dev: c.device, peerIface: c.iface, broken: broken || undefined, stuck: stuck || undefined });
       }
     }
   }
@@ -157,7 +162,7 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
       if (oi.loopback || oi.passive) continue;
       const nb = od.nbrs.filter((n) => n.iface === oi.iface);
       if (oi.serial) {
-        for (const n of nb) n.state = 'FULL/  -';
+        for (const n of nb) n.state = `${n.stuck ? 'EXSTART' : 'FULL'}/  -`;
         continue;
       }
       const parts = [{ rid: od.rid!, prio: oi.prio, ip: oi.ip, self: true }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, ip: n.ip, self: false }))];
@@ -175,7 +180,7 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
       for (const n of nb) {
         const nRole = dr && n.rid === dr.rid ? 'DR' : bdr && n.rid === bdr.rid ? 'BDR' : 'DROTHER';
         const full = !!dr && (oi.role === 'DR' || oi.role === 'BDR' || nRole !== 'DROTHER');
-        n.state = `${full ? 'FULL' : '2WAY'}/${nRole}`;
+        n.state = `${!full ? '2WAY' : n.stuck ? 'EXSTART' : 'FULL'}/${nRole}`;
       }
     }
   }
@@ -232,7 +237,7 @@ function externals(d: Device, list: ExtRoute[], rib: Route[]): { list: ExtRoute[
     discard.push(k);
   }
   if (p.defaultOriginate) {
-    const has = rib.some((r) => r.mask === '0.0.0.0' && !r.code.startsWith('O'));
+    const has = rib.some((r) => r.mask === '0.0.0.0' && !r.hidden && !r.code.startsWith('O'));
     if (has || d.ios!.extraLines.includes('__ospf_default_always')) out = [...out.filter((e) => e.mask !== '0.0.0.0'), { prefix: '0.0.0.0', mask: '0.0.0.0', metric: p.defaultOriginateMetric ?? 1, type: p.defaultOriginateType ?? 2, from: 'static' }];
   }
   return { list: out, discard };
@@ -276,6 +281,9 @@ export function ospfRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ex
       ifArea.set(key(id, oi.iface), oi.area);
       if (oi.loopback && !oi.serial) addNet(oi.area, id, { k: `${oi.ip}/255.255.255.255`, cost: oi.cost });
       else addNet(oi.area, id, { k: `${networkOf(oi.ip, oi.mask)}/${oi.mask}`, cost: oi.cost });
+      // a secondary address is announced when a network line covers it (or OSPF is configured on the interface)
+      const cfgIf = findIface(topo.devices[id], oi.iface);
+      for (const x of cfgIf?.secondary ?? []) if (cfgIf!.ospfIf || proc(id).networks.some((w) => wildMatch(x.ip, w.ip, w.wildcard) && w.area === oi.area)) addNet(oi.area, id, { k: `${networkOf(x.ip, x.mask)}/${x.mask}`, cost: oi.cost });
     }
     for (const n of od.nbrs) {
       const oi = byName.get(n.iface)!;
