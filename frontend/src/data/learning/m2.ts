@@ -363,6 +363,8 @@ Election steps:
 
 Port states (802.1D): blocking -> listening (15 s) -> learning (15 s) -> forwarding. Max age 20 s. Cisco runs **PVST+** (one tree per VLAN).
 
+Try it in the simulator: \`shutdown\` and \`no shutdown\` on a switch port. The light is **amber** for 30 seconds, and \`show spanning-tree\` shows LIS, then LRN, then FWD. **Fast forward** below the canvas skips the wait.
+
 Tools: \`spanning-tree vlan 10 root primary\`, \`spanning-tree portfast\` (edge ports), \`spanning-tree bpduguard enable\` (err-disables a PortFast port that receives a BPDU).`,
       hi: `Switches ke beech redundant links se **Layer 2 loop** banta hai -> **broadcast storm**. **STP** kuch ports **block** karke loop hata deta hai.
 
@@ -370,6 +372,8 @@ Tools: \`spanning-tree vlan 10 root primary\`, \`spanning-tree portfast\` (edge 
 2. Har doosre switch par **root port**: root tak sabse kam cost (1G = 4, 100M = 19).
 3. Har link par ek **designated port**.
 4. Baaki ports **blocking**.
+
+Port ke state: blocking -> listening (15 s) -> learning (15 s) -> forwarding. Simulator mein khud dekho: switch port par \`shutdown\` phir \`no shutdown\` karo. 30 second tak light **amber** rahegi, aur \`show spanning-tree\` mein LIS, phir LRN, phir FWD dikhega. Neeche **Fast forward** dabane se intezaar khatam.
 
 Cisco har VLAN ke liye alag tree chalata hai (**PVST+**). PC wale ports par **PortFast** + **BPDU Guard** lagao.`,
       example: 'Three switches in a triangle, all priority 32769. SW1 has the lowest MAC -> root. SW2 and SW3 choose root ports facing SW1; on the SW2-SW3 link one port becomes alternate (BLK). Shut a link to SW1 and STP unblocks it.',

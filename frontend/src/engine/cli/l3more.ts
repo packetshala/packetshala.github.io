@@ -13,7 +13,8 @@ import { entryText } from '../acl';
 import { aaaOf, parseMethods } from '../aaa';
 import { getState } from '../compute';
 import { findIface, shortIfName } from '../devices';
-import type { EigrpDev, EigrpPath, EigrpTopoEntry } from '../eigrp';
+import { getState6 } from '../compute6';
+import { eigrpHello, type EigrpDev, type EigrpPath, type EigrpTopoEntry } from '../eigrp';
 import { hms, holdLeft, nbrAge } from '../ages';
 import { isIp, maskToPrefix, networkOf } from '../ip';
 import { key } from '../l2';
@@ -114,8 +115,8 @@ function registerEigrpMore(cmd: Reg) {
     });
     show(`traffic ${as}`.trim(), (c, _a, e) => {
       const up = (netTime(c.topo) - (c.d.runtime.boot ?? 0)) / 1000;
-      const sent = e.ifaces.filter((x) => !x.passive).reduce((n, x) => n + Math.floor(up / helloOf(c.d, e.asn, x.iface)) + 1, 0);
-      const got = e.nbrs.reduce((n, x) => n + Math.floor(up / helloOf(c.d, e.asn, x.iface)) + 1, 0);
+      const sent = e.ifaces.filter((x) => !x.passive).reduce((n, x) => n + Math.floor(up / eigrpHello(c.d, e.asn, x.iface)) + 1, 0);
+      const got = e.nbrs.reduce((n, x) => n + Math.floor(up / eigrpHello(c.d, e.asn, x.iface)) + 1, 0);
       const u = e.nbrs.length * 3;
       return [`EIGRP-IPv4 Traffic Statistics for AS(${e.asn})`, `  Hellos sent/received: ${sent}/${got}`, `  Updates sent/received: ${u}/${u}`, '  Queries sent/received: 0/0', '  Replies sent/received: 0/0', `  Acks sent/received: ${u - e.nbrs.length}/${u - e.nbrs.length}`, '  SIA-Queries sent/received: 0/0', '  SIA-Replies sent/received: 0/0', '  Hello Process ID: 101', '  PDM Process ID: 99', '  Socket Queue: 0/10000/1/0 (current/max/highest/drops)', '  Input Queue: 0/2000/1/0 (current/max/highest/drops)'].join('\n');
     });
@@ -148,10 +149,6 @@ function registerEigrpMore(cmd: Reg) {
   });
   set('no eigrp stub [<rest:w>]', (p) => void delete p.stub);
 }
-const helloOf = (d: Device, asn: number, ifn: string) => {
-  const i = findIface(d, ifn);
-  return i?.eigrpHello?.[asn] ?? (i?.kind === 'serial' && i.bandwidth < 1544 && i.encap === undefined && i.bandwidthSet ? 5 : 5);
-};
 /** the hold time a neighbour is given: the one it announces itself */
 const holdOf = (topo: Topology, n: { dev: string; peerIface: string }, asn: number) => {
   const i = findIface(topo.devices[n.dev], n.peerIface);
@@ -275,6 +272,17 @@ function registerRouterForms(cmd: Reg) {
     });
   }, { devs: RT });
   cmd('priv', 'clear ip ospf [<num:p:1-65535>] counters', () => {}, { devs: RT });
+  cmd('priv', 'clear ipv6 ospf [<num:p:1-65535>] process', (c) => {
+    if (!getState6(c.topo).ospf.has(c.d.id)) return;
+    c.s.ask('Reset ALL OSPFv3 processes? [no]: ', false, (v) => {
+      if (/^y/i.test(v.trim())) {
+        delete c.s.d.runtime.ospf6Run;
+        delete c.s.d.runtime.dr6;
+        c.s.topo.rev++;
+      }
+      return '';
+    });
+  }, { devs: RT });
   cmd('priv', 'clear ip eigrp [<num:as:1-65535>] neighbors', (c) => {
     const e = getState(c.topo).eigrp?.get(c.d.id);
     for (const n of e?.nbrs ?? []) {
@@ -324,7 +332,7 @@ export function resetOspf(topo: Topology, d: Device) {
     d.runtime.nbrAt = { ...(d.runtime.nbrAt ?? {}), [`ospf|${n.iface}|${n.rid}`]: now };
     if (od!.rid) p.runtime.nbrAt = { ...(p.runtime.nbrAt ?? {}), [`ospf|${n.peerIface}|${od!.rid}`]: now };
   }
-  delete d.runtime.ospfRid;
+  delete d.runtime.ospfRun;
   delete d.runtime.dr;
   topo.rev++;
   const after = getState(topo).ospf.get(d.id);

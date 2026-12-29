@@ -124,6 +124,8 @@ export function registerIpv6(cmd: Reg) {
   cmd('router6', 'router-id <ip:rid>', (c, a) => {
     proc6(c).routerId = str(a, 'rid');
     bump(c);
+    const run = getState6(c.topo).ospf.get(c.d.id)?.rid;
+    if (run && run !== str(a, 'rid')) c.out.push('% OSPFv3: Reload or use "clear ipv6 ospf process" command, for this to take effect');
   });
   cmd('router6', 'no router-id', (c) => {
     proc6(c).routerId = undefined;

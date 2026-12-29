@@ -2,6 +2,7 @@
 // netstat / route print / getmac ..., and a Linux and a macOS style command line.
 // The host itself is the same simulated PC; only the commands and their output
 // follow the chosen operating system.
+import { isMulticast, manyOut, manyView, pingMany } from '../many';
 import type { Device, DnsType, Iface } from '../types';
 import type { Session } from './session';
 import { dnsView, pingView, traceView } from '../flow';
@@ -47,12 +48,15 @@ export function wifiInfo(s: Session): { iface: Iface; ssid?: string; up: boolean
 // tools shared by all systems
 // ---------------------------------------------------------------------------
 function parsePing(args: string[], unix: boolean) {
-  const o = { host: '', count: 4, size: unix ? 56 : 32, df: false, ttl: undefined as number | undefined, bad: '' };
+  const o = { host: '', count: 4, size: unix ? 56 : 32, df: false, ttl: undefined as number | undefined, bad: '', ever: false, bcast: false };
   for (let k = 1; k < args.length; k++) {
     const a = args[k].toLowerCase();
     const n = () => Number(args[++k]);
-    if (unix ? a === '-c' : a === '-n') o.count = Math.min(100, n() || 4);
-    else if (!unix && a === '-t') o.count = 10;
+    if (unix ? a === '-c' : a === '-n') {
+      o.count = Math.min(100, n() || 4);
+      o.ever = false;
+    } else if (!unix && a === '-t') Object.assign(o, { count: 10, ever: true });
+    else if (unix && a === '-b') o.bcast = true;
     else if (unix ? a === '-s' : a === '-l') o.size = Math.min(65500, n() || o.size);
     else if (!unix && a === '-f') o.df = true;
     else if (unix && a === '-m' && /^do$/i.test(args[k + 1] ?? '')) (o.df = true), k++;
@@ -491,6 +495,16 @@ function unixPing(s: Session, o: ReturnType<typeof parsePing>, out: string[]) {
   const d = s.d;
   const r0 = isIp(o.host) ? { ok: true, ip: o.host, reason: '' } : dnsResolve(s.topo, d.id, o.host);
   if (!r0.ok) return void out.push(isMac(d) ? `ping: cannot resolve ${o.host}: Unknown host` : `ping: ${o.host}: Name or service not known`, `! PacketShala hint: ${r0.reason}`);
+  if (manyOut(s.topo, d, r0.ip!).length) {
+    if (!o.bcast && !isMulticast(r0.ip!) && !isMac(d)) return void out.push('ping: Do you want to ping broadcast? Then -b. If not, check your local firewall rules');
+    const m = pingMany(s.topo, d.id, r0.ip!, { count: o.count });
+    out.push(`PING ${o.host} (${r0.ip}) ${o.size}(${o.size + 28}) bytes of data.`);
+    for (let k = 0; k < o.count; k++) m.replies.forEach((x, j) => out.push(`${o.size + 8} bytes from ${x.ip}: icmp_seq=${k + 1} ttl=${x.ttl} time=0.${40 + ((k + j) % 9)} ms${j ? ' (DUP!)' : ''}`));
+    out.push('', `--- ${o.host} ping statistics ---`, `${o.count} packets transmitted, ${m.replies.length ? o.count : 0} received${m.replies.length > 1 ? `, +${(m.replies.length - 1) * o.count} duplicates` : ''}, ${m.replies.length ? 0 : 100}% packet loss`);
+    if (m.reason) out.push(`! PacketShala hint: ${m.reason}`);
+    s.lastSim = manyView(d, r0.ip!, m);
+    return;
+  }
   const r = ping(s.topo, d.id, r0.ip!, o.count, { size: o.size + 28, df: o.df });
   out.push(`PING ${o.host} (${r0.ip}) ${o.size}(${o.size + 28}) bytes of data.`);
   r.results.forEach((x, k) => {

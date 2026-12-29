@@ -7,6 +7,8 @@ import type { DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
 import { wildMatch } from './ip';
 import { logMessage } from './console';
+import { netTime } from './time';
+import { portTimers, secondsLeft } from './stptime';
 
 export interface L2Hop {
   device: string;
@@ -151,8 +153,16 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     if (!opts.learn || d.type === 'wrouter') return;
     const rt = d.runtime.mac;
     const e = rt.find((m) => m.mac === opts.srcMac && m.vlan === vlan);
-    if (e) e.port = port;
-    else rt.push({ vlan, mac: opts.srcMac, port });
+    if (e) Object.assign(e, { port, t: netTime(topo) });
+    else rt.push({ vlan, mac: opts.srcMac, port, t: netTime(topo) });
+  };
+
+  /** the port listens or learns: it will forward soon */
+  const waiting = (d: Device, port: string, vlan: number): string | undefined => {
+    const m = portTimers(topo)?.get(`${d.id}|${port}|${vlan}`);
+    if (!m?.wait) return undefined;
+    const s = secondsLeft(topo, m);
+    return `${d.name} ${shortIfName(port)} does not forward yet: spanning tree is ${m.s === 'LRN' ? 'learning' : m.s === 'LIS' ? 'listening' : 'discarding'} (amber light), ${s} second${s === 1 ? '' : 's'} to go${d.ios?.stpMode === 'rapid-pvst' || port.startsWith('Port') ? '' : '. Wait, use "Fast forward", or set "spanning-tree portfast" on ports of PCs'}`;
   };
 
   const bridge = (dev: string, vlan: number, inPort: string | null, inLinkId: string | null, path: L2Hop[]) => {
@@ -180,7 +190,11 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         if (l && portUp(st, dev, port)) drops.push({ device: dev, reason: `${d.name}: ${shortIfName(inPort!)} and ${shortIfName(port)} are protected ports ("switchport protected"), so no frame passes between them`, wave: path.length - 1 });
         continue;
       }
-      if (st.blocked.has(`${dev}|${port}|${vlan}`)) continue;
+      if (st.blocked.has(`${dev}|${port}|${vlan}`)) {
+        const w = waiting(d, port, vlan);
+        if (w && portUp(st, dev, st.channels.get(key(dev, port))?.bundled[0] ?? port)) drops.push({ device: dev, reason: w, wave: path.length - 1 });
+        continue;
+      }
       // tagged voice frames on an access port are only for phones (a PC would not understand them)
       if (tag !== null && st.oper.get(key(dev, port))?.mode === 'access') {
         const l = linksAt(st, dev, port)[0];
@@ -242,7 +256,9 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         return;
       }
       if (st.blocked.has(`${d.id}|${logical}|${vlan}`)) {
-        drop(`${d.name} ${shortIfName(port)} is in STP blocking state for VLAN ${vlan}`);
+        const w = waiting(d, logical, vlan);
+        if (w && portTimers(topo)?.get(`${d.id}|${logical}|${vlan}`)?.s === 'LRN') learn(d, vlan, logical);
+        drop(w ?? `${d.name} ${shortIfName(port)} is in STP blocking state for VLAN ${vlan}`);
         return;
       }
       // port security
@@ -394,18 +410,22 @@ function portSecurityOk(topo: Topology, d: Device, ifc: Iface, opts: FloodOpts):
   const ps = ifc.portSecurity;
   if (!ps || !ps.enabled) return true;
   const mac = opts.srcMac;
-  if (ps.macs.includes(mac) || ps.learned.includes(mac)) return true;
+  if (ps.macs.includes(mac) || ps.learned.includes(mac)) {
+    if (opts.enforce && ps.aging?.type === 'inactivity') (ps.at = ps.at ?? {})[mac] = netTime(topo);
+    return true;
+  }
   if (ps.macs.length + ps.learned.length < ps.max) {
     if (opts.enforce) {
       if (ps.sticky) ps.macs.push(mac);
       else ps.learned.push(mac);
+      (ps.at = ps.at ?? {})[mac] = netTime(topo);
     }
     return true;
   }
   if (opts.enforce) {
     ps.violations++;
     if (ps.violation === 'shutdown') {
-      ifc.errDisabled = true;
+      Object.assign(ifc, { errDisabled: true, errWhy: 'psecure-violation', errAt: netTime(topo) });
       topo.rev++;
       logMessage(topo, d, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${ifc.name}.`);
       logMessage(topo, d, `%PM-4-ERR_DISABLE: psecure-violation error detected on ${shortIfName(ifc.name)}, putting ${shortIfName(ifc.name)} in err-disable state`);
@@ -445,7 +465,7 @@ export function learnAlongPath(topo: Topology, st: DerivedState, path: L2Hop[], 
     if (!d || !(d.type === 'switch' || d.type === 'l3switch') || !h.outPort || h.vlan === undefined) continue;
     const logical = st.bundle.get(key(d.id, h.outPort)) || h.outPort;
     const e = d.runtime.mac.find((m) => m.mac === mac && m.vlan === h.vlan);
-    if (e) e.port = logical;
-    else d.runtime.mac.push({ vlan: h.vlan, mac, port: logical });
+    if (e) Object.assign(e, { port: logical, t: netTime(topo) });
+    else d.runtime.mac.push({ vlan: h.vlan, mac, port: logical, t: netTime(topo) });
   }
 }

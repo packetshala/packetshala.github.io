@@ -509,12 +509,23 @@ export function showAccessLists(d: Device, name?: string): string {
   return L.join('\n');
 }
 
+/** one dynamic rule in "show ip nat statistics" */
+function natMapping(d: Device, x: { acl: string; iface?: string; pool?: string }, n: number): string[] {
+  const dyn = d.runtime.nat.filter((e) => !e.static);
+  const p = x.pool ? d.ios!.nat.pools[x.pool] : undefined;
+  if (!p) return [`[Id: ${n}] access-list ${x.acl} ${x.iface ? `interface ${x.iface}` : `pool ${x.pool}`} refcount ${dyn.length}`];
+  const [a, b] = [ipToInt(p.start), ipToInt(p.end)];
+  const used = new Set(dyn.map((e) => e.insideGlobal.split(':')[0]).filter((ip) => ipToInt(ip) >= a && ipToInt(ip) <= b));
+  const all = b - a + 1;
+  return [`[Id: ${n}] access-list ${x.acl} pool ${x.pool} refcount ${dyn.length}`, ` pool ${x.pool}: netmask ${p.mask ?? '255.255.255.0'}`, `        start ${p.start} end ${p.end}`, `        type generic, total addresses ${all}, allocated ${used.size} (${Math.round((used.size / all) * 100)}%), misses 0`];
+}
+
 export function showNat(d: Device, stats: boolean): string {
   const rt = d.runtime.nat;
   if (stats) {
     const inside = d.interfaces.filter((i) => i.nat === 'inside').map((i) => i.name);
     const outside = d.interfaces.filter((i) => i.nat === 'outside').map((i) => i.name);
-    return [`Total translations: ${rt.length} (${rt.filter((e) => e.static).length} static, ${rt.filter((e) => !e.static).length} dynamic, ${rt.filter((e) => !e.static).length} extended)`, `Outside Interfaces: ${outside.join(', ')}`, `Inside Interfaces: ${inside.join(', ')}`, `Hits: ${rt.length * 5}  Misses: 0`].join('\n');
+    return [`Total translations: ${rt.length} (${rt.filter((e) => e.static).length} static, ${rt.filter((e) => !e.static).length} dynamic, ${rt.filter((e) => !e.static).length} extended)`, `Outside Interfaces: ${outside.join(', ')}`, `Inside Interfaces: ${inside.join(', ')}`, `Hits: ${d.runtime.natStat?.hits ?? 0}  Misses: ${d.runtime.natStat?.miss ?? 0}`, `Expired translations: ${d.runtime.natStat?.expired ?? 0}`, 'Dynamic mappings:', ...(d.ios?.nat.dynamics.length ? ['-- Inside Source', ...d.ios.nat.dynamics.flatMap((x, k) => natMapping(d, x, k + 1))] : [])].join('\n');
   }
   const L = [`${pad('Pro', 5)}${pad('Inside global', 22)}${pad('Inside local', 22)}${pad('Outside local', 22)}Outside global`];
   for (const s of d.ios?.nat.statics || []) {

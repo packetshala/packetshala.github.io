@@ -78,6 +78,18 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     flushPreamble();
     force((n) => n + 1);
   }, [version, session]);
+  // "ping -t" writes a line every second
+  const running = !!session.active.job;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => {
+      const text = session.poll();
+      if (!text) return;
+      push(text);
+      force((n) => n + 1);
+    }, 500);
+    return () => clearInterval(t);
+  }, [running, session]);
   // a starting device prints its text piece by piece
   const booting = !!session.booting;
   useEffect(() => {
@@ -169,7 +181,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     } else if (k === 'end') {
       if (!session.isPc) run('end', '^Z');
     } else {
-      push(session.prompt() + value + '^C');
+      if (!session.active.job) push(session.prompt() + value + '^C');
       setValue('');
       const text = session.interrupt();
       if (text) push(text);
@@ -205,6 +217,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
       more(e.key === ' ' ? 'page' : e.key === 'Enter' ? 'line' : 'stop');
       return;
     }
+    if (session.active.job && !(e.ctrlKey && e.key.toLowerCase() === 'c')) return; // only Ctrl+C ends it
     if (e.key === 'Enter') {
       e.preventDefault();
       run(value, secret ? '' : value);

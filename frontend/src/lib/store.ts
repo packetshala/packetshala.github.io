@@ -5,9 +5,11 @@ import type { CableType, Device, DeviceType, Link, Topology, Shape } from '../en
 import { addressOf, canTest, runTest, type FlowTest, type SimView, type TestType } from '../engine/flow';
 import { readPref, savePref } from './prefs';
 import type { OwnLab } from '../engine/ownlab';
-import { createDevice, emptyTopology, findIface, newId } from '../engine/devices';
+import { createDevice, emptyTopology, findIface, isIosDevice, newId } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
 import { announce, watch } from '../engine/events';
+import { powerCycleAll, tick } from '../engine/live';
+import { saveStartup } from '../engine/cli/ios';
 import { Session } from '../engine/cli/session';
 import { isCalm, isPhone } from './usePhone';
 import { api, type LabProg, type TopicProg, type TroubleProg } from './api';
@@ -184,6 +186,13 @@ interface SimState {
   clean: boolean;
   showIps: boolean;
   showPorts: boolean;
+  /** real waiting times: amber lights for 30 seconds ... */
+  waits: boolean;
+  setWaits: (on: boolean) => void;
+  /** something has changed by itself (the time runs): draw it, but the project is not "changed" */
+  pulse: () => void;
+  forward: (ms: number) => void;
+  powerCycle: (save: boolean) => void;
   cable: CableType | 'auto';
   pendingConnect: { a: string; b: string; sticky?: boolean } | null;
   /** palette tool: click the canvas to place this device (sticky = Ctrl+click, keeps placing) */
@@ -266,15 +275,24 @@ function autosave(s: SimState) {
   }, 500);
 }
 
+/** from now on the time of this network runs; it starts with all ports and elections settled */
+function begin(t: Topology) {
+  t.live = true;
+  t.quick = !readPref('live.waits', true);
+  for (const d of Object.values(t.devices)) delete d.runtime.startsAt;
+  t.rev++;
+  watch(t);
+}
+
 const initial = loadWorkspace();
-watch(initial.topo);
+begin(initial.topo);
 const HISTORY = 60;
 
 /** put an undo/redo snapshot in place without resetting terminals (sessions re-attach in getSession) */
 function restore(t: Topology) {
   const st = useSim.getState();
   for (const id of [...sessions.keys()]) if (!t.devices[id]) sessions.delete(id);
-  watch(t);
+  begin(t);
   useSim.setState({
     topo: t,
     version: st.version + 1,
@@ -310,6 +328,7 @@ export const useSim = create<SimState>((set, get) => ({
   clean: false,
   showIps: true,
   showPorts: true,
+  waits: readPref('live.waits', true),
   cable: 'auto',
   pendingConnect: null,
   placing: null,
@@ -319,7 +338,7 @@ export const useSim = create<SimState>((set, get) => ({
   newModels: { ...DEFAULT_MODEL },
   load: (t, meta = {}) => {
     resetSessions();
-    watch(t);
+    begin(t);
     set({
       topo: t,
       version: get().version + 1,
@@ -346,6 +365,31 @@ export const useSim = create<SimState>((set, get) => ({
     announce(t);
     set({ version: get().version + 1, dirty: true });
     autosave(get());
+  },
+  pulse: () => {
+    bootPhones(get().topo);
+    announce(get().topo);
+    set({ version: get().version + 1 });
+    autosave(get());
+  },
+  forward: (ms) => {
+    tick(get().topo, ms);
+    get().pulse();
+  },
+  powerCycle: (save) => {
+    const t = get().topo;
+    if (save) for (const d of Object.values(t.devices)) if (d.ios && isIosDevice(d)) saveStartup(d);
+    powerCycleAll(t);
+    get().touch();
+  },
+  setWaits: (on) => {
+    savePref('live.waits', on);
+    const t = get().topo;
+    t.quick = !on;
+    if (!on) for (const d of Object.values(t.devices)) delete d.runtime.startsAt;
+    t.rev++;
+    set({ waits: on });
+    get().pulse();
   },
   mutate: (fn) => {
     fn(get().topo);
@@ -586,3 +630,18 @@ export const useSim = create<SimState>((set, get) => ({
   // one tool at a time: placing a device or a cable ends "click two devices"
   set: (p) => set(p.placing || p.pendingConnect ? { pduPick: null, ...p } : p),
 }));
+
+// ---------------------------------------------------------------------------
+// the clock of the network
+// ---------------------------------------------------------------------------
+let beat = Date.now();
+/** once a second; when the window was in the background, the lost time is made up (two minutes at most) */
+function heartbeat() {
+  const now = Date.now();
+  const sec = Math.floor((now - beat) / 1000);
+  if (sec < 1) return;
+  beat = sec > 120 ? now : beat + sec * 1000;
+  const s = useSim.getState();
+  if (Object.keys(s.topo.devices).length && tick(s.topo, Math.min(sec, 120) * 1000)) s.pulse();
+}
+setInterval(heartbeat, 1000);

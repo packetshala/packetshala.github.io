@@ -175,7 +175,7 @@ function registerIfShow(cmd: Reg) {
   cmd(EXEC, 'show interfaces status err-disabled', (c) => {
     const st = getState(c.topo);
     const L = ['Port      Name               Status       Reason               Err-disabled Vlans'];
-    for (const i of c.d.interfaces) if (st.up.get(key(c.d.id, i.name))?.err) L.push(`${pad(shortIfName(i.name), 10)}${pad((i.description ?? '').slice(0, 18), 19)}${pad('err-disabled', 13)}${i.errDisabled ? 'psecure-violation' : 'bpduguard'}`);
+    for (const i of c.d.interfaces) if (st.up.get(key(c.d.id, i.name))?.err) L.push(`${pad(shortIfName(i.name), 10)}${pad((i.description ?? '').slice(0, 18), 19)}${pad('err-disabled', 13)}${i.errWhy ?? (i.errDisabled ? 'psecure-violation' : 'bpduguard')}`);
     c.out.push(L.length > 1 ? L.join('\n') : '');
   }, { devs: SW });
   cmd(EXEC, 'show interfaces summary', (c) => {

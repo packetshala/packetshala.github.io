@@ -123,6 +123,8 @@ export const COMMAND_REF = [
   c('Switching', 'vlan database', 'priv', 'The old way to create VLANs, still in Packet Tracer.', 'vlan database', 'vlan database\nvlan 30 name OLD\nexit', ['vlan']),
   c('Switching', 'show dtp interface', 'priv', 'How a port negotiates trunking.', 'show dtp interface <if>', 'show dtp interface fa0/1', ['switchport mode']),
   c('Switching', 'show vlan id', 'priv', 'One VLAN with its ports.', 'show vlan {id <n>|name <name>|summary}', 'show vlan id 1', ['show vlan brief']),
+  c('Switching', 'errdisable recovery cause', 'config', 'A port that closed itself (BPDU guard, port security ...) opens again after the interval.', 'errdisable recovery cause {all|bpduguard|psecure-violation|...}', 'errdisable recovery cause bpduguard\nerrdisable recovery interval 60', ['show errdisable recovery']),
+  c('Switching', 'show errdisable recovery', 'priv', 'Which causes recover by themselves, and how many seconds a closed port still waits.', 'show errdisable recovery', 'show errdisable recovery', ['errdisable recovery cause']),
   // ---------------- STP & EtherChannel
   c('STP & EtherChannel', 'spanning-tree vlan root', 'config', 'Make this switch the root (primary) or backup root (secondary) for VLANs.', 'spanning-tree vlan <list> root {primary|secondary}', 'spanning-tree vlan 1 root primary', ['show spanning-tree']),
   c('STP & EtherChannel', 'spanning-tree vlan priority', 'config', 'Set the bridge priority (multiple of 4096) - lower wins.', 'spanning-tree vlan <list> priority <0-61440>', 'spanning-tree vlan 1 priority 4096', ['show spanning-tree']),
@@ -288,6 +290,7 @@ export const COMMAND_REF = [
   c('IPv6', 'ipv6 nd managed-config-flag', 'if', 'M flag: clients get their address from DHCPv6.', 'ipv6 nd managed-config-flag', 'ipv6 nd managed-config-flag', ['ipv6 nd other-config-flag']),
   c('IPv6', 'ipv6 nd other-config-flag', 'if', 'O flag: address with SLAAC, DNS and domain name from DHCPv6.', 'ipv6 nd other-config-flag', 'ipv6 nd other-config-flag', ['ipv6 nd managed-config-flag']),
   c('IPv6', 'show ipv6 dhcp binding', 'priv', 'Which client has which address (stateful only).', 'show ipv6 dhcp binding', 'show ipv6 dhcp binding', ['ipv6 dhcp pool']),
+  c('IPv6', 'clear ipv6 ospf process', 'priv', 'Start OSPFv3 again: a new router ID or priority becomes active.', 'clear ipv6 ospf [<pid>] process', 'clear ipv6 ospf process', ['ipv6 router ospf']),
   // ---------------- IP services
   c('IP Services', 'ip dhcp pool', 'config', 'Create a DHCP pool on the router.', 'ip dhcp pool <name>', 'ip dhcp pool LAN', ['network (DHCP)', 'default-router', 'show ip dhcp binding'], 'R1(dhcp-config)#'),
   c('IP Services', 'network (DHCP)', 'dhcp', 'Subnet the pool hands out.', 'network <network> <mask>', 'network 192.168.1.0 255.255.255.0', ['ip dhcp pool']),
@@ -316,6 +319,7 @@ export const COMMAND_REF = [
   c('NAT', 'ip nat inside source list ... overload', 'config', 'PAT: translate all hosts permitted by an ACL to one interface IP.', 'ip nat inside source list <acl> interface <if> overload', 'ip nat inside source list 1 interface g0/1 overload', ['access-list', 'show ip nat translations']),
   c('NAT', 'ip nat pool', 'config', 'Pool of public addresses for dynamic NAT.', 'ip nat pool <name> <start> <end> netmask <mask>', 'ip nat pool PUB 203.0.113.10 203.0.113.20 netmask 255.255.255.0', ['ip nat inside source list']),
   c('NAT', 'show ip nat translations', 'priv', 'Current NAT/PAT translation table.', 'show ip nat translations', 'show ip nat translations', ['clear ip nat translation *'], 'Pro Inside global        Inside local          Outside local      Outside global\nicmp 203.0.113.2:1024  192.168.1.10:1        8.8.8.8:1          8.8.8.8:1'),
+  c('NAT', 'ip nat translation timeout', 'config', 'How long a translation lives without traffic. Defaults: ping 60 s, UDP 300 s, DNS 60 s, finished TCP 60 s, others 24 hours.', 'ip nat translation {timeout|tcp-timeout|udp-timeout|icmp-timeout|dns-timeout|finrst-timeout} {<seconds>|never}', 'ip nat translation icmp-timeout 120', ['show ip nat translations']),
   c('NAT', 'clear ip nat translation *', 'priv', 'Remove dynamic NAT translations.', 'clear ip nat translation *', 'clear ip nat translation *', ['show ip nat translations']),
   c('NAT', 'ip nat inside source static tcp', 'config', 'Port forwarding: publish one port of an inside server. First inside address and port, then outside address and port.', 'ip nat inside source static {tcp|udp} <inside-ip> <port> {<outside-ip>|interface <if>} <port>', 'ip nat inside source static tcp 192.168.1.30 80 interface g0/0 8080', ['show ip nat translations']),
   // ---------------- Security
@@ -407,6 +411,7 @@ export const COMMAND_REF = [
   c('Verification', 'terminal monitor', 'priv', 'Show messages and debug output in a Telnet or SSH session.', 'terminal monitor', 'terminal monitor', ['logging synchronous']),
   c('Verification', 'show users', 'priv', 'Who is logged in on which line.', 'show users', 'show users', ['show sessions']),
   c('Verification', 'show cdp entry', 'priv', 'Everything CDP knows about one neighbour.', 'show cdp entry {*|<name>}', 'show cdp entry *', ['show cdp neighbors']),
+  c('Verification', 'ping 255.255.255.255', 'priv', 'Everybody in the connected networks answers. Also the broadcast address of one network, or a group such as 224.0.0.5 (OSPF routers).', 'ping {255.255.255.255|<broadcast>|<multicast>}', 'ping 255.255.255.255', ['ping']),
   // ---------------- Management
   c('Management', 'ssh -l', 'priv', 'Open an SSH session to another device.', 'ssh -l <user> <ip>', 'ssh -l admin 192.168.1.1', ['crypto key generate rsa']),
   c('Management', 'telnet', 'priv', 'Open an (insecure) Telnet session. With a port number it tests if a TCP service answers, for example 80 or 25.', 'telnet <ip> [port]', 'telnet 192.168.1.1', ['ssh -l']),

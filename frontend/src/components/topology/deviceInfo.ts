@@ -10,8 +10,8 @@ import { isHostType, isIosDevice, shortIfName, template, isMobile } from '../../
 import { phoneRegs } from '../../engine/telephony';
 import type { Device, Iface, Topology } from '../../engine/types';
 
-export type EndState = 'up' | 'down' | 'blocked' | 'err';
-export type LinkText = 'Up' | 'Down' | 'Admin down' | 'Blocked' | 'Err-disabled';
+export type EndState = 'up' | 'down' | 'blocked' | 'wait' | 'err';
+export type LinkText = 'Up' | 'Down' | 'Admin down' | 'Blocked' | 'Listening' | 'Err-disabled';
 
 export interface PortRow {
   port: string; // full name, as Packet Tracer shows it
@@ -45,9 +45,16 @@ export function endState(st: DerivedState, dev: string, iface: string): EndState
   if (!s.proto) return 'down';
   const po = st.bundle.get(key(dev, iface));
   const port = po || iface;
-  for (const b of st.blocked) if (b.startsWith(`${dev}|${port}|`)) return 'blocked';
   for (const b of st.inconsistent) if (b.startsWith(`${dev}|${port}|`)) return 'blocked';
-  return 'up';
+  let r: EndState = 'up';
+  for (const b of st.blocked)
+    if (b.startsWith(`${dev}|${port}|`)) {
+      // blocked for good, or on the way to forwarding (listening, learning)
+      const p = st.stp.get(Number(b.slice(b.lastIndexOf('|') + 1)))?.bridges.get(dev)?.ports.find((x) => x.port === port);
+      if (!p || p.role === 'Altn' || p.role === 'Back' || p.inconsistent) return 'blocked';
+      r = 'wait';
+    }
+  return r;
 }
 
 export function maskBits(m: string) {
@@ -77,6 +84,7 @@ function linkOf(st: DerivedState, d: Device, i: Iface): LinkText {
   const s = endState(st, d.id, i.name);
   if (s === 'err') return 'Err-disabled';
   if (s === 'blocked') return 'Blocked';
+  if (s === 'wait') return 'Listening';
   return s === 'up' ? 'Up' : 'Down';
 }
 

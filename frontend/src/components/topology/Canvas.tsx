@@ -299,7 +299,7 @@ const CABLE_STYLE: Record<CableType, { color: string; dash?: string; width: numb
 };
 export const CABLES = CABLE_STYLE;
 
-const DOT: Record<EndState, string> = { up: '#2fbf55', down: '#ef5350', blocked: '#e0a030', err: '#ef5350' };
+const DOT: Record<EndState, string> = { up: '#2fbf55', down: '#ef5350', blocked: '#e0a030', wait: '#e0a030', err: '#ef5350' };
 
 /** slab test: where a ray from c along u is inside the box, as [tEnter, tExit], or null */
 function rayBox(c: { x: number; y: number }, u: { x: number; y: number }, x0: number, y0: number, x1: number, y1: number): [number, number] | null {
@@ -453,10 +453,10 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
       )}
       {data.link.cable !== 'wireless' && (
         <>
-          <circle cx={pa.x} cy={pa.y} r={4} fill={DOT[data.aState]} stroke="var(--c-bg)" strokeWidth={1.5}>
+          <circle cx={pa.x} cy={pa.y} r={4} fill={DOT[data.aState]} stroke="var(--c-bg)" strokeWidth={1.5} className={data.aState === 'wait' ? 'nl-blink' : undefined} data-state={data.aState}>
             <title>{endTitle(data.aState)}</title>
           </circle>
-          <circle cx={pb.x} cy={pb.y} r={4} fill={DOT[data.bState]} stroke="var(--c-bg)" strokeWidth={1.5}>
+          <circle cx={pb.x} cy={pb.y} r={4} fill={DOT[data.bState]} stroke="var(--c-bg)" strokeWidth={1.5} className={data.bState === 'wait' ? 'nl-blink' : undefined} data-state={data.bState}>
             <title>{endTitle(data.bState)}</title>
           </circle>
         </>
@@ -533,7 +533,7 @@ function WarnDot({ x, y, text }: { x: number; y: number; text: string }) {
 }
 
 function endTitle(s: EndState) {
-  return s === 'up' ? 'up/up (forwarding)' : s === 'blocked' ? 'STP blocking / inconsistent (amber)' : s === 'err' ? 'err-disabled' : 'down (shutdown, no cable partner up, or protocol down)';
+  return s === 'up' ? 'up/up (forwarding)' : s === 'wait' ? 'spanning tree is listening or learning: this port forwards in a moment (amber)' : s === 'blocked' ? 'STP blocking / inconsistent (amber)' : s === 'err' ? 'err-disabled' : 'down (shutdown, no cable partner up, or protocol down)';
 }
 
 function PortLabel({

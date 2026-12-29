@@ -2,9 +2,9 @@
 // servers, relay agents, reserved addresses, conflicts, leases, DHCP snooping.
 import type { Device, DhcpPool, Iface, Packet, SimStep, Topology } from './types';
 import { getState, isUp } from './compute';
-import { addrsOf, findIface, hasIp, isHostType, shortIfName } from './devices';
+import { addrsOf, findIface, hasIp, hostOf, isHostType, shortIfName } from './devices';
 import { broadcastOf, inPrefix, intToIp, ipToInt, isIp, networkOf, sameSubnet } from './ip';
-import { backPath, l2Flood, type L2Endpoint, type L2Hop } from './l2';
+import { backPath, key, l2Flood, type L2Endpoint, type L2Hop } from './l2';
 import { appRequest, type AppResult } from './sim';
 import { newMsg, pduOf, sameWay, showFlood, showPath, step, type SimCtx } from './steps';
 import { debugging, debugLine, logMessage } from './console';
@@ -134,9 +134,15 @@ function snoopingBlocks(topo: Topology, path: L2Hop[]): { reason: string; at: De
   return null;
 }
 
+const serves = (p: DhcpPool, ip: string) => (p.network ? inPrefix(ip, p.network, p.mask!) : !!p.host && inPrefix(ip, networkOf(p.host.ip, p.host.mask), p.host.mask));
+const isServer = (ed: Device, ei: Iface) => !!((ed.services?.dhcp.enabled && ei.ip) || (ed.ios && !ed.ios.noDhcpService && ei.ip && ed.ios.dhcpPools.some((p) => serves(p, ei.ip!))));
+const isRelay = (ed: Device, ei: Iface) => !!(ed.ios && !ed.ios.noDhcpService && !ed.ios.noForwardUdp?.includes(67) && ei.helpers && ei.helpers.length && ei.ip);
+/** the network card a host uses for DHCP */
+const clientNic = (topo: Topology, d: Device): Iface | undefined => (d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0]);
+
 export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpResult {
   const d = topo.devices[devId];
-  const nic = ifName ? findIface(d, ifName) : d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0];
+  const nic = ifName ? findIface(d, ifName) : clientNic(topo, d);
   const steps: SimStep[] = [];
   if (!nic) return { ok: false, message: 'No network interface', steps };
   const st = getState(topo);
@@ -177,9 +183,6 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   const st2 = getState(topo);
   ctx.st = st2;
   const fl = l2Flood(topo, st2, d.id, nic.name, { srcMac: nic.mac, kind: 'dhcp', learn: true, enforce: true });
-  const serves = (p: DhcpPool, ip: string) => (p.network ? inPrefix(ip, p.network, p.mask!) : !!p.host && inPrefix(ip, networkOf(p.host.ip, p.host.mask), p.host.mask));
-  const isServer = (ed: Device, ei: Iface) => !!((ed.services?.dhcp.enabled && ei.ip) || (ed.ios && !ed.ios.noDhcpService && ei.ip && ed.ios.dhcpPools.some((p) => serves(p, ei.ip!))));
-  const isRelay = (ed: Device, ei: Iface) => !!(ed.ios && !ed.ios.noDhcpService && !ed.ios.noForwardUdp?.includes(67) && ei.helpers && ei.helpers.length && ei.ip);
   const takes = fl.endpoints.filter((e) => [isServer, isRelay].some((is) => is(topo.devices[e.device], findIface(topo.devices[e.device], e.iface)!))).map((e) => e.device);
   /** DISCOVER and REQUEST: the client has no address yet, so it asks everybody */
   const ask = (op: 'DISCOVER' | 'REQUEST', text: string, note?: string) => {
@@ -333,4 +336,83 @@ export function dhcpRelease(topo: Topology, devId: string, ifName?: string) {
     delete d.host.dnsMore;
   }
   topo.rev++;
+}
+
+/** ask for an address; returns a hint when it failed, undefined when the interface is down */
+export function dhcpClientRequest(topo: Topology, d: Device, i: Iface): string | undefined {
+  const st = getState(topo).up.get(key(d.id, i.name));
+  if (!st?.line) return undefined;
+  const r = dhcpRenew(topo, d.id, i.name);
+  if (!r.ok) return `! PacketShala hint: ${shortIfName(i.name)} got no address from DHCP: ${r.message.replace(/^DHCP request failed: /, '')}`;
+  logMessage(topo, d, `%DHCP-6-ADDRESS_ASSIGN: Interface ${i.name} assigned DHCP address ${i.ip}, mask ${i.mask}, hostname ${hostOf(d)}`);
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// clients while the time runs
+// ---------------------------------------------------------------------------
+interface Try {
+  at: number; // network time of the next question
+  n: number; // questions without an answer
+  link: string; // cable that was connected the last time
+  again?: boolean; // the cable was plugged in again: is the address still right?
+  renew?: number; // half of the lease is over
+}
+const tries = new WeakMap<Topology, Map<string, Try>>();
+/** seconds between the questions of a client that gets no answer; after that every five minutes, like Windows */
+const PAUSE = [4, 8, 16, 32];
+
+/**
+ * Clients ask by themselves: after the link has come up, while they have no address, and to
+ * renew a lease when half of it is over. At most two clients ask in one step, so a big
+ * network stays fast. true = an address has changed
+ */
+export function dhcpTick(topo: Topology): boolean {
+  const now = netTime(topo);
+  let st = getState(topo);
+  let all = tries.get(topo);
+  if (!all) tries.set(topo, (all = new Map()));
+  let work = 2;
+  let hit = false;
+  const devs = Object.values(topo.devices);
+  const anyone = devs.some((d) => d.services?.dhcp.enabled || !!d.ios?.dhcpPools.length);
+  for (const d of devs) {
+    const nics = d.ios ? d.interfaces.filter((i) => i.dhcpClient && !i.shutdown) : d.host?.dhcp && d.type !== 'ipphone' ? [clientNic(topo, d)] : [];
+    for (const nic of nics) {
+      if (!nic) continue;
+      const k = `${d.id}|${nic.name}`;
+      const link = isUp(st, d.id, nic.name) ? (st.byEnd.get(k) ?? []).map((l) => l.id).join() || 'up' : '';
+      let t = all.get(k);
+      if (!t) all.set(k, (t = { at: now + 1000, n: 0, link }));
+      else if (t.link !== link) Object.assign(t, { link, at: now + 1000, n: 0, again: !!nic.ip });
+      if (!link) continue;
+      const has = !!nic.ip && !d.host?.apipa;
+      const lease = d.ios ? nic.lease : d.host?.lease;
+      if (has && !t.again) {
+        if (lease?.end === undefined) continue;
+        t.renew ??= lease.end - ((d.host?.lease ? lease.end - d.host.lease.from : (nic.lease?.secs ?? 86400) * 1000) / 2);
+        if (now < t.renew) continue;
+        const left = lease.end - now;
+        if (left > 0 && (work < 1 || !appRequest(topo, d.id, lease.server, 'udp', 67, 'DHCP', { commit: false }).ok)) {
+          t.renew = now + Math.max(60000, left / 2);
+          continue;
+        }
+      } else {
+        if (now < t.at) continue;
+        const near = anyone && l2Flood(topo, st, d.id, nic.name, { srcMac: nic.mac, kind: 'dhcp' }).endpoints.some((e) => [isServer, isRelay].some((is) => is(topo.devices[e.device], findIface(topo.devices[e.device], e.iface)!)));
+        if (!near || work < 1) {
+          t.at = now + (near ? 1000 : (PAUSE[t.n] ?? 300) * 1000);
+          if (!near) t.n++;
+          if (t.n > PAUSE.length) t.again = false;
+          continue;
+        }
+      }
+      work--;
+      const ok = d.ios ? dhcpClientRequest(topo, d, nic) === '' : dhcpRenew(topo, d.id).ok;
+      Object.assign(t, { again: false, renew: undefined, n: ok ? 0 : t.n + 1, at: now + (PAUSE[t.n] ?? 300) * 1000 });
+      st = getState(topo);
+      hit = true;
+    }
+  }
+  return hit;
 }

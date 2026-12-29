@@ -9,6 +9,7 @@ import { netTime, setClock } from './time';
 import { restoreStartup } from './cli/ios';
 import { openStore, putFile } from './cli/files';
 import { cloneTopology } from './scenario';
+import { stpForget } from './stptime';
 import { isIp, isValidMask } from './ip';
 
 export interface Boot {
@@ -45,6 +46,8 @@ function chooseImage(d: Device): { file?: FileEntry; notes: string[] } {
   return { file: f, notes };
 }
 
+/** network time from the start of a device until its ports work */
+const START_MS = 8000;
 const HASH = '#'.repeat(58);
 
 /** start the device. how: what "show version" says about the reason */
@@ -52,8 +55,13 @@ export function bootDevice(topo: Topology, d: Device, how: 'power-on' | 'reload'
   const rt = d.runtime;
   Object.assign(rt, { arp: [], mac: [], nat: [], nd: [], sa: [], dbg: undefined, ctr: undefined, conflicts: undefined, dhcpStat: undefined, aaa: undefined });
   if (d.ios?.dhcpPools.length) rt.leases = []; // the bindings are only in memory
+  for (const k of ['ospfRun', 'ospf6Run', 'dr', 'dr6', 'fhrp', 'routeAt', 'nbrAt', 'tcn', 'aclLog', 'lock', 'natStat', 'names', 'reloadAt', 'startsAt'] as const) delete rt[k];
+  for (const i of d.interfaces) if (i.errDisabled) Object.assign(i, { errDisabled: false, errWhy: undefined, errAt: undefined });
   rt.boot = netTime(topo);
   rt.why = how;
+  stpForget(topo, d.id);
+  // the ports are dead for a moment: the neighbours see it
+  if (topo.live && !topo.quick) rt.startsAt = netTime(topo) + START_MS;
   if (rt.cal) setClock(topo, d, rt.cal.v + (netTime(topo) - rt.cal.at), 'calendar');
   else delete rt.clock;
   const sw = isSwitchType(d.type);

@@ -5,7 +5,7 @@ import { emptyTopology, createDevice } from '../../engine/devices';
 
 const ERR = /^% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)/;
 const switchCats = ['Switching', 'STP & EtherChannel'];
-const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session|arp access-list|^permit ip mac|mac address-table|dtp|vlan database|vlan id|ip source binding|port-channel/;
+const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session|arp access-list|^permit ip mac|mac address-table|dtp|vlan database|vlan id|ip source binding|port-channel|errdisable/;
 
 it('every reference example runs in PacketShala', () => {
   const bad: string[] = [];

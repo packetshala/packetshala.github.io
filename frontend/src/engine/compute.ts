@@ -16,6 +16,9 @@ import type { EigrpDev } from './eigrp';
 import type { RipDev } from './rip';
 import { serialProtoProblem } from './ppp';
 import { linkPhy, unpowered, type LinkPhy, type PhyPort } from './phy';
+import { stpClock, topologyChange } from './stptime';
+import { canWait, markStarted } from './elect';
+import { netTime } from './time';
 
 export interface IfStatus {
   admin: boolean;
@@ -189,6 +192,7 @@ export interface HsrpInfo {
   activeIp?: string;
   standbyIp?: string;
   vmac: string;
+  silent?: number; // the active router does not answer any more: at this network time the next one takes over
 }
 
 const cache = new WeakMap<Topology, DerivedState>();
@@ -337,7 +341,17 @@ export function fhrpMac(proto: 'hsrp' | 'vrrp', group: number, version: 1 | 2): 
   return version === 2 ? `0000.0c9f.f${group.toString(16).padStart(3, '0')}` : `0000.0c07.ac${group.toString(16).padStart(2, '0')}`;
 }
 
+type FhrpMem = NonNullable<Device['runtime']['fhrp']>;
+/** the router with this address says goodbye (interface shut down, group or address removed), it is not just silent */
+function saysGoodbye(topo: Topology, ip: string, proto: 'hsrp' | 'vrrp', group: number): boolean {
+  for (const d of Object.values(topo.devices))
+    for (const i of d.interfaces) if (i.ip === ip) return !!i.shutdown || !(proto === 'hsrp' ? i.standby : i.vrrp)?.some((g) => g.group === group && g.ip);
+  return true;
+}
+
 function electFhrp(topo: Topology, st: DerivedState) {
+  const memory = new Map<string, FhrpMem>();
+  const now = netTime(topo);
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
       if (!(i.standby?.length || i.vrrp?.length) || !i.ip || !st.up.get(key(d.id, i.name))?.proto) continue;
@@ -348,39 +362,67 @@ function electFhrp(topo: Topology, st: DerivedState) {
           if (!g.ip) continue;
           // a VRRP router that owns the virtual address always has priority 255
           const own = (ip: string, x: FhrpGroup) => proto === 'vrrp' && ip === x.ip;
-          const me = { dev: d.id, ip: i.ip, base: own(i.ip, g) ? 255 : g.priority, prio: own(i.ip, g) ? 255 : fhrpPriority(d, st, g), pre: g.preempt };
+          const remembers = (x: Device, ifn: string) => x.runtime.fhrp?.[`${ifn}|${proto}|${g.group}`];
+          const me = { dev: d.id, ip: i.ip, base: own(i.ip, g) ? 255 : g.priority, prio: own(i.ip, g) ? 255 : fhrpPriority(d, st, g), pre: g.preempt, mem: remembers(d, i.name) };
           const members = [me];
           for (const e of fl.endpoints) {
             const pd = topo.devices[e.device];
             const pi = findIface(pd, e.iface);
             const pg = (proto === 'hsrp' ? pi?.standby : pi?.vrrp)?.find((x) => x.group === g.group && x.ip === g.ip);
             if (!pi?.ip || !pg || (pg.auth ?? '') !== (g.auth ?? '') || (proto === 'hsrp' && (pi.standbyVersion ?? 1) !== (i.standbyVersion ?? 1))) continue;
-            members.push({ dev: pd.id, ip: pi.ip, base: own(pi.ip, pg) ? 255 : pg.priority, prio: own(pi.ip, pg) ? 255 : fhrpPriority(pd, st, pg), pre: pg.preempt });
+            members.push({ dev: pd.id, ip: pi.ip, base: own(pi.ip, pg) ? 255 : pg.priority, prio: own(pi.ip, pg) ? 255 : fhrpPriority(pd, st, pg), pre: pg.preempt, mem: remembers(pd, pi.name) });
           }
           const by = (f: 'prio' | 'base') => [...members].sort((a, b) => b[f] - a[f] || ipToInt(b.ip) - ipToInt(a.ip));
           // The router with the best configured priority became active first. When tracking lowers
           // its priority, another router takes over only if that router may preempt.
           const best = by('prio')[0];
           const first = by('base')[0];
-          const active = best !== first && !best.pre ? first : best;
+          let active: typeof me | undefined = best !== first && !best.pre ? first : best;
+          // The active router stays active until it fails or a better one with "preempt" comes.
+          const cur = by('prio').find((m) => m.mem?.s === 'Active');
+          let silent: { ip: string; until: number } | undefined;
+          if (cur) active = best !== cur && best.pre ? best : cur;
+          else {
+            const lost = members.find((m) => m.mem?.act)?.mem;
+            if (lost) {
+              // the others wait for the hold time before the standby router takes over
+              const until = lost.until ?? now + (proto === 'hsrp' ? (g.timers?.[1] ?? 10) : 3 * (g.timers?.[0] ?? 1) + (256 - me.prio) / 256) * 1000;
+              const next = members.find((m) => m.mem?.s === 'Standby') ?? best;
+              if (canWait(topo) && now < until && !saysGoodbye(topo, lost.act!, proto, g.group)) {
+                silent = { ip: lost.act!, until };
+                active = undefined;
+              } else active = best !== next && best.pre ? best : next;
+            }
+          }
           const rest = by('prio').filter((m) => m !== active);
+          const standby = silent ? members.find((m) => m.mem?.s === 'Standby') : rest[0];
+          const state = me === active ? 'Active' : me === standby ? 'Standby' : 'Listen';
           list.push({
             group: g.group,
             vip: g.ip,
             priority: me.prio,
-            state: me === active ? 'Active' : me === rest[0] ? 'Standby' : 'Listen',
-            activeIp: active.ip,
-            standbyIp: rest[0]?.ip,
+            state,
+            activeIp: active?.ip ?? silent?.ip,
+            standbyIp: standby?.ip,
             vmac: fhrpMac(proto, g.group, i.standbyVersion ?? 1),
             proto,
             base: me.base,
-            activePrio: active.prio,
-            standbyPrio: rest[0]?.prio,
+            activePrio: active?.prio,
+            standbyPrio: standby?.prio,
+            ...(silent ? { silent: silent.until } : {}),
           });
+          if (!memory.has(d.id)) memory.set(d.id, {});
+          memory.get(d.id)![`${i.name}|${proto}|${g.group}`] = { s: state, act: active?.ip ?? silent?.ip, ...(silent ? { until: silent.until } : {}) };
         }
       }
       st.hsrp.set(key(d.id, i.name), list);
     }
+  }
+  if (!topo.live) return;
+  for (const d of Object.values(topo.devices)) {
+    const m = memory.get(d.id);
+    if (m) d.runtime.fhrp = m;
+    else delete d.runtime.fhrp;
   }
 }
 
@@ -481,7 +523,8 @@ export function computeState(topo: Topology): DerivedState {
         if (i.kind === 'eth' && i.keepaliveSec === 0 && !i.switchport && admin && !err) line = true;
         if (st.off.has(d.id)) {
           line = false;
-          if (d.runtime.rom) why = `${d.name} has not started: it waits in ${isSwitchType(d.type) ? 'its boot loader (switch:)' : 'ROMMON'}`;
+          if (d.runtime.startsAt !== undefined && !d.runtime.rom) why = `${d.name} is starting: its ports come up in ${Math.max(1, Math.ceil((d.runtime.startsAt - netTime(topo)) / 1000))} seconds`;
+          else if (d.runtime.rom) why = `${d.name} has not started: it waits in ${isSwitchType(d.type) ? 'its boot loader (switch:)' : 'ROMMON'}`;
           else if (!d.hw?.off) why = `${d.name} has no power: it waits for PoE from the switch port`;
         }
         st.up.set(key(d.id, i.name), { admin, line, proto: line && proto, err: err ? 'err-disabled' : undefined, why });
@@ -650,12 +693,13 @@ export function computeState(topo: Topology): DerivedState {
           const s = st.up.get(key(d.id, p));
           if (!s?.line) continue;
           if (carry(st, d.id, p, v) === undefined) continue;
-          if (st.blocked.has(`${d.id}|${p}|${v}`) && false) continue;
+          if (st.blocked.has(`${d.id}|${p}|${v}`)) continue; // at least one port must forward
           proto = true;
           break;
         }
       }
-      st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: proto, proto });
+      // an SVI is "up" when its VLAN exists; its line protocol needs a forwarding port
+      st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: !i.shutdown && !!st.vlansActive.get(d.id)?.has(v), proto });
     }
     // routed port-channels
     for (const i of d.interfaces) {
@@ -689,6 +733,7 @@ export function computeState(topo: Topology): DerivedState {
       }
     }
   }
+  markStarted(topo);
   return st;
 }
 
@@ -706,7 +751,8 @@ export function bpduguardOn(d: Device, i: Iface): boolean {
 
 function computeStp(topo: Topology, st: DerivedState) {
   const bridges = Object.values(topo.devices).filter((d) => isSwitchType(d.type));
-  if (!bridges.length) return;
+  const clock = stpClock(topo);
+  if (!bridges.length) return void clock?.end();
   const allVlans = new Set<number>();
   for (const b of bridges) for (const v of st.vlansActive.get(b.id) || []) allVlans.add(v);
   const baseMac = (d: Device) => d.interfaces.find((i) => i.kind === 'vlan')?.mac || d.interfaces[0].mac;
@@ -892,9 +938,17 @@ function computeStp(topo: Topology, st: DerivedState) {
           continue;
         }
         const role: StpPortInfo['role'] = rootPort.get(b.id) === p ? 'Root' : !lost.length ? 'Desg' : lost.every((e) => e.y === b.id) ? 'Back' : 'Altn';
-        const state: StpPortInfo['state'] = role === 'Altn' || role === 'Back' ? 'BLK' : 'FWD';
-        if (state === 'BLK') st.blocked.add(`${b.id}|${p}|${v}`);
-        ports.push({ port: p, role, state, cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge: portfastOn(b, ifc, st.oper.get(key(b.id, p))?.mode === 'trunk') && !mine.length });
+        const fwd = role !== 'Altn' && role !== 'Back';
+        const edge = portfastOn(b, ifc, st.oper.get(key(b.id, p))?.mode === 'trunk') && !mine.length;
+        let state: StpPortInfo['state'] = fwd ? 'FWD' : 'BLK';
+        if (clock) {
+          // two rapid switches on one cable agree at once; "uplinkfast" lets the next root port forward at once
+          const rapid = b.ios?.stpMode === 'rapid-pvst' && mine.every((e) => topo.devices[e.y].ios?.stpMode === 'rapid-pvst');
+          const now = (rapid && mine.length === 1) || (role === 'Root' && !!b.ios?.extraLines.includes('spanning-tree uplinkfast'));
+          state = clock.state(`${b.id}|${p}|${v}`, fwd, { edge, now, rapid, delay: (topo.devices[rootOf.get(b.id) ?? b.id].ios?.stpTimers?.[v]?.fwd ?? 15) * 1000 });
+        }
+        if (state !== 'FWD') st.blocked.add(`${b.id}|${p}|${v}`);
+        ports.push({ port: p, role, state, cost: costOf(b, p, v), prio: prioOf(b, p, v), num: portNum(b, p), edge });
       }
       // inconsistent ports (shown as blocked)
       for (const p of st.l2Ports.get(b.id) || []) {
@@ -906,6 +960,7 @@ function computeStp(topo: Topology, st: DerivedState) {
     }
     st.stp.set(v, vlanInfo);
   }
+  for (const k of clock?.end() ?? []) topologyChange(topo, st, k);
 }
 
 // ---------------------------------------------------------------------------

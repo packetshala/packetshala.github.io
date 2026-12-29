@@ -1,5 +1,6 @@
 // Packet flow: runs a test and turns its steps into what the panel and the canvas show
 // (messages, cables, what changed in the headers). No React in here.
+import { manyOut, manyView, pingMany } from './many';
 import type { Device, SimMsg, SimStep, SimWire, Topology } from './types';
 import { getState, isUp } from './compute';
 import { getState6, globalsOf } from './compute6';
@@ -103,6 +104,7 @@ export function runTest(topo: Topology, t: FlowTest): SimView {
     before = r.steps;
     ip = r.ip ?? six!;
   }
+  if (t.type === 'ping' && isIp(ip) && manyOut(topo, d, ip).length) return { ...manyView(d, ip, pingMany(topo, d.id, ip)), test };
   if (t.type === 'ping') return { ...pingView(d, isIp6(ip) ? ping6(topo, d.id, ip, 4) : ping(topo, d.id, ip, 4), { name: plain, before }), test };
   if (t.type === 'trace') return { ...traceView(d, ip, isIp6(ip) ? traceroute6(topo, d.id, ip) : traceroute(topo, d.id, ip), before), test };
   const port = t.type === 'ssh' ? 22 : 23;

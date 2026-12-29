@@ -6,7 +6,7 @@ import type { CliCtx } from './ios';
 import type { Reg } from './routing';
 import { isModified, restoreStartup, saveStartup } from './ios';
 import { askAll, plain7, storeLine } from './ccna2';
-import { duplexWarning } from './ccna2';
+import { duplexWarning } from '../events';
 import { flashText } from './files';
 import { loginQuietLeft, startAgain, vtyList, type Session } from './session';
 import { editLine, lineOf, vtyMax } from './lines';
@@ -186,10 +186,17 @@ function registerStart(cmd: Reg) {
     const m = /^(?:(\d+):)?(\d+)$/.exec(str(a, 't'));
     if (!m) return void c.out.push(INVALID);
     const min = Number(m[1] ?? 0) * 60 + Number(m[2]);
-    c.s.ask(`Reload scheduled in ${min} minute${min === 1 ? '' : 's'} by ${c.s.vty ? 'vty' + c.s.vtyNo : 'console'}\nReload reason: ${a.r ?? 'Reload Command'}\nProceed with reload? [confirm]`, false, (x) => {
+    const plan = () => c.s.ask(`Reload scheduled in ${min} minute${min === 1 ? '' : 's'} by ${c.s.vty ? 'vty' + c.s.vtyNo : 'console'}\nReload reason: ${a.r ?? 'Reload Command'}\nProceed with reload? [confirm]`, false, (x) => {
       if (no(x)) return '';
       c.s.d.runtime.reloadAt = netTime(c.s.topo) + min * 60000;
       return c.s.topo.live ? '' : '! PacketShala: the time of this network stands still';
+    });
+    if (!isModified(c.d)) return void plan();
+    c.s.ask('System configuration has been modified. Save? [yes/no]: ', false, (x) => {
+      const y = /^y/i.test(x.trim());
+      if (y) saveStartup(c.s.d);
+      plan();
+      return y ? 'Building configuration...\n[OK]' : '';
     });
   });
   cmd('priv', 'reload cancel', (c) => {

@@ -3,7 +3,7 @@
 import type { Device, Iface, NatEntry, Packet, SimMsg, SimStep, Topology } from './types';
 import { getState, l3Ifaces, lpm, deviceRoutes, type DerivedState } from './compute';
 import { addrNear, addrsOf, findIface, hasIp, isHostType, shortIfName } from './devices';
-import { inPrefix, ipToInt, intToIp, isIp, isPrivate, networkOf, sameSubnet } from './ip';
+import { broadcastOf, inPrefix, ipToInt, intToIp, isIp, isPrivate, maskToPrefix, networkOf, sameSubnet } from './ip';
 import { evalAcl } from './acl';
 import { backPath, ifMtu, key, l2Flood, learnAlongPath, type L2Hop } from './l2';
 import { entryText } from './acl';
@@ -119,7 +119,12 @@ function routeLookup(ctx: SimCtx, d: Device, dst: string): Egress | { error: str
   }
   const routes = st.routes.get(d.id) || [];
   const r = lpm(routes, dst);
-  if (!r) return { error: `${d.name}: no route to ${dst} in the routing table (and no default route)`, icmp: true };
+  if (!r) {
+    // OSPF routers that have just started wait before they elect a designated router
+    const w = Object.values(d.runtime.dr ?? {}).find((x) => x.wait !== undefined && x.wait > netTime(ctx.topo))?.wait;
+    const soon = w && st.ospf.get(d.id)?.nbrs.length ? `. OSPF still waits for the election of the designated router: ${Math.ceil((w - netTime(ctx.topo)) / 1000)} seconds to go` : '';
+    return { error: `${d.name}: no route to ${dst} in the routing table (and no default route)${soon}`, icmp: true };
+  }
   if (r.nh[0]?.iface === 'Null0') return { error: `${d.name}: the best route to ${dst} is ${r.prefix}/${maskBits(r.mask)} to Null0, so the packet is thrown away (no more specific route exists)`, icmp: true };
   if (d.ios?.noIpClassless && r.mask === '0.0.0.0') {
     // classful lookup: a known major network with no matching subnet does not use the default route
@@ -175,10 +180,15 @@ function natInsideToOutside(ctx: SimCtx, d: Device, pkt: Packet, egress: Iface):
     const lp = `${pkt.src}:${pkt.sport ?? 0}`;
     const existing = rt.nat.find((e) => !e.static && e.insideLocal === lp && e.proto === pkt.proto && e.outsideGlobal.startsWith(pkt.dst + ':'));
     if (existing) {
-      if (ctx.commit) existing.t = netTime(ctx.topo);
+      if (ctx.commit) {
+        existing.t = netTime(ctx.topo);
+        natSeen(d, 'hits', ctx.weight);
+      }
       const [gip, gport] = existing.insideGlobal.split(':');
       return { pkt: { ...pkt, src: gip, sport: Number(gport) }, entry: existing };
     }
+    const max = ios.natTimeout?.max;
+    if (max !== undefined && rt.nat.filter((e) => !e.static).length >= max) return { pkt, error: `${d.name}: the NAT table is full ("ip nat translation max-entries ${max}")` };
     let gip: string | undefined;
     if (dyn.iface) {
       const oi = findIface(d, dyn.iface);
@@ -209,12 +219,20 @@ function natInsideToOutside(ctx: SimCtx, d: Device, pkt: Packet, egress: Iface):
       if (taken) gport = ++rt.natPortCounter;
     }
     const entry: NatEntry = { proto: pkt.proto, insideLocal: lp, insideGlobal: `${gip}:${gport}`, outsideLocal: `${pkt.dst}:${pkt.dport ?? pkt.sport ?? 0}`, outsideGlobal: `${pkt.dst}:${pkt.dport ?? pkt.sport ?? 0}` };
-    if (ctx.commit) rt.nat.push({ ...entry, t: netTime(ctx.topo), made: netTime(ctx.topo) });
+    if (ctx.commit) {
+      rt.nat.push({ ...entry, t: netTime(ctx.topo), made: netTime(ctx.topo) });
+      natSeen(d, 'miss', 1);
+      natSeen(d, 'hits', (ctx.weight ?? 1) - 1);
+    }
     return { pkt: { ...pkt, src: gip, sport: gport }, entry };
   }
   return { pkt };
 }
 
+/** counters of "show ip nat statistics" */
+function natSeen(d: Device, k: 'hits' | 'miss', n = 1) {
+  (d.runtime.natStat = d.runtime.natStat ?? { hits: 0, miss: 0, expired: 0 })[k] += n;
+}
 const natCount = new WeakMap<Device, number>();
 const natNo = (d: Device) => {
   const n = (natCount.get(d) ?? 0) + 1;
@@ -254,14 +272,19 @@ function natOutsideToInside(ctx: SimCtx, d: Device, pkt: Packet): Packet | null 
     const out = `${pkt.src}:${pkt.sport ?? 0}`;
     const entry: NatEntry = { proto: pkt.proto, insideLocal: `${f.local}:${f.lport}`, insideGlobal: `${pkt.dst}:${f.gport}`, outsideLocal: out, outsideGlobal: out };
     (ctx.pf ??= []).push(entry);
-    if (ctx.commit && !d.runtime.nat.some((e) => e.insideLocal === entry.insideLocal && e.insideGlobal === entry.insideGlobal && e.outsideGlobal === out && e.proto === entry.proto)) d.runtime.nat.push(entry);
+    const known = d.runtime.nat.find((e) => e.insideLocal === entry.insideLocal && e.insideGlobal === entry.insideGlobal && e.outsideGlobal === out && e.proto === entry.proto);
+    if (ctx.commit && known) known.t = netTime(ctx.topo);
+    else if (ctx.commit) d.runtime.nat.push({ ...entry, t: netTime(ctx.topo), made: netTime(ctx.topo) });
     return { ...pkt, dst: f.local, dport: f.lport };
   }
   const s = ios.nat.statics.find((x) => !x.proto && x.global === pkt.dst);
   if (s) return { ...pkt, dst: s.local };
   const e = d.runtime.nat.find((x) => !x.static && x.insideGlobal === `${pkt.dst}:${pkt.dport ?? 0}` && x.proto === pkt.proto);
   if (e) {
-    if (ctx.commit) e.t = netTime(ctx.topo);
+    if (ctx.commit) {
+      e.t = netTime(ctx.topo);
+      natSeen(d, 'hits', ctx.weight);
+    }
     const [lip, lport] = e.insideLocal.split(':');
     return { ...pkt, dst: lip, dport: Number(lport) };
   }
@@ -369,6 +392,9 @@ function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: 
       showFlood(ctx, d, fl, ask, { takes: target ? [target.device] : [], word: 'broadcast', ignore: 'not their IP address' });
     }
     if (!target) {
+      // a virtual address whose active router has just gone silent
+      const hs = fl.endpoints.flatMap((e) => st.hsrp.get(key(e.device, e.iface)) ?? []).find((h) => h.vip === nextHop && h.silent);
+      if (hs) return { error: `${d.name}: nobody answers for the virtual address ${nextHop} at the moment. The active ${hs.proto.toUpperCase()} router is silent; the standby router takes over in ${Math.max(1, Math.ceil((hs.silent! - netTime(topo)) / 1000))} seconds (hold time)` };
       const why = `${fl.drops.length ? ` Frame dropped: ${fl.drops[0].reason}.` : ''}${noProxy ? ` ${noProxy} knows the way but has "no ip proxy-arp", so it does not answer for other networks.` : ''}`;
       return { error: `${d.name}: ARP for ${nextHop} failed - no device answered on ${shortIfName(egress.name)}.${why}` };
     }
@@ -559,6 +585,9 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
     if (!pkt.src) pkt.src = (opts.sourceIface && findIface(d, opts.sourceIface)?.ip) || egress.ip || '';
     ctx.cur = pkt;
     if (!pkt.src) return fail(`${d.name} has no source IP address on ${shortIfName(egress.name)}`);
+    // the broadcast address of a network behind a router
+    const far = inIf ? addrsOf(egress).find((x) => maskToPrefix(x.mask) < 31 && broadcastOf(x.ip, x.mask) === pkt.dst) : undefined;
+    if (far && !egress.directedBroadcast) return fail(`${pkt.dst} is the broadcast address of ${networkOf(far.ip, far.mask)}/${maskToPrefix(far.mask)}. ${d.name} does not send broadcasts into another network ("no ip directed-broadcast" is the default)`);
     if (pkt.size && pkt.df && pkt.size > ifMtu(egress)) {
       const r = fail(`${d.name}: the packet is ${pkt.size} bytes, the MTU of ${shortIfName(egress.name)} is ${ifMtu(egress)} bytes and the DF bit forbids fragmentation`, 'unreachable', 4);
       return { ...r, frag: true };

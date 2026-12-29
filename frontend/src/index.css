@@ -119,6 +119,9 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: "Segoe UI Varia
 
 @keyframes nl-dash { to { stroke-dashoffset: -20; } }
 .nl-flow { animation: nl-dash .6s linear infinite; }
+/* a port that listens or learns: the amber light blinks */
+.nl-blink { animation: nl-blink 1s steps(2, jump-none) infinite; }
+@keyframes nl-blink { from { opacity: 1; } to { opacity: .35; } }
 
 /* packet flow: an envelope flies from the sender to the receiver and waits there; marks follow when it has arrived */
 .nl-packets { position: absolute; top: 0; left: 0; z-index: 1200; pointer-events: none; --nl-done: #15803d; }
@@ -130,7 +133,7 @@ body { background: var(--c-bg); color: var(--c-fg); font-family: "Segoe UI Varia
 /* less movement: a packet only flies after a click on Play, else it stands on the cable with its arrow */
 @media (prefers-reduced-motion: reduce) {
   .nl-still .nl-fly { animation: none; transform: translate(var(--xm), var(--ym)); }
-  .nl-still .nl-arrive, .nl-flow { animation: none; }
+  .nl-still .nl-arrive, .nl-flow, .nl-blink { animation: none; }
 }
 .react-flow__node { cursor: pointer; }
 .react-flow__minimap { border: 1px solid var(--c-line); border-radius: 6px; }

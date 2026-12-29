@@ -80,7 +80,11 @@ function keep(d: Device, line: string) {
   let n = l.reduce((s, x) => s + x.length + 1, 0);
   while (l.length > 1 && (n > max || l.length > 400)) n -= l.shift()!.length + 1;
 }
+let count = 0;
+/** number of all lines so far: has anybody written something? */
+export const feedCount = (): number => count;
 function put(d: Device, l: FeedLine) {
+  count++;
   const f = feedOf(d);
   f.lines.push(l);
   if (f.lines.length > 600) {

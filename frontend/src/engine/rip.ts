@@ -56,6 +56,13 @@ export interface RipDev {
   problems: string[];
   adjProblems?: string[];
   edges: RipEdge[]; // updates this router sends: interface -> neighbour
+  updates?: () => RipUpdate[]; // what it sends every 30 seconds
+}
+export interface RipUpdate {
+  iface: string;
+  version: 1 | 2;
+  to: string[]; // interfaces that take it (dev|iface)
+  list: { prefix: string; mask: string; metric: number; tag?: number }[];
 }
 
 export function classfulMask(ip: string): string {
@@ -214,6 +221,17 @@ export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ext
       if (e.connected || !e.nhs.length) continue;
       routes.push({ code: e.isDefault ? 'R*' : 'R', prefix, mask, ad: ripProc(d)!.distance ?? 120, metric: e.metric, ...(e.tag !== undefined ? { tag: e.tag } : {}), nh: e.nhs.map((n) => ({ ip: n.ip, iface: n.iface })) });
     }
+    rd.updates = () =>
+      rd.ifaces
+        .filter((fi) => !fi.passive && findIface(d, fi.iface)?.kind !== 'loopback')
+        .flatMap((fi) =>
+          (fi.sends ?? [fi.send]).map((v) => ({
+            iface: fi.iface,
+            version: v,
+            to: edges.filter((e) => e.from === d.id && e.fromIf.iface === fi.iface && e.fromIf.send === v).map((e) => key(e.to, e.toIf.iface)),
+            list: [...advertise(d.id, { ...fi, send: v })].map(([k, x]) => ({ prefix: k.split('/')[0], mask: k.split('/')[1], metric: x.m + 1, ...(x.tag !== undefined ? { tag: x.tag } : {}) })),
+          })),
+        );
     rd.db.sort((a, b) => ipToInt(a.prefix) - ipToInt(b.prefix) || ipToInt(a.mask) - ipToInt(b.mask));
     out.set(d.id, routes);
   }

@@ -10,6 +10,7 @@ const LINK_COLOR: Record<LinkText, string> = {
   Down: 'text-bad',
   'Admin down': 'text-bad',
   Blocked: 'text-warn',
+  Listening: 'text-warn',
   'Err-disabled': 'text-bad',
 };
 

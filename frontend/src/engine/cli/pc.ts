@@ -11,6 +11,7 @@ import { fmt6, isIp6, parse6, parseCidr6 } from '../ip6';
 import { dns6Of, getState6, hostNic6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
 import { runUnix, runWinExtra, winPingOpts, WIN_HELP } from './pcos';
+import { manyOut, manyView, pingMany } from '../many';
 
 const HELP = `Available commands (PacketShala simulated host):
   ipconfig [/all]          Show IP configuration
@@ -199,7 +200,37 @@ function run(s: Session, line: string, out: string[]): string | void {
         ip = r.ip!;
         before = r.steps;
       }
-      const r = ping(s.topo, d.id, ip, count, o.size !== 32 || o.df ? { size: o.size + 28, df: o.df } : {});
+      const more = o.size !== 32 || o.df ? { size: o.size + 28, df: o.df } : {};
+      const from = `Pinging ${host !== ip ? `${host} [${ip}]` : ip} with ${o.size} bytes of data:`;
+      if (manyOut(s.topo, d, ip).length) {
+        const m = pingMany(s.topo, d.id, ip, { count });
+        const n = m.replies.length;
+        out.push('', from, '');
+        for (let k = 0; k < count; k++) out.push(...(n ? m.replies.map((x) => `Reply from ${x.ip}: bytes=${o.size} time<1ms TTL=${x.ttl}`) : ['Request timed out.']));
+        out.push('', `Ping statistics for ${ip}:`, `    Packets: Sent = ${count}, Received = ${n * count}, Lost = ${n ? 0 : count} (${n ? 0 : 100}% loss),`);
+        if (n) out.push('Approximate round trip times in milli-seconds:', '    Minimum = 0ms, Maximum = 1ms, Average = 0ms');
+        else if (m.reason) out.push('', `! PacketShala hint: ${m.reason}`);
+        s.lastSim = manyView(d, ip, m);
+        return;
+      }
+      // "ping -t": one ping each second until Ctrl+C
+      if (o.ever && s.topo.live && !s.quiet) {
+        out.push('', from, '');
+        let [sent, got] = [0, 0];
+        s.startJob({
+          every: 1000,
+          step: () => {
+            sent++;
+            const e = ping(s.topo, d.id, ip, 1, more);
+            const x = e.results[0];
+            if (x !== '.') got++;
+            return x === '!' ? `Reply from ${ip}: bytes=${o.size} time<1ms TTL=${e.ttl}` : x === 'U' ? `Reply from ${e.unreachableFrom}: Destination host unreachable.` : x === 'M' ? `Reply from ${e.unreachableFrom}: Packet needs to be fragmented but DF set.` : 'Request timed out.';
+          },
+          end: () => [`Ping statistics for ${ip}:`, `    Packets: Sent = ${sent}, Received = ${got}, Lost = ${sent - got} (${sent ? Math.round(((sent - got) / sent) * 100) : 0}% loss),`, ...(got ? ['Approximate round trip times in milli-seconds:', '    Minimum = 0ms, Maximum = 1ms, Average = 0ms'] : []), 'Control-C', '^C'].join('\n'),
+        });
+        return;
+      }
+      const r = ping(s.topo, d.id, ip, count, more);
       out.push('', `Pinging ${host !== ip ? `${host} [${ip}]` : ip} with ${o.size} bytes of data:`, '');
       for (const x of r.results) {
         if (x === '!') out.push(`Reply from ${ip}: bytes=${o.size} time<1ms TTL=${r.ttl}`);

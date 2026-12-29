@@ -3,6 +3,8 @@
 // is a canned text response. Commands marked approx:true are accepted and
 // stored but their behaviour is only partially simulated.
 import type { Device, Iface, SimStep, Topology, AclEntry, LineCfg } from '../types';
+import { netTime } from '../time';
+import { isMulticast, manyOut, manyView, pingMany } from '../many';
 import { pingView, traceView } from '../flow';
 import { compilePattern, type Args, type CommandSpec } from './parser';
 import { findIface, isSwitchType, normalizeIfName, shortIfName, defaultIos, buildInterfaces, ifaceMaker, factoryName, hostOf } from '../devices';
@@ -36,7 +38,9 @@ import { registerL3More } from './l3more';
 import { vtpChanged, vtpMode } from '../vtp';
 import { isIp6 } from '../ip6';
 import { appRequest6 } from '../sim6';
-import { dhcpClientRequest, duplexWarning, pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } from './ccna2';
+import { dhcpClientRequest } from '../dhcp';
+import { duplexWarning } from '../events';
+import { pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } from './ccna2';
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
@@ -156,15 +160,26 @@ cmd(EXEC, '{show} {arp}', (c) => c.out.push(S.showArp(c.topo, c.d)));
 cmd(EXEC, 'show ip arp', (c) => c.out.push(S.showArp(c.topo, c.d)));
 cmd(EXEC, 'show spanning-tree', (c) => c.out.push(S.showSpanningTree(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show spanning-tree summary', (c) => c.out.push(S.showStpSummary(c.topo, c.d)), { devs: SW });
+const ERR_CAUSES = ['arp-inspection', 'bpduguard', 'channel-misconfig', 'dhcp-rate-limit', 'dtp-flap', 'gbic-invalid', 'inline-power', 'link-flap', 'loopback', 'pagp-flap', 'port-mode-failure', 'psecure-violation', 'security-violation', 'sfp-config-mismatch', 'storm-control', 'udld', 'unicast-flood', 'vmps'];
+const errInterval = (d: Device) => Number(d.ios!.extraLines.find((l) => l.startsWith('errdisable recovery interval '))?.split(' ').pop() ?? 300);
 cmd(EXEC, 'show errdisable recovery', (c) => {
   const x = ios(c).extraLines;
-  const causes = ['arp-inspection', 'bpduguard', 'dhcp-rate-limit', 'link-flap', 'psecure-violation', 'udld'];
-  const iv = x.find((l) => l.startsWith('errdisable recovery interval '))?.split(' ').pop() ?? '300';
-  c.out.push(['ErrDisable Reason            Timer Status', '-----------------            --------------', ...causes.map((k) => `${k.padEnd(29)}${x.includes(`errdisable recovery cause ${k}`) || x.includes('errdisable recovery cause all') ? 'Enabled' : 'Disabled'}`), '', `Timer interval: ${iv} seconds`, '', 'Interfaces that will be enabled at the next timeout:', '! PacketShala: automatic recovery is not simulated - bring an err-disabled port back with "shutdown" then "no shutdown"'].join('\n'));
+  const on = (k: string) => x.includes(`errdisable recovery cause ${k}`) || x.includes('errdisable recovery cause all');
+  const iv = errInterval(c.d);
+  const wait = c.d.interfaces.filter((i) => i.errDisabled && !i.shutdown && on(i.errWhy ?? 'psecure-violation'));
+  c.out.push('ErrDisable Reason            Timer Status', '-----------------            --------------', ...ERR_CAUSES.map((k) => `${k.padEnd(29)}${on(k) ? 'Enabled' : 'Disabled'}`), '', `Timer interval: ${iv} seconds`, '', 'Interfaces that will be enabled at the next timeout:');
+  if (wait.length) c.out.push('', 'Interface       Errdisable reason       Time left(sec)', '---------       -----------------       --------------', ...wait.map((i) => `${shortIfName(i.name).padEnd(9)}${(i.errWhy ?? 'psecure-violation').padStart(24)}${String(Math.max(0, Math.ceil(iv - (netTime(c.topo) - (i.errAt ?? 0)) / 1000))).padStart(14)}`));
 }, { devs: SW });
-cmd('config', 'errdisable recovery cause <word:k>', (c, a) => setExtra(c, new RegExp(`^errdisable recovery cause ${str(a, 'k')}$`), `errdisable recovery cause ${str(a, 'k')}`), { devs: SW, approx: true });
-cmd('config', 'errdisable recovery interval <num:n:30-86400>', (c, a) => setExtra(c, /^errdisable recovery interval /, `errdisable recovery interval ${a.n}`), { devs: SW, approx: true });
-cmd('config', 'no errdisable recovery cause <word:k>', (c, a) => setExtra(c, new RegExp(`^errdisable recovery cause ${str(a, 'k')}$`)), { devs: SW });
+cmd(EXEC, 'show errdisable detect', (c) => c.out.push('ErrDisable Reason            Detection    Mode', '-----------------            ---------    ----', ...ERR_CAUSES.map((k) => `${k.padEnd(29)}Enabled      port`)), { devs: SW });
+for (const n of ['', 'no '])
+  cmd('config', `${n}errdisable recovery cause {all|${ERR_CAUSES.join('|')}}:k`, (c, a) => {
+    const line = `errdisable recovery cause ${str(a, 'k')}`;
+    // "all" stands for every cause
+    if (str(a, 'k') === 'all') setExtra(c, /^errdisable recovery cause /);
+    setExtra(c, new RegExp(`^${line}$`), n ? undefined : line);
+  }, { devs: SW });
+cmd('config', 'errdisable recovery interval <num:n:30-86400>', (c, a) => setExtra(c, /^errdisable recovery interval /, `errdisable recovery interval ${a.n}`), { devs: SW });
+cmd('config', 'no errdisable recovery interval [<num:n:30-86400>]', (c) => setExtra(c, /^errdisable recovery interval /), { devs: SW });
 cmd(EXEC, 'show spanning-tree vlan <num:v:1-4094>', (c, a) => c.out.push(S.showSpanningTree(c.topo, c.d, Number(a.v))), { devs: SW });
 cmd(EXEC, 'show etherchannel summary', (c) => c.out.push(S.showEtherchannel(c.topo, c.d)), { devs: SW });
 cmd(EXEC, 'show access-lists', (c) => c.out.push(S.showAccessLists(c.d)));
@@ -407,10 +422,10 @@ cmd('router', 'no network <ip:ip> <ip:wild> area <num:area:0-4294967295>', (c, a
   bump(c);
 });
 cmd('router', 'router-id <ip:rid>', (c, a) => {
-  const hadRid = !!getState(c.topo).ospf.get(c.d.id)?.rid;
   proc(c).routerId = str(a, 'rid');
-  if (hadRid) c.out.push('% OSPF: Reload or use "clear ip ospf process" command, for this to take effect', '  (PacketShala applies the new router-id immediately)');
   bump(c);
+  const run = getState(c.topo).ospf.get(c.d.id)?.rid;
+  if (run && run !== str(a, 'rid')) c.out.push('% OSPF: Reload or use "clear ip ospf process" command, for this to take effect');
 });
 cmd('router', 'no router-id', (c) => {
   proc(c).routerId = undefined;
@@ -681,6 +696,8 @@ cmd(IFM, 'no shutdown', (c) => {
     if (!i.shutdown && !i.errDisabled) continue;
     i.shutdown = false;
     i.errDisabled = false;
+    delete i.errWhy;
+    delete i.errAt;
     if (i.portSecurity) i.portSecurity.learned = [];
     bump(c);
     const dup = c.s.quiet ? undefined : duplexWarning(c.topo, c.d, i);
@@ -1122,6 +1139,16 @@ function doPing(c: CliCtx, host: string, o: PingOpts) {
   if (o.source) {
     source = pingSource(c.d, o.source);
     if (!source) return void c.out.push('% Invalid source interface - use an interface name or one of the addresses of this device');
+  }
+  // a broadcast or a multicast group: everybody answers
+  if (manyOut(c.topo, c.d, ip).length) {
+    const n = isMulticast(ip) && count === 5 ? 1 : count;
+    const m = pingMany(c.topo, c.d.id, ip, { count: n, source: source && (isIp(source) ? source : findIface(c.d, source)?.ip) });
+    c.out.push('Type escape sequence to abort.', `Sending ${n}, ${size}-byte ICMP Echos to ${ip}, timeout is ${timeout} seconds:`, '');
+    for (let k = 0; k < Math.min(n, 20); k++) c.out.push(...(m.replies.length ? m.replies.map((x, j) => `Reply to request ${k} from ${x.ip}, ${4 * (1 + (j % 3))} ms`) : ['.']));
+    if (m.reason) c.out.push(`! PacketShala hint: ${m.reason}`);
+    c.s.lastSim = manyView(c.d, ip, m);
+    return;
   }
   const r = ping(c.topo, c.d.id, ip, count, { source, size: o.size, df: o.df });
   c.out.push('Type escape sequence to abort.', `Sending ${count}, ${size}-byte ICMP Echos to ${ip}, timeout is ${timeout} seconds:`);

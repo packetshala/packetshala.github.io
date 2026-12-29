@@ -51,7 +51,8 @@ function portInfo(topo: Topology, st: DerivedState, d: Device, spec: PortSpec): 
     return { spec, led: !off && (link || (isRadio && ssids)) ? 'up' : 'off', status: rows[2][1], peer: undefined, rows };
   }
   const off = st.off.has(d.id);
-  const stpBlocked = [...st.stp.values()].some((v) => v.bridges.get(d.id)?.ports.some((p) => p.port === spec.name && p.state === 'BLK'));
+  const stp = [...st.stp.values()].flatMap((v) => v.bridges.get(d.id)?.ports.filter((p) => p.port === spec.name && p.state !== 'FWD') ?? []);
+  const stpWaits = stp.length > 0 && stp.every((p) => p.role !== 'Altn' && p.role !== 'Back' && !p.inconsistent);
   let led: Led = 'off';
   let status: string;
   if (off) status = d.hw?.off ? 'Device powered off' : 'No power: waits for PoE from the switch port';
@@ -65,9 +66,9 @@ function portInfo(topo: Topology, st: DerivedState, d: Device, spec: PortSpec): 
     led = up.line ? 'up' : 'off';
     status = `${up.line ? 'up / line protocol down' : 'down'} - ${up.why}`;
   } else if (!up?.line) status = 'down - the other end is shut down, off or err-disabled';
-  else if (stpBlocked) {
+  else if (stp.length) {
     led = 'warn';
-    status = 'up, STP blocking (amber LED)';
+    status = stpWaits ? `up, STP ${stp[0].state === 'LRN' ? 'learning' : 'listening'}: forwards in a moment (amber LED)` : 'up, STP blocking (amber LED)';
   } else {
     led = 'up';
     status = up.proto ? 'up / line protocol up' : 'up / line protocol down';

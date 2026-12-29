@@ -13,8 +13,11 @@ import { linkPhy, opticalPower, poePorts, poeSpec, portMax } from '../phy';
 import { isIp, maskToPrefix } from '../ip';
 import { key } from '../l2';
 import { aaaOf, askServer, parseMethods, serversOf } from '../aaa';
-import { dhcpRelease, dhcpRenew } from '../services';
+import { dhcpClientRequest, dhcpRelease } from '../dhcp';
+import { duplexWarning } from '../events';
 import { logMessage } from '../console';
+import { hms, sinceLast } from '../ages';
+import { netTime } from '../time';
 import { editLine } from './lines';
 import { type7Decode, type7Encode } from './runconfig';
 
@@ -633,19 +636,6 @@ function registerL2(cmd: Reg) {
 // ---------------------------------------------------------------------------
 // physical layer: speed, duplex, counters, cable tests
 // ---------------------------------------------------------------------------
-/** the CDP message a switch prints when both ends of a link use a different duplex */
-export function duplexWarning(topo: Topology, d: Device, i: Iface): string | undefined {
-  const st = getState(topo);
-  if (st.phy.get(key(d.id, i.name))?.issue !== 'duplex') return undefined;
-  const l = topo.links.find((x) => (x.a.device === d.id && x.a.iface === i.name) || (x.b.device === d.id && x.b.iface === i.name));
-  const e = l && (l.a.device === d.id ? l.b : l.a);
-  const pd = e && topo.devices[e.device];
-  const pi = pd && findIface(pd, e.iface);
-  if (!pd?.ios || !pi || !d.ios?.cdpRun || !pd.ios.cdpRun || i.cdp === false || pi.cdp === false) return undefined;
-  const half = (x: string) => (x === 'half' ? 'half duplex' : 'not half duplex');
-  return `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${half(st.phy.get(key(d.id, i.name))!.duplex)}), with ${pd.name} ${pi.name} (${half(st.phy.get(key(pd.id, pi.name))!.duplex)}).`;
-}
-
 function registerPhy(cmd: Reg) {
   const setPhy = (c: CliCtx, f: (i: Iface) => string | void) => {
     const st = getState(c.topo);
@@ -750,16 +740,6 @@ function registerPhy(cmd: Reg) {
 // ---------------------------------------------------------------------------
 // router as a DHCP client
 // ---------------------------------------------------------------------------
-/** ask for an address; returns a hint when it failed, undefined when the interface is down */
-export function dhcpClientRequest(topo: Topology, d: Device, i: Iface): string | undefined {
-  const st = getState(topo).up.get(key(d.id, i.name));
-  if (!st?.line) return undefined;
-  const r = dhcpRenew(topo, d.id, i.name);
-  if (!r.ok) return `! PacketShala hint: ${shortIfName(i.name)} got no address from DHCP: ${r.message.replace(/^DHCP request failed: /, '')}`;
-  logMessage(topo, d, `%DHCP-6-ADDRESS_ASSIGN: Interface ${i.name} assigned DHCP address ${i.ip}, mask ${i.mask}, hostname ${hostOf(d)}`);
-  return '';
-}
-
 function registerDhcpClient(cmd: Reg) {
   cmd(IFM, 'ip address dhcp', (c) => {
     for (const i of ifaces(c)) {
@@ -909,7 +889,10 @@ export function showOspfInterface(topo: Topology, d: Device, only?: string): str
       L.push(x.bdr ? `  Backup Designated router (ID) ${ridOf(x.bdr) ?? x.bdr}, Interface address ${x.bdr}` : '  No backup designated router on this network');
     }
     L.push(`  Timer intervals configured, Hello ${x.hello}, Dead ${x.dead}, Wait ${x.dead}, Retransmit 5`);
+    const wait = d.runtime.dr?.[x.iface]?.wait;
+    if (x.role === 'WAIT' && wait) L.push(`    Wait time before Designated router selection ${hms(Math.max(0, Math.ceil((wait - netTime(topo)) / 1000)))}`);
     if (x.passive) L.push('    No Hellos (Passive interface)');
+    else L.push(`    Hello due in ${hms(x.hello - 1 - sinceLast(topo, d, x.hello, x.iface))}`);
     L.push(`  Neighbor Count is ${nbrs.length}, Adjacent neighbor count is ${full.length}`);
     if (x.auth) L.push(x.auth === 1 ? '  Simple password authentication enabled' : `  Cryptographic authentication enabled\n    Youngest key id is ${findIface(d, x.iface)?.ospfMd5?.at(-1)?.id ?? 0}`);
     for (const n of full) L.push(`    Adjacent with neighbor ${n.rid}${n.ip === x.dr ? '  (Designated Router)' : n.ip === x.bdr ? '  (Backup Designated Router)' : ''}`);

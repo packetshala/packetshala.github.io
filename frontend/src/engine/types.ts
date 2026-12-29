@@ -31,6 +31,8 @@ export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 's
 export type SwMode = 'access' | 'trunk' | 'dynamic auto' | 'dynamic desirable';
 export type ChannelMode = 'on' | 'active' | 'passive' | 'desirable' | 'auto';
 
+export type ErrCause = 'bpduguard' | 'psecure-violation' | 'udld' | 'arp-inspection' | 'dhcp-rate-limit' | 'storm-control' | 'link-flap' | 'channel-misconfig' | 'security-violation';
+
 export interface PortSecurity {
   enabled: boolean;
   max: number;
@@ -41,6 +43,7 @@ export interface PortSecurity {
   violations: number;
   aging?: { time?: number; type?: 'absolute' | 'inactivity'; static?: boolean };
   last?: string; // MAC address that caused the last violation
+  at?: Record<string, number>; // network time of a learned address (its first or its last frame)
 }
 
 export interface Iface {
@@ -75,6 +78,8 @@ export interface Iface {
   nonegotiate?: boolean;
   portSecurity?: PortSecurity;
   errDisabled?: boolean;
+  errWhy?: ErrCause; // reason of the err-disabled state
+  errAt?: number; // network time
   portfast?: boolean;
   bpduguard?: boolean;
   stpCost?: number;
@@ -645,7 +650,7 @@ export interface IosConfig {
   loginBlock?: { blockFor: number; attempts: number; within: number }; // login block-for (seconds)
   minPasswordLength?: number; // security passwords min-length
   dhcpPing?: number; // "ip dhcp ping packets"
-  natTimeout?: { all?: number; tcp?: number; udp?: number; icmp?: number; dns?: number }; // seconds
+  natTimeout?: { all?: number; tcp?: number; udp?: number; icmp?: number; dns?: number; fin?: number; syn?: number; max?: number }; // seconds; max = "max-entries"
   noIpClassless?: boolean; // "no ip classless": classful route lookup (default route not used for unknown subnets of a known major network)
 }
 
@@ -832,6 +837,21 @@ export interface ClockRun {
   src?: 'set' | 'ntp' | 'calendar';
 }
 
+/** a running OSPF process: its router ID, whether it came from "router-id", and whether there are neighbours */
+export interface OspfRun {
+  pid: number;
+  rid: string;
+  set: boolean;
+  active: boolean;
+}
+
+/** the election of the designated router on one interface (router IDs) */
+export interface DrMemory {
+  dr?: string;
+  bdr?: string;
+  wait?: number; // network time at which the wait timer ends
+}
+
 export interface Runtime {
   arp: ArpEntry[];
   mac: MacEntry[];
@@ -847,6 +867,7 @@ export interface Runtime {
   cal?: ClockRun; // hardware calendar
   dbg?: string[]; // debugging that is switched on
   rom?: boolean; // stopped in ROMMON / the boot loader of a switch: no IOS runs
+  startsAt?: number; // the device starts: its ports work from this network time on
   romVars?: Record<string, string>;
   reloadAt?: number; // "reload in 10": network time
   routeAt?: Record<string, number>; // network time since which a route is in the table
@@ -862,8 +883,11 @@ export interface Runtime {
   natStat?: { hits: number; miss: number; expired: number };
   lock?: Record<string, { n: number; at?: number }>; // wrong passwords of local users; at = locked since
   vtpClear?: number;
-  ospfRid?: string; // router ID the running OSPF process has chosen
-  dr?: Record<string, { dr?: string; bdr?: string }>; // OSPF: who was elected on an interface (router IDs)
+  ospfRun?: OspfRun; // the running OSPF process
+  dr?: Record<string, DrMemory>; // OSPF: who was elected on an interface
+  dr6?: Record<string, DrMemory>; // ... and OSPFv3
+  ospf6Run?: OspfRun;
+  fhrp?: Record<string, { s: string; act?: string; until?: number }>; // HSRP and VRRP groups (IF|proto|group): own state, address of the active router; it is silent: until then nobody takes over
   aclLog?: Record<string, { t: number; n: number }>; // packets of "log" entries since the last message
   tcn?: Record<number, { n: number; t: number; port?: string }>; // spanning tree topology changes per VLAN
   dai?: Record<number, { fwd: number; drop: number; dhcpDrop: number; aclDrop: number; dhcpOk: number; aclOk: number }>; // Dynamic ARP Inspection per VLAN
@@ -985,7 +1009,8 @@ export interface Topology {
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter
   time?: number; // simulated time in ms
-  live?: boolean; // the time runs: ports need their 30 seconds, tables age ...
+  live?: boolean; // the time runs: ports need their 30 seconds, elections are remembered ...
+  quick?: boolean; // the time runs, but nobody waits for spanning tree, OSPF or HSRP
   mission?: boolean; // a lab, ticket or exam: "show interfaces" does not name the fault
 }
 

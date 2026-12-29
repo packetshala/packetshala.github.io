@@ -12,6 +12,7 @@ import { findIface, isL3Iface } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, wildMatch } from './ip';
 import { evalAcl } from './acl';
 import { ifMtu, key, l3Peers } from './l2';
+import { drMemory, electDr, runningNbrs, runningRid } from './elect';
 
 const DEF = '0.0.0.0/0.0.0.0';
 const areaOf = (p: OspfProcess, id: number): OspfArea | undefined => p.areas?.find((x) => x.id === id);
@@ -71,12 +72,11 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
         auth: authOf(proc, i, n.area).type,
       });
     }
-    if (proc.routerId) od.rid = proc.routerId;
-    else {
+    od.rid = runningRid(topo, d, 'ospfRun', proc.pid, proc.routerId, () => {
       const loops = d.interfaces.filter((i) => i.kind === 'loopback' && i.ip && !i.shutdown).map((i) => i.ip!);
       const pickMax = (l: string[]) => l.sort((a, b) => ipToInt(b) - ipToInt(a))[0];
-      od.rid = loops.length ? pickMax(loops) : pickMax(d.interfaces.filter((i) => i.ip && i.kind !== 'tunnel' && st.up.get(key(d.id, i.name))?.proto).map((i) => i.ip!));
-    }
+      return loops.length ? pickMax(loops) : pickMax(d.interfaces.filter((i) => i.ip && i.kind !== 'tunnel' && st.up.get(key(d.id, i.name))?.proto).map((i) => i.ip!));
+    });
     if (!od.rid) od.problems.push('%OSPF-4-NORTRID: OSPF process cannot pick a router-id (no up interface with an IP address)');
     st.ospf.set(d.id, od);
   }
@@ -156,8 +156,13 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
   }
 
   // DR/BDR election
+  const memory = new Map<Device, NonNullable<Device['runtime']['dr']>>();
   for (const d of devs) {
     const od = st.ospf.get(d.id)!;
+    runningNbrs(topo, d.runtime.ospfRun, od.nbrs.length);
+    if (!od.rid) continue;
+    const mem: NonNullable<Device['runtime']['dr']> = {};
+    memory.set(d, mem);
     for (const oi of od.ifaces) {
       if (oi.loopback || oi.passive) continue;
       const nb = od.nbrs.filter((n) => n.iface === oi.iface);
@@ -165,10 +170,15 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
         for (const n of nb) n.state = `${n.stuck ? 'EXSTART' : 'FULL'}/  -`;
         continue;
       }
-      const parts = [{ rid: od.rid!, prio: oi.prio, ip: oi.ip, self: true }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, ip: n.ip, self: false }))];
-      const elig = parts.filter((p) => p.prio > 0).sort((a, b) => b.prio - a.prio || ipToInt(b.rid) - ipToInt(a.rid));
-      const dr = elig[0];
-      const bdr = elig[1];
+      const old = d.runtime.dr?.[oi.iface];
+      const parts = [{ rid: od.rid!, prio: oi.prio, ip: oi.ip, self: true, mem: old }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, ip: n.ip, self: false, mem: topo.devices[n.dev].runtime.dr?.[n.peerIface] }))];
+      const e = electDr(topo, parts);
+      mem[oi.iface] = drMemory(topo, old, oi.dead, e);
+      if (e === 'wait') {
+        for (const n of nb) n.state = '2WAY/DROTHER';
+        continue;
+      }
+      const { dr, bdr } = e;
       oi.dr = dr?.ip;
       oi.bdr = bdr?.ip;
       oi.role = dr?.self ? 'DR' : bdr?.self ? 'BDR' : nb.length ? 'DROTHER' : 'DR';
@@ -185,6 +195,13 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
     }
   }
   for (const od of st.ospf.values()) od.adjProblems = [...od.problems];
+  if (topo.live)
+    for (const d of Object.values(topo.devices)) {
+      const m = memory.get(d);
+      if (m && Object.keys(m).length) d.runtime.dr = m;
+      else delete d.runtime.dr;
+      if (!st.ospf.has(d.id)) delete d.runtime.ospfRun;
+    }
 }
 
 // ---------------------------------------------------------------------------

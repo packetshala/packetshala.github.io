@@ -165,7 +165,7 @@ export function unpowered(topo: Topology): Set<string> {
   const off = new Set<string>();
   const waiting: string[] = [];
   for (const d of Object.values(topo.devices)) {
-    if (d.hw?.off || d.runtime.rom) off.add(d.id); // in ROMMON no IOS runs: the ports are dead
+    if (d.hw?.off || d.runtime.rom || (topo.live && d.runtime.startsAt !== undefined)) off.add(d.id); // in ROMMON and during the start no IOS runs: the ports are dead
     else if (d.poePowered && pdClass(d)) waiting.push(d.id);
   }
   if (waiting.length) {

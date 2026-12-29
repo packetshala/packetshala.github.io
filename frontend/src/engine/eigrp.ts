@@ -57,6 +57,9 @@ export interface EigrpDev {
   adjProblems?: string[];
 }
 
+/** seconds between two hellos of an interface */
+export const eigrpHello = (d: Device, asn: number, ifn: string): number => findIface(d, ifn)?.eigrpHello?.[asn] ?? 5;
+
 /** default interface delay in microseconds (Cisco defaults) */
 export function eigrpDelay(i: Iface): number {
   if (i.delay) return i.delay * 10; // "delay" command is in tens of microseconds

@@ -3,6 +3,7 @@
 // The calculated state before and after a change is compared; every device prints its part.
 import type { Device, Iface, Topology } from './types';
 import { getState, type DerivedState, type Route } from './compute';
+import { getState6, type State6 } from './compute6';
 import { findIface, isIosDevice, isSwitchType, shortIfName } from './devices';
 import { farEnds, key, l3Peers } from './l2';
 import { debugging, debugLine, logMessage } from './console';
@@ -10,14 +11,19 @@ import { netTime } from './time';
 import { maskToPrefix } from './ip';
 
 const last = new WeakMap<Topology, DerivedState>();
+const last6 = new WeakMap<Topology, State6>();
+const has6 = (topo: Topology) => Object.values(topo.devices).some((d) => d.ios?.ospf6?.length || d.interfaces.some((i) => i.ospf6));
 
 /** remember how the network looks now, if nobody has done it yet */
 export function watch(topo: Topology) {
-  if (!last.has(topo)) last.set(topo, getState(topo));
+  if (last.has(topo)) return;
+  last.set(topo, getState(topo));
+  if (has6(topo)) last6.set(topo, getState6(topo));
 }
 /** the next comparison starts from the state at that moment (a script has changed the network) */
 export function forget(topo: Topology) {
   last.delete(topo);
+  last6.delete(topo);
 }
 
 /** compare with the last state and print what has changed; true = there was something new */
@@ -37,6 +43,13 @@ export function announce(topo: Topology): boolean {
     if (isSwitchType(d.type)) switching(topo, d, before, now, say);
   }
   duplicates(topo, before, now);
+  neighbours6(topo);
+  // a port closed by BPDU guard stays closed until "shutdown" and "no shutdown", or the recovery timer
+  if (topo.live)
+    for (const d of Object.values(topo.devices)) {
+      if (!d.ios || !isSwitchType(d.type)) continue;
+      for (const i of d.interfaces) if (!i.errDisabled && now.up.get(key(d.id, i.name))?.err) Object.assign(i, { errDisabled: true, errWhy: 'bpduguard', errAt: netTime(topo) });
+    }
   return true;
 }
 
@@ -80,7 +93,7 @@ function links(topo: Topology, d: Device, before: DerivedState, now: DerivedStat
     const proto = (up: boolean) => say(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${up ? 'up' : 'down'}`);
     if (a.err && !b.err) {
       const s = shortIfName(i.name);
-      if (!i.errDisabled) {
+      if (!i.errDisabled || i.errWhy === 'bpduguard') {
         say(`%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${s} with BPDU Guard enabled. Disabling port.`);
         say(`%PM-4-ERR_DISABLE: bpduguard error detected on ${s}, putting ${s} in err-disable state`);
       }
@@ -156,6 +169,23 @@ function neighbours(topo: Topology, d: Device, before: DerivedState, now: Derive
   void topo;
 }
 
+/** OSPFv3 neighbours */
+function neighbours6(topo: Topology) {
+  const before = last6.get(topo);
+  if (!before && !has6(topo)) return;
+  const now = getState6(topo);
+  last6.set(topo, now);
+  const full = (s: string) => s.startsWith('FULL');
+  for (const d of Object.values(topo.devices)) {
+    const [a, b] = [before?.ospf.get(d.id), now.ospf.get(d.id)];
+    if (!d.ios || !(a?.nbrs.length || b?.nbrs.length)) continue;
+    const say = (rid: string, i: string, what: string) => logMessage(topo, d, `%OSPFv3-5-ADJCHG: Process ${b?.pid ?? a?.pid}, Nbr ${rid} on ${i} from ${what}`);
+    const same = (x: { iface: string; rid: string }, y: { iface: string; rid: string }) => x.iface === y.iface && x.rid === y.rid;
+    for (const n of a?.nbrs ?? []) if (full(n.state) && !b?.nbrs.some((x) => same(x, n) && full(x.state))) say(n.rid, n.iface, `FULL to DOWN, Neighbor Down: ${getState(topo).up.get(key(d.id, n.iface))?.proto ? 'Dead timer expired' : 'Interface down or detached'}`);
+    for (const n of b?.nbrs ?? []) if (full(n.state) && !a?.nbrs.some((x) => same(x, n) && full(x.state))) say(n.rid, n.iface, 'LOADING to FULL, Loading Done');
+  }
+}
+
 /** CDP and spanning tree see different native (or access) VLANs at both ends of a cable */
 export function nativeMismatch(topo: Topology, st: DerivedState, d: Device, port: string): { mine: number; theirs: number; peer: Device; peerPort: string } | undefined {
   const vlan = (x: string, p: string) => {
@@ -174,6 +204,19 @@ export function mismatchText(topo: Topology, st: DerivedState, d: Device, port: 
   const i: Iface | undefined = findIface(d, port);
   if (!m || !d.ios?.cdpRun || !m.peer.ios?.cdpRun || i?.cdp === false || findIface(m.peer, m.peerPort)?.cdp === false) return undefined;
   return `%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on ${port} (${m.mine}), with ${m.peer.name} ${m.peerPort} (${m.theirs}).`;
+}
+
+/** the CDP message a switch prints when both ends of a link use a different duplex */
+export function duplexWarning(topo: Topology, d: Device, i: Iface): string | undefined {
+  const st = getState(topo);
+  if (st.phy.get(key(d.id, i.name))?.issue !== 'duplex') return undefined;
+  const l = topo.links.find((x) => (x.a.device === d.id && x.a.iface === i.name) || (x.b.device === d.id && x.b.iface === i.name));
+  const e = l && (l.a.device === d.id ? l.b : l.a);
+  const pd = e && topo.devices[e.device];
+  const pi = pd && findIface(pd, e.iface);
+  if (!pd?.ios || !pi || !d.ios?.cdpRun || !pd.ios.cdpRun || i.cdp === false || pi.cdp === false) return undefined;
+  const half = (x: string) => (x === 'half' ? 'half duplex' : 'not half duplex');
+  return `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${half(st.phy.get(key(d.id, i.name))!.duplex)}), with ${pd.name} ${pi.name} (${half(st.phy.get(key(pd.id, pi.name))!.duplex)}).`;
 }
 
 function switching(topo: Topology, d: Device, before: DerivedState, now: DerivedState, say: Say) {

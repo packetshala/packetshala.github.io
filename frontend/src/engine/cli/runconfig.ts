@@ -9,7 +9,7 @@ import { bgpLines, mapLines, ospfAreaLines, ospfIfaceLines, redistLine } from '.
 import { cryptoLines, tunnelLines } from './vpn';
 import { services6Lines, ifaceServices6 } from './services2';
 import { privLines } from './levels';
-import { ifaceMoreLines, poolLines } from './ipmore';
+import { ifaceMoreLines, NAT_TIMERS, poolLines } from './ipmore';
 import { arpEntry } from './switching2';
 import { vtyRuns } from './lines';
 import { SEVERITY } from '../console';
@@ -205,6 +205,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (x.iface) L.push(`ip nat inside source list ${x.acl} interface ${x.iface} overload`);
     else L.push(`ip nat inside source list ${x.acl} pool ${x.pool}${x.overload ? ' overload' : ''}`);
   }
+  for (const [w, k] of NAT_TIMERS) if (ios.natTimeout?.[k] !== undefined) L.push(`ip nat translation ${w} ${ios.natTimeout[k] === -1 ? 'never' : ios.natTimeout[k]}`);
   for (const s of ios.nat.statics) L.push(s.proto ? `ip nat inside source static ${s.proto} ${s.local} ${s.lport} ${s.iface ? 'interface ' + s.iface : s.global} ${s.gport}` : `ip nat inside source static ${s.local} ${s.global}`);
   if (d.type !== 'switch') L.push(ios.noIpClassless ? 'no ip classless' : 'ip classless');
   for (const n of ios.defaultNetworks ?? []) L.push(`ip default-network ${n}`);

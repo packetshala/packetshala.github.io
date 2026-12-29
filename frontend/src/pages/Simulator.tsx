@@ -21,6 +21,7 @@ import { MissionBar } from '../components/MissionBar';
 import { Button, Empty, Input, Modal, cx } from '../components/ui';
 import { getState } from '../engine/compute';
 import { LinkPanel } from '../components/topology/LinkPanel';
+import { PowerCycle, TimeBar } from '../components/topology/TimeBar';
 import { usePref } from '../lib/prefs';
 import { usePhone } from '../lib/usePhone';
 import { useMenu } from '../components/menuStore';
@@ -94,7 +95,9 @@ function Simulator() {
     [connectFn, toast],
   );
 
-  useCanvasKeys();
+  const [cycle, setCycle] = useState(false);
+  const askCycle = useCallback(() => setCycle(true), []);
+  useCanvasKeys(askCycle);
   const placing = useSim((s) => s.placing);
   const [keysOpen, setKeysOpen] = useState(false);
 
@@ -152,6 +155,7 @@ function Simulator() {
             </div>
           )}
           {link && <LinkPanel link={link} />}
+          {devCount > 0 && <TimeBar />}
           <div className="absolute top-2 left-2 flex gap-1">
             <Button size="sm" variant={showIps ? 'primary' : 'default'} onClick={() => set({ showIps: !showIps })} title="Show IP addresses">
               {showIps ? <Eye size={13} /> : <EyeOff size={13} />} IPs
@@ -202,6 +206,7 @@ function Simulator() {
       </div>
       {pal.bottom && !(phone && flowOpen) && <BottomPalette onMove={() => pal.setPos('left')} />}
       {connect && <ConnectDialog a={connect.a} b={connect.b} cable={connect.cable} onClose={() => setConnect(null)} />}
+      <PowerCycle open={cycle} onClose={() => setCycle(false)} />
       <Modal open={keysOpen} onClose={() => setKeysOpen(false)} title="Canvas shortcuts">
         <table className="w-full text-sm">
           <tbody className="divide-y divide-line">
@@ -302,6 +307,8 @@ const SHORTCUTS: [string, string][] = [
   ['Hover a device', 'see its ports, link state and addresses'],
   ['P', 'send a packet: click the sender, then the receiver'],
   ['Arrow keys, Space', 'packet flow: step back and forward, play or pause'],
+  ['Alt + D', 'fast forward 30 seconds: amber lights turn green'],
+  ['Alt + S', 'power cycle all devices'],
   ['N', 'place a note'],
   ['Draw', 'areas, circles and lines behind the devices; click the outline to change one'],
   ['F', 'fit the whole network on screen'],
@@ -315,7 +322,7 @@ function isTyping(t: EventTarget | null) {
 }
 
 /** Packet Tracer style canvas shortcuts */
-function useCanvasKeys() {
+function useCanvasKeys(onCycle: () => void) {
   const rf = useReactFlow();
   const toast = useApp((s) => s.toast);
   useEffect(() => {
@@ -329,6 +336,13 @@ function useCanvasKeys() {
       return ids;
     };
     const onKey = (e: KeyboardEvent) => {
+      // these two work everywhere, also while a terminal is open
+      if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyS')) {
+        e.preventDefault();
+        if (e.code === 'KeyD') useSim.getState().forward(30000);
+        else onCycle();
+        return;
+      }
       if (isTyping(e.target) || document.querySelector('[aria-modal="true"]')) return;
       const s = useSim.getState();
       const locked = s.mission?.kind === 'exam';
@@ -374,7 +388,7 @@ function useCanvasKeys() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rf, toast]);
+  }, [rf, toast, onCycle]);
 }
 
 function Resizer({ width, setWidth }: { width: number; setWidth: (n: number) => void }) {

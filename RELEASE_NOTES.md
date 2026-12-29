@@ -1,4 +1,19 @@
-**What is new in 2.5.1: a complete command line**
+**What is new in 2.6.0: the network is alive**
+
+- **The time runs.** The clock is at the bottom of the canvas. **Fast forward** (Alt+D) jumps 30 seconds, 5 minutes, 1 hour or 1 day. **Power cycle** (Alt+S) starts all devices again and tells you first what is not saved.
+- **Amber lights like on a real switch:** a new port listens for 15 seconds and learns for 15 seconds before it forwards. `show spanning-tree` shows LIS, LRN and FWD, and a ping says how long it still takes. PortFast and rapid spanning tree forward at once.
+- **OSPF keeps its designated router.** A better priority or a new router ID counts only after `clear ip ospf process` or a restart. Routers that start together wait 40 seconds before they elect. The same for OSPFv3.
+- **HSRP and VRRP** remember who is active. When this router fails, the standby router takes over after the hold time; without `preempt` the old one does not get the role back.
+- **Tables forget:** MAC addresses after 5 minutes, ARP, NAT translations (a ping after one minute), DHCP leases, port security with `aging time`. The times can be changed, for example with `mac address-table aging-time` and the new `ip nat translation ... timeout`.
+- **`errdisable recovery`** opens a closed port again after the interval. Until then a port that BPDU guard has closed stays closed, as in real life.
+- **DHCP by itself:** a PC asks as soon as its cable works, and renews its lease at half time.
+- **Ping everybody:** `ping 192.168.1.255`, `ping 255.255.255.255`, or a group like `ping 224.0.0.5`. On a PC `ping -t` runs until Ctrl+C, so you can watch a failover.
+- **More that depends on time:** `reload in 10`, `exec-timeout`, NTP, repeated CDP messages about mismatches, and `debug ip rip`, `ip ospf hello`, `eigrp packets`, `standby`, `ppp packet` and `ipv6 nd` print their lines again and again.
+- **You do not want to wait?** Switch off *Real waiting times* in the menu next to Fast forward. *Check my work* in a lab never waits.
+- **Fix:** `show ip nat statistics` counts hits, misses and expired translations. A VLAN interface without a working port is up/down.
+- **Honest limits:** when a neighbour behind a switch fails, OSPF, EIGRP and RIP notice it at once instead of after the dead timer.
+
+**Also in 2.5: a complete command line**
 
 - **Fix in 2.5.1:** `interface range` and then `spanning-tree portfast` reached only the first port of the range.
 - **Almost 1000 new command forms (now 1930).** All `show`, `clear`, interface, DHCP, OSPF, EIGRP, switch and AAA commands of Packet Tracer for the topics that PacketShala has. `?` explains every word and every value, at every place.

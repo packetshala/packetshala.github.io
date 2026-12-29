@@ -361,6 +361,7 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
 
 export function runChecks(topo: Topology, checks: Check[]): CheckResult[] {
   const t = cloneTopology(topo);
+  t.live = false; // nobody has to wait for amber lights before a check
   bootPhones(t);
   return checks.map((c) => {
     try {

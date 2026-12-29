@@ -671,6 +671,16 @@ function registerClear(cmd: Reg) {
     const n = (x: string) => x.split(':')[0];
     c.d.runtime.nat = c.d.runtime.nat.filter((e) => e.static || !((n(e.insideGlobal) === str(a, 'g') && n(e.insideLocal) === str(a, 'l')) || (n(e.outsideLocal) === str(a, 'g') && n(e.outsideGlobal) === str(a, 'l'))));
   }, { devs: RT });
+  // how long a translation lives without traffic
+  for (const [w, k] of NAT_TIMERS) {
+    cmd('config', `ip nat translation ${w} <num:n:0-2147483647>`, (c, a) => void ((ios(c).natTimeout = ios(c).natTimeout ?? {})[k] = Number(a.n)), { devs: RT });
+    if (k !== 'max') cmd('config', `ip nat translation ${w} never`, (c) => void ((ios(c).natTimeout = ios(c).natTimeout ?? {})[k] = -1), { devs: RT });
+    cmd('config', `no ip nat translation ${w} [<num:n:0-2147483647>]`, (c) => {
+      const t = ios(c).natTimeout;
+      if (t) delete t[k];
+      if (t && !Object.keys(t).length) delete ios(c).natTimeout;
+    }, { devs: RT });
+  }
   cmd('priv', 'clear ip nat statistics', (c) => void delete c.d.runtime.natStat, { devs: RT });
   cmd('priv', 'clear ip dhcp binding {*}', (c) => void (c.d.runtime.leases = []));
   cmd('priv', 'clear ip dhcp binding <ip:ip>', (c, a) => void (c.d.runtime.leases = c.d.runtime.leases.filter((l) => l.ip !== str(a, 'ip'))));
@@ -686,6 +696,9 @@ function registerClear(cmd: Reg) {
   cmd('priv', 'clear ipv6 route {*}', (c) => bump(c), { devs: RT });
   cmd('priv', 'clear crypto isakmp [<num:n:1-65535>]', (c) => void (c.d.runtime.sa = []), { devs: L3 });
 }
+
+/** "ip nat translation ...": the words and the fields of the configuration */
+export const NAT_TIMERS = [['timeout', 'all'], ['tcp-timeout', 'tcp'], ['udp-timeout', 'udp'], ['icmp-timeout', 'icmp'], ['dns-timeout', 'dns'], ['finrst-timeout', 'fin'], ['syn-timeout', 'syn'], ['max-entries', 'max']] as const;
 
 // ---------------------------------------------------------------------------
 // CDP and LLDP

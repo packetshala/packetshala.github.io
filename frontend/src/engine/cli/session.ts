@@ -121,6 +121,13 @@ function ifTypesOf(d: Device): string[] {
 /** default exec aliases of IOS */
 const ALIAS: Record<string, string> = { h: 'help', lo: 'logout', p: 'ping', r: 'resume', s: 'show', u: 'undebug', un: 'undebug', w: 'where' };
 
+/** a command that runs until Ctrl+C ("ping -t") */
+export interface Job {
+  every: number; // ms of network time
+  step: () => string;
+  end: () => string;
+}
+
 export class Session {
   topo: Topology;
   deviceId: string;
@@ -226,6 +233,7 @@ export class Session {
     const d = this.d;
     if (!d) return '';
     const out: string[] = [];
+    if (this.late.length) out.push(...this.late.splice(0));
     if (this.remote) {
       const t = this.remote.poll();
       if (t) out.push(t);
@@ -278,9 +286,18 @@ export class Session {
     this.ready = false;
     return '\nPress RETURN to get started!\n';
   }
+  job: (Job & { next: number }) | null = null;
+  startJob(j: Job) {
+    this.job = { ...j, next: netTime(this.topo) };
+  }
   /** Ctrl+C. During the start it stops the device in ROMMON; otherwise it leaves a question */
   interrupt(): string {
     if (this.remote) return this.remote.interrupt();
+    if (this.job) {
+      const t = this.job.end();
+      this.job = null;
+      return t;
+    }
     if (this.booting && this.boot && this.boot.pieces.length - this.booting.length < this.boot.stop) {
       this.booting = null;
       this.mode = 'rom';
@@ -375,7 +392,7 @@ export class Session {
 
   prompt(): string {
     if (this.remote) return this.remote.prompt();
-    if (this.booting) return '';
+    if (this.booting || this.job) return '';
     if (this.pending.length) return this.pending[this.pending.length - 1].prompt.split('\n').pop()!;
     const d = this.d;
     if (!d) return '> ';
@@ -446,6 +463,7 @@ export class Session {
     }
     const d = this.d;
     if (!d) return { text: '% Device no longer exists' };
+    if (this.job) return { text: '' }; // it runs until Ctrl+C
     if (this.booting) {
       // a script does not wait: the rest of the start at once, then the line
       const out: string[] = [];
@@ -478,6 +496,7 @@ export class Session {
       const need = this.needLogin || !!lineMethods(d, 'con');
       this.needLogin = false;
       this.ready = true;
+      this.left = false;
       const t = this.banners();
       this.loginFlow();
       if (need || !raw.trim()) return { text: t.join('\n') };
@@ -706,6 +725,16 @@ export class Session {
     this.view = '';
     this.user = '';
     if (lineMethods(this.d, 'con')) this.needLogin = true;
+  }
+  left = false; // closed by the exec-timeout, nobody has pressed RETURN yet
+  late: string[] = []; // text that is not on the screen yet
+  /** the exec-timeout of the console is over */
+  timeOut() {
+    this.pending = [];
+    this.doExitExec();
+    this.ready = false;
+    this.left = true;
+    this.late.push(this.leaveText());
   }
   /** the console after "exit", or after the exec-timeout */
   leaveText(): string {
@@ -948,8 +977,36 @@ export class Session {
 }
 
 /** reload: everybody who is connected to the device loses the session */
-export function startAgain(topo: Topology, d: Device) {
+export function startAgain(topo: Topology, d: Device, how: 'reload' | 'power-on' = 'reload') {
   for (const s of vtyList(topo, d.id)) s.closed = true;
-  bootDevice(topo, d, 'reload');
+  bootDevice(topo, d, how);
+}
+
+/** commands that run until Ctrl+C do their next step */
+export function runJobs(topo: Topology) {
+  const now = netTime(topo);
+  for (const s of sessionsOf(topo)) {
+    if (!s.job || s.job.next > now) continue;
+    s.late.push(s.job.step());
+    s.job.next = now + s.job.every;
+    if (s.late.length > 1000) s.late.splice(0, 500);
+  }
+}
+
+/** "exec-timeout" on a line: sessions in which nobody has typed for so long are closed. Only a configured value counts, not the 10 minutes of IOS. */
+export function idleSessions(topo: Topology): boolean {
+  let hit = false;
+  for (const s of sessionsOf(topo)) {
+    if (s.isPc || !s.d?.ios || !s.ready || s.booting || s.mode === 'rom' || s.needLogin) continue;
+    const t = lineOf(s.d.ios, s.vty ? 'vty' : 'con', s.vtyNo).execTimeout;
+    const sec = t ? t.split(' ').reduce((n, x, k) => n + Number(x) * (k ? 1 : 60), 0) : 0;
+    // while a Telnet or SSH session is open, the line behind it is in use
+    if (!sec || s.remote || netTime(topo) - s.used < sec * 1000) continue;
+    if (s.vty) s.closed = true;
+    else if (s.mode === 'user' && !s.pending.length && s.left) continue;
+    else s.timeOut();
+    hit = true;
+  }
+  return hit;
 }
 export { forget };

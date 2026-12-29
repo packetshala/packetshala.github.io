@@ -1,6 +1,7 @@
 // IPv6 operational state: interface addresses (manual, EUI-64, link-local,
 // SLAAC from router advertisements), IPv6 routing tables (connected, local,
 // static, OSPFv3) and OSPFv3 adjacencies. Cached per topology revision.
+import { drMemory, electDr, runningNbrs, runningRid } from './elect';
 import type { Device, Iface, Ospf6Process, Packet, Topology } from './types';
 import { checkAcl6 } from './acl6';
 import { getState, type DerivedState } from './compute';
@@ -477,12 +478,11 @@ function computeOspf6(topo: Topology, st: DerivedState, s6: State6) {
         role: i.kind === 'loopback' ? 'LOOP' : i.kind === 'serial' ? 'P2P' : 'WAIT',
       });
     }
-    if (proc?.routerId) od.rid = proc.routerId;
-    else {
+    od.rid = runningRid(topo, d, 'ospf6Run', od.pid, proc?.routerId, () => {
       const pickMax = (l: string[]) => l.sort((a, b) => ipToInt(b) - ipToInt(a))[0];
       const loops = d.interfaces.filter((i) => i.kind === 'loopback' && i.ip && !i.shutdown).map((i) => i.ip!);
-      od.rid = loops.length ? pickMax(loops) : pickMax(d.interfaces.filter((i) => i.ip && upAt(st, d, i)).map((i) => i.ip!));
-    }
+      return loops.length ? pickMax(loops) : pickMax(d.interfaces.filter((i) => i.ip && upAt(st, d, i)).map((i) => i.ip!));
+    });
     if (!od.rid) od.problems.push('%OSPFv3-4-NORTRID: OSPFv3 process could not pick a router-id, please configure manually ("router-id x.x.x.x" under "ipv6 router ospf")');
   }
   const rids = new Map<string, string>();
@@ -528,8 +528,13 @@ function computeOspf6(topo: Topology, st: DerivedState, s6: State6) {
     }
   }
   // DR / BDR (elected by priority, then router-id)
+  const memory = new Map<Device, NonNullable<Device['runtime']['dr6']>>();
   for (const d of devs) {
     const od = s6.ospf.get(d.id)!;
+    runningNbrs(topo, d.runtime.ospf6Run, od.nbrs.length);
+    if (!od.rid) continue;
+    const mem: NonNullable<Device['runtime']['dr6']> = {};
+    memory.set(d, mem);
     for (const oi of od.ifaces) {
       if (oi.loopback || oi.passive) continue;
       const nb = od.nbrs.filter((n) => n.iface === oi.iface);
@@ -537,10 +542,15 @@ function computeOspf6(topo: Topology, st: DerivedState, s6: State6) {
         for (const n of nb) n.state = 'FULL/  -';
         continue;
       }
-      const parts = [{ rid: od.rid!, prio: oi.prio, self: true }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, self: false }))];
-      const elig = parts.filter((p) => p.prio > 0).sort((a, b) => b.prio - a.prio || ipToInt(b.rid) - ipToInt(a.rid));
-      const dr = elig[0];
-      const bdr = elig[1];
+      const old = d.runtime.dr6?.[oi.iface];
+      const parts = [{ rid: od.rid!, prio: oi.prio, self: true, mem: old }, ...nb.map((n) => ({ rid: n.rid, prio: n.prio, self: false, mem: topo.devices[n.dev].runtime.dr6?.[n.peerIface] }))];
+      const e = electDr(topo, parts);
+      mem[oi.iface] = drMemory(topo, old, oi.dead, e);
+      if (e === 'wait') {
+        for (const n of nb) n.state = '2WAY/DROTHER';
+        continue;
+      }
+      const { dr, bdr } = e;
       oi.dr = dr?.rid;
       oi.bdr = bdr?.rid;
       oi.role = !nb.length ? 'DR' : dr?.self ? 'DR' : bdr?.self ? 'BDR' : 'DROTHER';
@@ -551,6 +561,13 @@ function computeOspf6(topo: Topology, st: DerivedState, s6: State6) {
       }
     }
   }
+  if (topo.live)
+    for (const d of Object.values(topo.devices)) {
+      const m = memory.get(d);
+      if (m && Object.keys(m).length) d.runtime.dr6 = m;
+      else delete d.runtime.dr6;
+      if (!s6.ospf.has(d.id)) delete d.runtime.ospf6Run;
+    }
   // SPF
   type Pref = { prefix: bigint; len: number; cost: number; area: number; dev: string };
   const prefixes: Pref[] = [];
@@ -581,7 +598,9 @@ function computeOspf6(topo: Topology, st: DerivedState, s6: State6) {
       const uod = s6.ospf.get(u)!;
       for (const n of uod.nbrs) {
         if (!s6.ospf.get(n.dev)?.nbrs.some((x) => x.dev === u && x.peerIface === n.iface)) continue;
-        const nd = dist.get(u)! + uod.ifaces.find((x) => x.iface === n.iface)!.cost;
+        const ui = uod.ifaces.find((x) => x.iface === n.iface)!;
+        if (!ui.serial && !ui.dr) continue; // no designated router yet: nobody is FULL
+        const nd = dist.get(u)! + ui.cost;
         const hops = u === d.id ? [{ ip: n.ll, iface: n.iface }] : first.get(u)!;
         const cur = dist.get(n.dev);
         if (cur === undefined || nd < cur) {

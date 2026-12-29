@@ -13,6 +13,11 @@ export const nbrAge = (topo: Topology, d: Device, k: string): string => fmtAge(n
 const seed = (s: string) => [...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
 /** seconds since the last message of something that is sent every N seconds */
 export const sinceLast = (topo: Topology, d: Device, every: number, who: string): number => Math.floor((netTime(topo) - sinceStart(d)) / 1000 + (seed(who) % every)) % every;
+/** how many of them were sent or received since the network time "from" */
+export function beats(topo: Topology, d: Device, every: number, who: string, from: number): number {
+  const n = (t: number) => Math.floor((Math.floor((t - sinceStart(d)) / 1000) + (seed(who) % every)) / every);
+  return every > 0 ? n(netTime(topo)) - n(from) : 0;
+}
 /** seconds until a neighbour is given up when no further hello comes */
 export const holdLeft = (topo: Topology, d: Device, hold: number, every: number, who: string): number => Math.max(0, hold - 1 - sinceLast(topo, d, every, who));
 export const hms = (s: number): string => fmtAge(s * 1000);
