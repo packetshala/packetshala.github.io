@@ -95,7 +95,7 @@ export function ServerServices({ dev }: { dev: Device }) {
       {tab === 'syslog' && (
         <div>
           <p className="mb-1 text-muted">Messages from devices configured with "logging host &lt;ip&gt;":</p>
-          <pre className="max-h-64 overflow-auto rounded bg-term p-2 font-mono text-xs text-termfg">{sv.syslog.logs.join('\n') || '(no messages)'}</pre>
+          <pre tabIndex={0} className="max-h-64 overflow-auto rounded bg-term p-2 font-mono text-xs text-termfg">{sv.syslog.logs.join('\n') || '(no messages)'}</pre>
           {sv.syslog.logs.length > 0 && (
             <Button size="sm" className="mt-1" onClick={() => ((sv.syslog.logs = []), bump())}>
               Clear
@@ -137,7 +137,7 @@ function Files({ files, bump }: { files: FileEntry[]; bump: () => void }) {
           <summary className="cursor-pointer font-mono text-xs">
             {f.name} ({f.content.length} bytes)
           </summary>
-          <pre className="mt-1 max-h-60 overflow-auto text-xs">{f.content}</pre>
+          <pre tabIndex={0} className="mt-1 max-h-60 overflow-auto text-xs">{f.content}</pre>
           <Button size="sm" variant="ghost" onClick={() => (files.splice(i, 1), bump())}>
             <Trash2 size={13} /> Delete file
           </Button>
@@ -198,7 +198,7 @@ function AaaService({ dev, bump }: { dev: Device; bump: () => void }) {
       <Users title="Users" users={a.users} bump={bump} />
       <div>
         <h4 className="font-semibold">Requests</h4>
-        <pre className="max-h-52 overflow-auto rounded bg-term p-2 font-mono text-xs text-termfg">{a.log?.join('\n') || '(no requests yet)'}</pre>
+        <pre tabIndex={0} className="max-h-52 overflow-auto rounded bg-term p-2 font-mono text-xs text-termfg">{a.log?.join('\n') || '(no requests yet)'}</pre>
         {!!a.log?.length && (
           <Button size="sm" className="mt-1" onClick={() => ((a.log = []), bump())}>
             Clear

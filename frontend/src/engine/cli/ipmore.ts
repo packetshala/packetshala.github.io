@@ -62,7 +62,6 @@ function registerIface(cmd: Reg) {
     if (isSwitchType(c.d.type) && i.switchport && i.kind !== 'vlan') return '% Invalid input detected: this is a layer 2 port';
     if (!isValidMask(mask)) return `Bad mask 0x${ipToInt(mask).toString(16).toUpperCase()} for address ${ip}`;
     if (maskToPrefix(mask) < 31 && (ip === networkOf(ip, mask) || ip === broadcastOf(ip, mask))) return `Bad mask /${maskToPrefix(mask)} for address ${ip}`;
-    if (!i.ip) return '% The primary address must be configured first';
     if (i.ip === ip) return '% Secondary address cannot be the same as the primary address';
     for (const o of c.d.interfaces) for (const x of [...(o.ip ? [{ ip: o.ip, mask: o.mask! }] : []), ...(o.secondary ?? [])]) if (o !== i && (sameSubnet(ip, x.ip, x.mask) || sameSubnet(x.ip, ip, mask))) return `% ${networkOf(ip, mask)} overlaps with ${o.name}`;
     i.secondary = [...(i.secondary ?? []).filter((x) => x.ip !== ip), { ip, mask }];
@@ -507,7 +506,10 @@ function registerDhcp(cmd: Reg) {
     return net(x, str(a, 'net'), prefixToMask(f < 128 ? 8 : f < 192 ? 16 : 24));
   });
   P('network <ip:net> <ip:mask>', (x, a) => net(x, str(a, 'net'), str(a, 'mask')));
-  P('network <ip:net> /<num:p:1-30>', (x, a) => net(x, str(a, 'net'), prefixToMask(Number(a.p))));
+  P('network <ip:net> <word:p>', (x, a) => {
+    const m = /^\/(\d+)$/.exec(str(a, 'p'));
+    return m && Number(m[1]) >= 1 && Number(m[1]) <= 30 ? net(x, str(a, 'net'), prefixToMask(Number(m[1]))) : INVALID;
+  });
   P('no network', (x) => void (x.network = x.mask = undefined));
   const host = (x: DhcpPool, ip: string, mask: string): string | void => {
     if (x.network) return '% This command may not be used with network, origin, vrf or relay pools.';

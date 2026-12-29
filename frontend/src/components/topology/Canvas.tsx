@@ -584,7 +584,7 @@ function PortLabel({
     <div
       className={cx(
         'nodrag nopan pointer-events-auto absolute cursor-move touch-none rounded border px-1 font-mono text-[10px] leading-tight whitespace-nowrap select-none',
-        lit ? 'z-10 border-accent bg-accent text-white' : 'border-line bg-panel/90 text-muted',
+        lit ? 'z-10 border-accent bg-btn text-white' : 'border-line bg-panel/90 text-muted',
       )}
       style={{ transform: `translate(-50%,-50%) translate(${x}px,${y}px)` }}
       title={`${full} of ${owner} - drag to move this label, double-click to put it back`}

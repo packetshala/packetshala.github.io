@@ -147,7 +147,7 @@ export function DeviceWindow({ deviceId, area, onClose, onDock }: { deviceId: st
           <div className="absolute top-0 left-0 h-full w-1.5 cursor-ew-resize hover:bg-accent/40" {...handlers({ l: true })} aria-hidden />
           <div className="absolute top-0 right-0 h-full w-1.5 cursor-ew-resize hover:bg-accent/40" {...handlers({ r: true })} aria-hidden />
           <div className="absolute bottom-0 left-0 h-1.5 w-full cursor-ns-resize hover:bg-accent/40" {...handlers({ b: true })} aria-hidden />
-          <div className="absolute right-0 bottom-0 h-3.5 w-3.5 cursor-nwse-resize" {...handlers({ r: true, b: true })} aria-label="Resize window" title="Drag to resize">
+          <div className="absolute right-0 bottom-0 h-3.5 w-3.5 cursor-nwse-resize" {...handlers({ r: true, b: true })} aria-hidden title="Drag to resize">
             <svg viewBox="0 0 10 10" className="h-full w-full text-muted" aria-hidden>
               <path d="M9 3 L3 9 M9 6 L6 9" stroke="currentColor" strokeWidth="1.2" />
             </svg>

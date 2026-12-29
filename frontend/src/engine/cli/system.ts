@@ -217,6 +217,7 @@ function registerStart(cmd: Reg) {
     const w = str(a, 'f').trim();
     const m = /^flash(?:0)?:?\/?\s*(\S+)?$/i.exec(w);
     if (!m && /^(tftp|ftp|rcp)\b/i.test(w)) return void c.out.push('% PacketShala: a start over the network is not simulated. Copy the image to flash: first.');
+    if (!m && /\s/.test(w)) return void c.out.push(INVALID);
     const file = m ? m[1] : w;
     const l = isSwitchType(c.d.type) ? (ios(c).bootSystem = []) : boots(c); // a switch keeps one path
     const line = `flash:${file ? file : ''}`;
@@ -275,7 +276,7 @@ function registerSessions(cmd: Reg) {
   };
   for (const v of ['', '-v {1|2} ']) {
     cmd(EXEC, `ssh ${v}-l <word:user> <word:host>`, (c, a) => (free(c), say(c, c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')))));
-    cmd(EXEC, `ssh -l <word:user> ${v}<word:host>`, (c, a) => (free(c), say(c, c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')))));
+    if (v) cmd(EXEC, `ssh -l <word:user> ${v}<word:host>`, (c, a) => (free(c), say(c, c.s.openVty(str(a, 'host'), 'ssh', str(a, 'user')))));
   }
   cmd(EXEC, 'telnet <word:host> [<num:port:1-65535>]', (c, a) => {
     if (a.port === undefined || Number(a.port) === 23) return void (free(c), say(c, c.s.openVty(str(a, 'host'), 'telnet')));
@@ -655,7 +656,7 @@ function registerLines(cmd: Reg) {
   const enter = (c: CliCtx, kind: 'con' | 'vty' | 'aux', a = 0, b = a) => {
     if (kind === 'vty') {
       if (b < a) return void c.out.push('% Bad line number - the second number must be higher');
-      if (b > vtyMax(c.d)) ios(c).vtyMax = 15; // more lines are created
+      if (b > vtyMax(c.d)) ios(c).vtyMax = b; // more lines are created
     }
     c.s.lineKind = kind;
     c.s.lineRange = [a, b];
@@ -679,6 +680,7 @@ function registerLines(cmd: Reg) {
   cmd('config', 'line <num:a:0-499> <num:b:1-499>', abs);
   cmd('config', 'line tty <num:a:2-90> [<num:b:2-90>]', (c) => c.out.push('% Bad line number - TTY lines need an asynchronous module'), { devs: 'router,firewall' });
   cmd('config', 'no line vty <num:a:5-15> [<num:b:5-15>]', (c, a) => {
+    if (isSwitchType(c.d.type)) return void c.out.push("% Can't delete last 16 VTY lines");
     ios(c).vtyMax = Math.max(4, Number(a.a) - 1);
   });
 
@@ -926,7 +928,7 @@ function registerMisc(cmd: Reg) {
           done(lines.join('\n'));
         }
         return '';
-      });
+      }, true);
     next(true);
   });
   cmd('config', 'no banner {motd|login|exec}:k', (c, a) => void delete ios(c)[KEY[str(a, 'k') as 'motd']]);
@@ -938,7 +940,7 @@ function registerMisc(cmd: Reg) {
   // ---- SSH
   cmd('config', 'ip ssh version <num:v:1-2>', (c, a) => {
     const o = ios(c);
-    if (Number(a.v) === 2 && (o.rsaBits ?? 0) < 768) return void c.out.push('Please create RSA keys (of at least 768 bits size) to enable SSH v2.');
+    if (Number(a.v) === 2 && (o.rsaBits ?? 0) < 768) c.out.push('Please create RSA keys (of at least 768 bits size) to enable SSH v2.');
     o.sshVersion = Number(a.v);
     o.sshFixed = true;
   });

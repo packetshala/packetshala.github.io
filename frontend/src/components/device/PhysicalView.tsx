@@ -330,7 +330,7 @@ export function PhysicalTab({ dev }: { dev: Device }) {
         {model.notes && <p className="mb-2 text-xs text-warn">{model.notes}</p>}
         {!IOS_TYPES.has(dev.type) && <p className="mb-2 text-xs text-muted">For this device type the PacketShala interface names stay the same on every model ({simPorts.map((p) => p.name).join(', ')}); the model changes the drawing, labels and specification only.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={modelPick || hw.model} onChange={(e) => setModelPick(e.target.value)} disabled={locked}>
+          <Select value={modelPick || hw.model} onChange={(e) => setModelPick(e.target.value)} disabled={locked} aria-label="Hardware model">
             {modelsFor(dev.type).map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name} (~{m.year}, {m.era})

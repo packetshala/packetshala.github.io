@@ -95,7 +95,7 @@ export function MyLabsPage() {
         <Card title="How it works">
           <ol className="list-decimal space-y-1.5 pl-5 text-sm">
             <li>
-              Build the network in the <Link className="text-accent hover:underline" to="/simulator">simulator</Link>, the way the student should get it. For a troubleshooting lab: with the mistake in it.
+              Build the network in the <Link className="text-accent underline" to="/simulator">simulator</Link>, the way the student should get it. For a troubleshooting lab: with the mistake in it.
             </li>
             <li>
               Press <b>Make a lab</b> (also in the bar of the simulator) and write the title and the steps.

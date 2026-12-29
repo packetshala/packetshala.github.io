@@ -5,7 +5,7 @@ import { emptyTopology, createDevice } from '../../engine/devices';
 
 const ERR = /^% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)/;
 const switchCats = ['Switching', 'STP & EtherChannel'];
-const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session/;
+const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session|arp access-list|^permit ip mac|mac address-table|dtp|vlan database|vlan id|ip source binding|port-channel/;
 
 it('every reference example runs in PacketShala', () => {
   const bad: string[] = [];
@@ -45,6 +45,9 @@ it('every reference example runs in PacketShala', () => {
       ephonedn: ['enable', 'configure terminal', 'telephony-service', 'max-dn 5', 'ephone-dn 1'],
       ephone: ['enable', 'configure terminal', 'telephony-service', 'max-dn 5', 'max-ephones 5', 'ephone-dn 1', 'number 101', 'ephone 1'],
       dialpeer: ['enable', 'configure terminal', 'dial-peer voice 2 voip'],
+      view: ['enable', 'configure terminal', 'aaa new-model', 'parser view T'],
+      archive: ['enable', 'configure terminal', 'archive'],
+      arpacl: ['enable', 'configure terminal', 'arp access-list T'],
     };
     if (r.cmd === 'clock rate' || r.cmd === 'encapsulation ppp') pre.if = ['enable', 'configure terminal', 'interface s0/1/0'];
     if (r.cmd === 'ppp authentication') pre.if = ['enable', 'configure terminal', 'interface s0/1/0', 'encapsulation ppp'];

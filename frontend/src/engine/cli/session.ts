@@ -36,6 +36,7 @@ interface Pending {
   prompt: string;
   secret: boolean;
   cb: (input: string) => string;
+  multi?: boolean; // the lines of a text (banner): the next lines of a pasted configuration belong to it
 }
 
 // "login block-for": failed vty (SSH / Telnet) logins per device, and the end of quiet mode
@@ -208,8 +209,8 @@ export class Session {
     for (const x of this.suspended) x.s.setTopology(t);
   }
 
-  ask(prompt: string, secret: boolean, cb: (input: string) => string) {
-    this.pending.push({ prompt, secret, cb });
+  ask(prompt: string, secret: boolean, cb: (input: string) => string, multi = false) {
+    this.pending.push({ prompt, secret, cb, multi });
   }
 
   get secretInput(): boolean {
@@ -619,7 +620,9 @@ export class Session {
   runAsPriv(line: string, out: string[]) {
     const saved = { mode: this.mode, ifaces: this.ifaces };
     this.mode = 'priv';
-    this.execute(line, out);
+    const text: string[] = [];
+    this.execute(line, text);
+    out.push(...text.filter(Boolean));
     if (this.mode === 'priv' || this.mode === 'user') {
       this.mode = saved.mode;
       this.ifaces = saved.ifaces;
@@ -630,7 +633,9 @@ export class Session {
   runAsConfig(line: string, out: string[]) {
     const saved = this.mode;
     this.mode = 'config';
-    this.execute(line, out);
+    const text: string[] = [];
+    this.execute(line, text);
+    out.push(...text.filter(Boolean));
     this.mode = saved;
   }
 
@@ -832,7 +837,7 @@ export class Session {
     const fail = (u: string) => loginFailed(this.topo, t, u, src, port);
     const enter = (r: Pick<LoginResult, 'level'>, u = '') => {
       const rs = new Session(this.topo, t.id, { vty: true });
-      Object.assign(rs, { vtyNo: no, from: src, user: u, proto, quiet: this.quiet });
+      Object.assign(rs, { vtyNo: no, from: src, target: ip, user: u, proto, quiet: this.quiet });
       const banner = proto === 'ssh' && t.ios!.banner && !line.noMotd ? `${t.ios!.banner}\n` : '';
       const text = rs.enter(r, line);
       this.remoteNo = this.freeNo();
@@ -917,9 +922,7 @@ export class Session {
     return true;
   }
   /** the address this VTY session was opened to */
-  get target(): string {
-    return this.d.interfaces.find((i) => i.ip)?.ip ?? hostOf(this.d);
-  }
+  target = '';
   resume(n?: number): string {
     const l = this.suspended;
     for (const x of [...l]) if (x.s.closed || !this.topo.devices[x.s.deviceId]) l.splice(l.indexOf(x), 1);

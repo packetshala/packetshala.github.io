@@ -399,7 +399,7 @@ export function ZoomView({ W, H, render, tall, footer }: { W: number; H: number;
   const left = m ? (m.px + 18 + cardW > ow ? Math.max(0, m.px - 18 - cardW) : m.px + 18) : 0;
   const top = m ? m.py + 26 : 0;
   const style = tall ? { maxHeight: Math.min(H * 1.6, 420), width: 'auto', maxWidth: '100%' } : { maxWidth: W * 1.6, minWidth: Math.min(W * 1.1, 1400) };
-  const btn = (on: boolean) => `rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer ${on ? 'bg-accent text-white' : 'text-muted hover:text-fg'}`;
+  const btn = (on: boolean) => `rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer ${on ? 'bg-btn text-white' : 'text-muted hover:text-fg'}`;
   return (
     <div ref={outer} className="relative" onMouseLeave={() => (setM(null), setInfo(null))}>
       <div className="mb-1 flex items-center gap-1 text-[11px]">

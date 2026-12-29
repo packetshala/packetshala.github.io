@@ -63,8 +63,9 @@ function ifaceLines(d: Device, i: Iface): string[] {
     }
   }
   if (sw && !i.switchport && (i.kind === 'eth' || i.kind === 'portchannel')) L.push(' no switchport');
+  for (const x of i.secondary ?? []) L.push(` ip address ${x.ip} ${x.mask} secondary`);
   if (i.dhcpClient) L.push(' ip address dhcp');
-  else if (i.ip && i.mask) L.push(...(i.secondary ?? []).map((x) => ` ip address ${x.ip} ${x.mask} secondary`), ` ip address ${i.ip} ${i.mask}`);
+  else if (i.ip && i.mask) L.push(` ip address ${i.ip} ${i.mask}`);
   else if (!(sw && i.switchport && i.kind !== 'vlan') && d.type !== 'wrouter') L.push(' no ip address');
   for (const h of i.helpers || []) L.push(` ip helper-address ${h}`);
   if (i.aclIn) L.push(` ip access-group ${i.aclIn} in`);
@@ -145,7 +146,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   for (const [h, ip] of Object.entries(ios.hosts)) L.push(`ip host ${h} ${ip}`);
   if (d.type === 'l3switch' && ios.ipRouting) L.push('ip routing');
   if (ios.ipv6Routing) L.push('ipv6 unicast-routing');
-  if (ios.rsaBits && ios.sshVersion && (ios.sshVersion === 2 || ios.sshFixed)) L.push(`ip ssh version ${ios.sshVersion}`);
+  if (ios.sshVersion && (ios.sshFixed || (ios.rsaBits && ios.sshVersion === 2))) L.push(`ip ssh version ${ios.sshVersion}`);
   if (ios.sshTimeout !== undefined) L.push(`ip ssh time-out ${ios.sshTimeout}`);
   if (ios.sshRetries !== undefined) L.push(`ip ssh authentication-retries ${ios.sshRetries}`);
   if (ios.sshSource) L.push(`ip ssh source-interface ${ios.sshSource}`);
@@ -188,7 +189,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   for (const o of ios.ospf) {
     L.push(`router ospf ${o.pid}`);
     if (o.routerId) L.push(` router-id ${o.routerId}`);
-    if (!o.noLog) L.push(' log-adjacency-changes');
+    L.push(o.noLog ? ' no log-adjacency-changes' : ' log-adjacency-changes');
     if (o.refBw) L.push(` auto-cost reference-bandwidth ${o.refBw}`);
     L.push(...ospfAreaLines(o));
     if (o.passiveDefault) {
@@ -249,8 +250,8 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   if (ios.banner) L.push(`banner motd ^C${ios.banner}^C`);
   for (const [n, x] of Object.entries(ios.aliases ?? {})) L.push(`alias exec ${n} ${x}`);
   L.push(...privLines(ios), '!');
-  const line = (title: string, l: IosConfig['lineCon']) => {
-    L.push(title);
+  const line = (vty: boolean, l: IosConfig['lineCon']): string[] => {
+    const L: string[] = [];
     if (l.sessionLimit !== undefined) L.push(` session-limit ${l.sessionLimit}`);
     if (l.accessClass) L.push(` access-class ${l.accessClass} in`);
     if (l.accessClassOut) L.push(` access-class ${l.accessClassOut} out`);
@@ -263,10 +264,11 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
       if (l.aaaList) L.push(` login authentication ${l.aaaList}`);
     } else if (l.login === 'login') L.push(' login');
     else if (l.login === 'local') L.push(' login local');
+    else if (vty) L.push(' no login');
     if (l.history !== undefined) L.push(l.history ? ` history size ${l.history}` : ' no history');
     if (l.noExec) L.push(' no exec');
     if (l.noMotd) L.push(' no motd-banner');
-    if (title.startsWith('line vty') && l.transport !== 'all') L.push(` transport input ${l.transport}`);
+    if (vty && l.transport !== 'all') L.push(` transport input ${l.transport}`);
     if (l.transportOut) L.push(` transport output ${l.transportOut === 'all' ? 'all' : l.transportOut}`);
     const p = l.port ?? {};
     if (p.speed !== undefined) L.push(` speed ${p.speed}`);
@@ -275,14 +277,22 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     if (p.stop) L.push(` stopbits ${p.stop}`);
     if (p.flow) L.push(` flowcontrol ${p.flow}`);
     for (const x of l.extra ?? []) L.push(` ${x}`);
+    return L;
   };
-  line('line con 0', ios.lineCon);
+  L.push('line con 0', ...line(false, ios.lineCon));
   L.push('!');
   if (!isSwitchType(d.type)) {
-    line('line aux 0', ios.lineAux ?? { login: 'none', transport: 'none' });
+    L.push('line aux 0', ...line(false, ios.lineAux ?? { login: 'none', transport: 'none' }));
     L.push('!');
   }
-  for (const r of vtyRuns(d, ios)) line(r.a === r.b ? `line vty ${r.a}` : `line vty ${r.a} ${r.b}`, r.cfg);
+  const runs: { a: number; b: number; l: string[] }[] = [];
+  for (const r of vtyRuns(d, ios)) {
+    const l = line(true, r.cfg);
+    const last = runs.at(-1);
+    if (last && r.a !== 5 && last.l.join('\n') === l.join('\n')) last.b = r.b;
+    else runs.push({ a: r.a, b: r.b, l });
+  }
+  for (const r of runs) L.push(r.a === r.b ? `line vty ${r.a}` : `line vty ${r.a} ${r.b}`, ...r.l);
   L.push('!', ...ntpLines(ios), '!', 'end');
   const k = L.indexOf('Current configuration : 0 bytes');
   L[k] = `Current configuration : ${L.slice(k + 1).reduce((n, x) => n + x.length + 1, 0)} bytes`;

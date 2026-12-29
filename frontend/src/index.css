@@ -11,6 +11,8 @@
   --color-muted: var(--c-muted);
   --color-accent: var(--c-accent);
   --color-accent2: var(--c-accent2);
+  --color-btn: var(--c-btn);
+  --color-btn2: var(--c-btn2);
   --color-ok: var(--c-ok);
   --color-warn: var(--c-warn);
   --color-bad: var(--c-bad);
@@ -26,11 +28,13 @@
   --c-line: #d9e0ea;
   --c-fg: #17202c;
   --c-muted: #5a6879;
-  --c-accent: #2275dd;
-  --c-accent2: #185fb8;
-  --c-ok: #0b7a2a;
-  --c-warn: #a86400;
-  --c-bad: #c62828;
+  --c-accent: #1960bb;
+  --c-accent2: #144f9b;
+  --c-btn: #2275dd; /* background under white text: contrast 4.5 or more */
+  --c-btn2: #185fb8;
+  --c-ok: #0a6b26;
+  --c-warn: #8a5100;
+  --c-bad: #b82222;
   --c-term: #0d1117;
   --c-termfg: #d6e2ee;
   --chart-1: #2275dd;
@@ -49,6 +53,8 @@
   --c-muted: #8b9aae;
   --c-accent: #3a8ef0;
   --c-accent2: #64a7f4;
+  --c-btn: #2571d9;
+  --c-btn2: #1d63c4;
   --c-ok: #33c25c;
   --c-warn: #e2a536;
   --c-bad: #f05a57;

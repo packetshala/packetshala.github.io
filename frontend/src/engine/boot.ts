@@ -45,7 +45,7 @@ function chooseImage(d: Device): { file?: FileEntry; notes: string[] } {
   return { file: f, notes };
 }
 
-const HASH = '#'.repeat(74);
+const HASH = '#'.repeat(58);
 
 /** start the device. how: what "show version" says about the reason */
 export function bootDevice(topo: Topology, d: Device, how: 'power-on' | 'reload'): Boot {

@@ -306,7 +306,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
           ))}
         </div>
       )}
-      <div className="flex flex-wrap gap-x-3 border-t border-white/10 px-3 py-1 text-[11px] text-white/45 max-md:hidden">
+      <div className="flex flex-wrap gap-x-3 border-t border-white/10 px-3 py-1 text-[11px] text-white/60 max-md:hidden">
         {guide && (
           <button
             type="button"

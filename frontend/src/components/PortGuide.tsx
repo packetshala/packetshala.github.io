@@ -28,9 +28,9 @@ function Current({ g }: { g: GuideItem }) {
           <Peer g={g} />
         </>
       )}
-      <span className="text-white/45"> · this port: </span>
-      <span className={g.addr ? 'text-termfg' : 'text-white/45'}>{g.addr ?? 'no IP address'}</span>
-      {g.desc && <span className="text-white/45"> · description "{g.desc}"</span>}
+      <span className="text-white/60"> · this port: </span>
+      <span className={g.addr ? 'text-termfg' : 'text-white/60'}>{g.addr ?? 'no IP address'}</span>
+      {g.desc && <span className="text-white/60"> · description "{g.desc}"</span>}
     </span>
   );
 }
@@ -63,22 +63,22 @@ export function PortGuide({ topo, deviceId, mode, ifaces }: { topo: Topology; de
   } else if (cabled.length) {
     body = (
       <span>
-        <span className="text-white/45">Cables: </span>
+        <span className="text-white/60">Cables: </span>
         {cabled.slice(0, MAX_LIST).map((g, i) => (
           <span key={g.port}>
             {i > 0 && <span className="text-white/30"> · </span>}
             <b className="text-termfg">{g.port}</b> → {g.peer}
-            {g.addr && <span className="text-white/45"> ({g.addr})</span>}
+            {g.addr && <span className="text-white/60"> ({g.addr})</span>}
           </span>
         ))}
-        {cabled.length > MAX_LIST && <span className="text-white/45"> · +{cabled.length - MAX_LIST} more</span>}
+        {cabled.length > MAX_LIST && <span className="text-white/60"> · +{cabled.length - MAX_LIST} more</span>}
       </span>
     );
-  } else body = <span className="text-white/45">No cables on this device yet.</span>;
+  } else body = <span className="text-white/60">No cables on this device yet.</span>;
   const all = cabled.map((g) => `${g.port} -> ${g.peer}${g.addr ? ` (${g.addr})` : ''}`).join('\n');
   return (
     <div className="flex items-start gap-1.5 border-t border-white/10 px-3 py-1 text-[11.5px] leading-snug text-white/70" title={all || undefined} data-testid="port-guide" aria-live="polite">
-      <Cable size={13} className="mt-0.5 shrink-0 text-white/45" aria-hidden />
+      <Cable size={13} className="mt-0.5 shrink-0 text-white/60" aria-hidden />
       <div className="min-w-0 [overflow-wrap:anywhere]">{body}</div>
     </div>
   );

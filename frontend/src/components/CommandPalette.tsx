@@ -294,7 +294,7 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
                       onClick={() => pick(it)}
                       className={cx('flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2', on ? 'bg-accent/15' : 'hover:bg-panel2')}
                     >
-                      <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-md', on ? 'bg-accent text-white' : 'bg-panel2 text-muted')}>
+                      <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-md', on ? 'bg-btn text-white' : 'bg-panel2 text-muted')}>
                         {g.title === 'Recent' ? <Clock size={14} /> : it.icon}
                       </span>
                       <div className="min-w-0 flex-1">

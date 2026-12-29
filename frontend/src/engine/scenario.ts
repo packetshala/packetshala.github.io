@@ -49,12 +49,16 @@ export function applyConfig(topo: Topology, deviceId: string, script: string): s
   s.quiet = true; // no messages about links and neighbours for every line of a script
   const errors: string[] = [];
   for (const raw of script.split('\n')) {
+    if (s.pending.at(-1)?.multi) {
+      s.input(raw); // a line of a banner
+      continue;
+    }
     const line = raw.trim();
     if (!line || line.startsWith('!')) continue;
     const r = s.input(line);
     // auto-answer interactive prompts (crypto key, copy) with defaults
     let guard = 0;
-    while (s.pending.length && guard++ < 5) s.input('');
+    while (s.pending.length && !s.pending.at(-1)!.multi && guard++ < 5) s.input('');
     if (r.text) for (const l of r.text.split('\n')) if (ERR.test(l.trim())) errors.push(`${topo.devices[deviceId].name}: "${line}" -> ${l.trim()}`);
   }
   return errors;

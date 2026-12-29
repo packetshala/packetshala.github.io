@@ -65,7 +65,7 @@ export function compilePattern(p: string): Tok[] {
       const words = raw.slice(1, close).split('|');
       const name = raw.slice(close + 1).replace(/^:/, '') || undefined;
       out.push({ t: 'kw', words, name, opt });
-    } else out.push({ t: 'kw', words: [raw.toLowerCase()], opt });
+    } else out.push({ t: 'kw', words: raw.toLowerCase().split('|'), opt });
   }
   return out;
 }
@@ -214,7 +214,7 @@ export function matchLine<H>(cmds: CommandSpec<H>[], line: string): MatchResult<
   if (!finals.length) return { kind: 'incomplete' };
   finals.sort((a, b) => b.exact - a.exact || cmds[b.ci].toks.length - cmds[a.ci].toks.length);
   // prefer full-length keyword matches; among equals, first declared
-  const best = finals.filter((f) => f.exact === finals[0].exact).sort((a, b) => a.ci - b.ci)[0];
+  const best = finals.filter((f) => f.exact === finals[0].exact).sort((a, b) => a.ci - b.ci || a.pos - b.pos)[0]; // "lease 0 12": hours before minutes
   const args: Args = { ...best.args, kw: new Set(best.kws) };
   return { kind: 'ok', cmd: cmds[best.ci], args };
 }

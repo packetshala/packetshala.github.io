@@ -1,4 +1,20 @@
-**What is new in 2.4.0: a new packet flow**
+**What is new in 2.5.0: a complete command line**
+
+- **Almost 1000 new command forms (now 1930).** All `show`, `clear`, interface, DHCP, OSPF, EIGRP, switch and AAA commands of Packet Tracer for the topics that PacketShala has. `?` explains every word and every value, at every place.
+- **The start of a device is real:** boot text, Ctrl+C for ROMMON, `confreg 0x2142` for **password recovery**, `boot system`, and software images on flash: that you can copy from a TFTP server for an **upgrade**. Switches have the `switch:` prompt.
+- **Debug prints what really happens:** `debug ip icmp`, `ip packet`, `arp`, `ip nat`, `ip routing`, `ip ospf adj`, `eigrp`, `ppp authentication`, `ip dhcp server packet`, `standby`, `crypto isakmp` and more. Messages have time stamps, and `terminal monitor` brings them to a Telnet session.
+- **Several Telnet and SSH sessions at once:** Ctrl+Shift+6 and then x leaves a connection open, `show sessions` and `resume` bring you back. When all VTY lines are in use, the next login is refused.
+- **Privilege levels 0 to 15 and parser views** work, also with `username ... privilege`, `privilege exec level` and `enable secret level`.
+- **Interface settings with effect:** secondary addresses, MTU (OSPF stays in EXSTART when it differs), `no ip proxy-arp`, `no ip unreachables`, unicast RPF, `keepalive`, static ARP and MAC entries, protected ports, spanning tree cost and timers per VLAN, `default interface`.
+- **DHCP:** reservations for one PC, address conflicts, lease times, several DNS servers, statistics. A PC shows everything in `ipconfig /all`.
+- **Access lists** know all ICMP messages, DSCP, precedence, several ports and `log`. `no permit ...` and `resequence` edit them.
+- **Routing:** static routes with name, tag, `track` and `permanent`, `ip default-network`, EIGRP stub, K values and auto-summary, RIP versions and timers, the OSPF database in detail. `show ip route` shows the real age of a route.
+- **The terminal stops long outputs with `--More--`** (Space, Enter, or another key). You can switch this off below the terminal. The editing keys of IOS work too: Ctrl+A, E, U, K, P, N.
+- **75 new commands** in the Command Reference (now 360).
+- **Fixes:** a multi-line banner in a pasted configuration, `lease 0 12` (hours, not minutes), sub-interfaces are listed below their port, `show cdp neighbors` names the right router model, `privilege level` on a line, `clock timezone`, easier to read blue buttons.
+- **Honest limits:** PacketShala is not Cisco IOS. Software images are only names with a version, there is no Cisco software inside. Some commands are stored and shown but have no effect in a simulation, for example `ip tcp window-size`; the CLI says so.
+
+**Also in 2.4.0: a new packet flow**
 
 - **Packets move over the cables.** An envelope goes from device to device in the direction that the packet really takes. A broadcast goes out on every cable that it reaches, so you see why everybody hears an ARP question. Every protocol has its own colour. A green tick marks the device where the packet arrived, a red X the one that dropped it.
 - **Two clicks for a test:** press *Send packet* (or the P key), click the sender, then the receiver. For a ping, traceroute, web page, SSH or Telnet.

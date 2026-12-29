@@ -137,7 +137,7 @@ function databaseSummary(topo: Topology, d: Device): string {
   if (!me) return '% OSPF is not configured on this device';
   const all = lsdb(topo, d);
   const n = (t: LsaType, a?: number) => all.filter((x) => x.type === t && (a === undefined || x.area === a)).length;
-  const L = [`            OSPF Router with ID (${me.rid}) (Process ID ${me.pid})`];
+  const L = [`            OSPF Router with ID (${me.rid ?? '0.0.0.0'}) (Process ID ${me.pid})`];
   for (const a of [...new Set(me.ifaces.map((i) => i.area))].sort((x, y) => x - y)) {
     L.push('', `Area ${a} database summary`, '  LSA Type      Count    Delete   Maxage');
     const rows: [string, number][] = [['Router', n('router', a)], ['Network', n('network', a)], ['Summary Net', n('summary', a)], ['Summary ASBR', n('asbr-summary', a)], ['Type-7 Ext', n('nssa-external', a)]];

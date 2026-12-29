@@ -11,7 +11,7 @@ export function cx(...c: (string | false | null | undefined)[]) {
 type BtnVariant = 'primary' | 'ghost' | 'danger' | 'default' | 'ok';
 export function Button({ variant = 'default', size = 'md', className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: 'sm' | 'md' }) {
   const v = {
-    primary: 'bg-accent text-white hover:bg-accent2 border-transparent shadow-sm shadow-accent/25',
+    primary: 'bg-btn text-white hover:bg-btn2 border-transparent shadow-sm shadow-accent/25',
     ok: 'bg-ok text-white hover:opacity-90 border-transparent',
     danger: 'bg-bad/10 text-bad border-bad/40 hover:bg-bad/20',
     ghost: 'border-transparent hover:bg-panel2 text-fg',
@@ -144,23 +144,23 @@ export function Modal({ open, onClose, title, children, wide, full }: { open: bo
   );
 }
 
-export function Progress({ value, className, tone = 'accent' }: { value: number; className?: string; tone?: 'accent' | 'ok' | 'warn' | 'bad' }) {
+export function Progress({ value, className, tone = 'accent', name = 'Progress' }: { value: number; className?: string; tone?: 'accent' | 'ok' | 'warn' | 'bad'; name?: string }) {
   const bar = { accent: 'bg-accent', ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad' }[tone];
   return (
-    <div className={cx('h-2 w-full overflow-hidden rounded-full bg-panel2 ring-1 ring-line/60 ring-inset', className)} role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
+    <div className={cx('h-2 w-full overflow-hidden rounded-full bg-panel2 ring-1 ring-line/60 ring-inset', className)} role="progressbar" aria-label={name} aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
       <div className={cx('h-full rounded-full transition-[width] duration-500', bar)} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
     </div>
   );
 }
 
 /** Circular progress (0-100) with the value in the middle. */
-export function ProgressRing({ value, size = 120, stroke = 10, label, sub, tone = 'accent' }: { value: number; size?: number; stroke?: number; label?: ReactNode; sub?: ReactNode; tone?: 'accent' | 'ok' | 'warn' }) {
+export function ProgressRing({ value, size = 120, stroke = 10, label, sub, tone = 'accent', name = 'Progress' }: { name?: string; value: number; size?: number; stroke?: number; label?: ReactNode; sub?: ReactNode; tone?: 'accent' | 'ok' | 'warn' }) {
   const v = Math.max(0, Math.min(100, value));
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const color = { accent: 'var(--c-accent)', ok: 'var(--c-ok)', warn: 'var(--c-warn)' }[tone];
   return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} role="progressbar" aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100}>
+    <div className="relative shrink-0" style={{ width: size, height: size }} role="progressbar" aria-label={name} aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100}>
       <svg width={size} height={size} className="-rotate-90" aria-hidden>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--c-line)" strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - v / 100)} style={{ transition: 'stroke-dashoffset .6s ease' }} />
@@ -229,7 +229,7 @@ export function Code({ children, className }: { children: string; className?: st
   const toast = useApp((s) => s.toast);
   return (
     <div className={cx('group relative', className)}>
-      <pre className="overflow-x-auto rounded-md bg-term p-3 font-mono text-[12.5px] leading-snug whitespace-pre text-termfg">{children}</pre>
+      <pre tabIndex={0} className="overflow-x-auto rounded-md bg-term p-3 font-mono text-[12.5px] leading-snug whitespace-pre text-termfg">{children}</pre>
       <button
         className="absolute top-1.5 right-1.5 cursor-pointer rounded border border-white/20 bg-white/10 px-1.5 py-0.5 text-[11px] text-white opacity-0 group-hover:opacity-100"
         onClick={() => {

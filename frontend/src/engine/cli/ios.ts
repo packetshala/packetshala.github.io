@@ -59,7 +59,6 @@ function cmd(modes: string, pattern: string, handler: Handler, opts: { devs?: st
 }
 
 const EXEC = 'user,priv';
-const CFG_SUB = 'if,subif,ifrange,line,router,vlan,dhcp,stdacl,extacl,router6,eigrp,rip,radius,tacacs,aaagroup,raguard,bgp,routemap,isakmp,tset,cryptomap,ipsecprof,acl6,dhcp6,telephony,ephonedn,ephone,dialpeer';
 const IFM = 'if,subif,ifrange';
 const SW = 'switch,l3switch';
 const RT = 'router,l3switch,firewall';
@@ -181,10 +180,7 @@ cmd(EXEC, 'show port-security interface <if:if>', (c, a) => c.out.push(S.showPor
 // ---------------------------------------------------------------------------
 // global configuration
 // ---------------------------------------------------------------------------
-cmd('config,' + CFG_SUB, 'end', (c) => c.s.setMode('priv'));
 cmd('config', 'exit', (c) => c.s.setMode('priv'));
-cmd(CFG_SUB, 'exit', (c) => c.s.setMode('config'));
-cmd('config,' + CFG_SUB, 'do <rest:cmd>', (c, a) => c.s.runAsPriv(str(a, 'cmd'), c.out));
 
 cmd('config', 'hostname <word:name>', (c, a) => {
   const n = str(a, 'name');
@@ -205,7 +201,7 @@ export function pwTooShort(c: CliCtx, pw: string): boolean {
   return true;
 }
 cmd('config', 'security passwords min-length <num:n:0-16>', (c, a) => void (ios(c).minPasswordLength = Number(a.n) || undefined));
-cmd('config', 'no security passwords min-length', (c) => void (ios(c).minPasswordLength = undefined));
+cmd('config', 'no security passwords min-length [<num:n:0-16>]', (c) => void (ios(c).minPasswordLength = undefined));
 cmd('config', 'service password-encryption', (c) => void (ios(c).servicePwdEnc = true));
 cmd('config', 'no service password-encryption', (c) => void (ios(c).servicePwdEnc = false));
 // lines that Packet Tracer / IOS write into every running-config, so a pasted config is accepted
@@ -342,6 +338,11 @@ cmd('config', 'no vlan <vlist:v>', (c, a) => {
 }, { devs: SW });
 cmd('vlan', 'name <word:n>', (c, a) => {
   for (const v of c.s.vlans) if (ios(c).vlans[v]) ios(c).vlans[v].name = str(a, 'n');
+  vtpChanged(c.d);
+  bump(c);
+});
+cmd('vlan', 'no name [<word:n>]', (c) => {
+  for (const v of c.s.vlans) if (ios(c).vlans[v]) ios(c).vlans[v].name = v === 1 ? 'default' : `VLAN${String(v).padStart(4, '0')}`;
   vtpChanged(c.d);
   bump(c);
 });
@@ -598,18 +599,29 @@ cmd('config', 'ip nat inside source list <word:acl> pool <word:pool> [overload]'
   if (!n.pools[str(a, 'pool')]) c.out.push(`%Pool ${str(a, 'pool')} not found (define it with "ip nat pool")`);
   bump(c);
 }, { devs: RT });
-cmd('config', 'no ip nat inside source list <word:acl> <rest:x>', (c, a) => {
-  ios(c).nat.dynamics = ios(c).nat.dynamics.filter((x) => x.acl !== str(a, 'acl'));
+for (const p of ['', ' <rest:x>'])
+  cmd('config', `no ip nat inside source list <word:acl>${p}`, (c, a) => {
+    ios(c).nat.dynamics = ios(c).nat.dynamics.filter((x) => x.acl !== str(a, 'acl'));
+    bump(c);
+  }, { devs: RT });
+const natPool = (c: CliCtx, a: Args, mask: string) => {
+  const [n, s, e] = [str(a, 'n'), str(a, 's'), str(a, 'e')];
+  if (!isValidMask(mask)) return void c.out.push('%Invalid netmask');
+  if (ipToInt(e) < ipToInt(s)) return void c.out.push('%End address less than start address');
+  if (!sameSubnet(s, e, mask)) {
+    // the pool must fit into one subnet of this mask
+    let p = maskToPrefix(mask);
+    while (p > 0 && !sameSubnet(s, e, prefixToMask(p))) p--;
+    return void c.out.push(`%Pool ${n} mask ${mask} too small; should be at least ${prefixToMask(p)}`);
+  }
+  ios(c).nat.pools[n] = { start: s, end: e, mask };
   bump(c);
-}, { devs: RT });
+};
 cmd('config', 'ip nat pool <word:n> <ip:s> <ip:e> netmask <ip:m>', (c, a) => {
-  if (ipToInt(str(a, 'e')) < ipToInt(str(a, 's'))) return void c.out.push('%End address less than start address');
-  ios(c).nat.pools[str(a, 'n')] = { start: str(a, 's'), end: str(a, 'e'), mask: str(a, 'm') };
-  bump(c);
+  natPool(c, a, str(a, 'm'));
 }, { devs: RT });
 cmd('config', 'ip nat pool <word:n> <ip:s> <ip:e> prefix-length <num:p:1-32>', (c, a) => {
-  ios(c).nat.pools[str(a, 'n')] = { start: str(a, 's'), end: str(a, 'e'), mask: prefixToMask(Number(a.p)) };
-  bump(c);
+  natPool(c, a, prefixToMask(Number(a.p)));
 }, { devs: RT });
 cmd('config', 'no ip nat pool <word:n>', (c, a) => {
   delete ios(c).nat.pools[str(a, 'n')];
@@ -1177,3 +1189,9 @@ registerSystem(cmd);
 registerSwitching2(cmd);
 registerIpMore(cmd);
 registerL3More(cmd);
+
+// every mode below the global configuration has "exit", "end" and "do"
+const subModes = [...new Set(COMMANDS.flatMap((c) => c.modes))].filter((m) => !['user', 'priv', 'config', 'vlandb', 'rom'].includes(m)).join(',');
+cmd(subModes, 'exit', (c) => c.s.setMode('config'));
+cmd('config,' + subModes, 'end', (c) => c.s.setMode('priv'));
+cmd('config,' + subModes, 'do <rest:cmd>', (c, a) => c.s.runAsPriv(str(a, 'cmd'), c.out));

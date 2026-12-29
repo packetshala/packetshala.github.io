@@ -99,7 +99,7 @@ export function AnsibleTab({ dev }: { dev: Device }) {
             </span>{' '}
             · {res.dry ? 'nothing was changed' : res.ok ? 'finished' : 'finished with errors'}
           </div>
-          <pre className="max-h-96 overflow-auto rounded bg-term p-2 font-mono text-xs whitespace-pre-wrap text-termfg">{res.text}</pre>
+          <pre tabIndex={0} className="max-h-96 overflow-auto rounded bg-term p-2 font-mono text-xs whitespace-pre-wrap text-termfg">{res.text}</pre>
         </div>
       )}
       <p className="text-xs text-muted">Modules here: ios_command, ios_config (lines, parents, src, save_when), ios_vlans, ios_hostname, ios_facts, ios_ping and debug. Also vars, loop, when, register, and {'{{ variables }}'}. In the terminal: ansible-playbook -i {INV} {BOOK}</p>

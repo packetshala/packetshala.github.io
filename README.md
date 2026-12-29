@@ -88,7 +88,7 @@ You do **not** need Node.js to use PacketShala. The user interface is shipped al
 | **Troubleshooting** | 28 tickets (wrong IP or mask, wrong gateway, shutdown interface, broken or too long cable, duplex and speed mismatch, VLAN mismatch, trunk error, static route, OSPF, DHCP, DNS, ACL, NAT, four IPv6 tickets and four office tickets with IP phones, e-mail and a hub, each group on a network of its own). Each has symptoms, hints and a full explanation after you solve it. A *random ticket* combines two faults. |
 | **Office scenarios** | 8 realistic designs (small office, 50-user VLSM office, multi-floor L3 core, guest Wi-Fi, CCTV network, dual ISP, secured DMZ and branch over serial) with 22 challenges. |
 | **Quiz & exams** | Topic quizzes, random quizzes, timed exams with 20, 50 or 100 questions, and practical exams that use the simulator. Includes history, review of wrong answers and weak areas. The bank has more than 300 questions. |
-| **Command reference** | About 285 IOS commands with mode, syntax, examples and notes. Commands that are only approximated are marked. |
+| **Command reference** | About 360 IOS commands with mode, syntax, examples and notes. Commands that are only approximated are marked. |
 | **Notes** | Create, search, bookmark and tag notes. Export them as Markdown or JSON. |
 | **Progress** | Charts of quiz scores and activity, module and lab progress, strong and weak areas, and exam history. |
 | **AI assistant** | A CCNA tutor built in (button at the bottom of the sidebar, and **Ask AI** in the simulator). Ask in Hinglish, Hindi or English: "router aur PC kaise connect karun?", "mera ping kyun fail ho raha hai?", "is lab ka next step?". With *Include my network* ticked it reads a text snapshot of your devices, addresses, cables and running-configs, so it can point at the real mistake; the *network snapshot sent* link under your question shows exactly what was sent. In labs it gives hints before full solutions; it is switched off in practical exams. Needs internet and a key for one of two services (Settings > AI assistant): **Google Gemini** (free tier with per-minute and daily limits; key from aistudio.google.com, no card) or **Claude by Anthropic** (paid per use, a few US cents per question with Claude Opus 5.5, less with Sonnet or Haiku). For Gemini, PacketShala picks the newest Flash model by itself and switches when Google retires a model. It explains and suggests; it cannot change your network, and it can be wrong. |
@@ -357,4 +357,4 @@ For real-device behaviour, verify important configurations on Cisco Packet Trace
 
 ---
 
-Version 2.4.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).
+Version 2.5.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).

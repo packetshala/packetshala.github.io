@@ -145,7 +145,7 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
       {!instant && (
         <div className="mt-4 flex flex-wrap gap-1">
           {questions.map((_, i) => (
-            <button key={i} onClick={() => setIdx(i)} className={cx('h-6 w-7 cursor-pointer rounded text-[11px]', i === idx ? 'bg-accent text-white' : answers[i].length ? 'bg-accent/25' : 'bg-panel2 text-muted')}>
+            <button key={i} onClick={() => setIdx(i)} className={cx('h-6 w-7 cursor-pointer rounded text-[11px]', i === idx ? 'bg-btn text-white' : answers[i].length ? 'bg-accent/25' : 'bg-panel2 text-muted')}>
               {i + 1}
             </button>
           ))}

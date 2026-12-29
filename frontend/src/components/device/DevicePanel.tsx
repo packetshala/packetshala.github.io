@@ -343,12 +343,12 @@ function Info({ dev }: { dev: Device }) {
       {dev.type === 'switch' && <p className="text-xs text-muted">Unused switch ports without a cable are hidden.</p>}
       {(isIosDevice(dev) || isHostType(dev.type)) && (
         <div>
-          <Select value={cmd} onChange={(e) => setCmd(e.target.value)} className="mb-2 w-full font-mono">
+          <Select value={cmd} onChange={(e) => setCmd(e.target.value)} className="mb-2 w-full font-mono" aria-label="Command to show">
             {(isIosDevice(dev) ? SHOW_IOS : HOST_INFO[dev.host?.os ?? 'windows']).map((c) => (
               <option key={c}>{c}</option>
             ))}
           </Select>
-          <pre className="max-h-[420px] overflow-auto rounded-md bg-term p-3 font-mono text-xs leading-snug text-termfg">{output || '(no output)'}</pre>
+          <pre tabIndex={0} className="max-h-[420px] overflow-auto rounded-md bg-term p-3 font-mono text-xs leading-snug text-termfg">{output || '(no output)'}</pre>
         </div>
       )}
       {st.warnings.length > 0 && (

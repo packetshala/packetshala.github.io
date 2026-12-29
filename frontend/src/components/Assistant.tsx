@@ -424,7 +424,7 @@ export function AssistantPanel() {
       )}
       <Modal open={snap !== null} onClose={() => setSnap(null)} title="Network snapshot sent with this question" wide>
         <p className="mb-2 text-sm text-muted">This is exactly the text about your network that was sent to the AI.</p>
-        <pre className="max-h-[60vh] overflow-auto rounded-md bg-term p-3 font-mono text-xs whitespace-pre-wrap text-termfg">{snap}</pre>
+        <pre tabIndex={0} className="max-h-[60vh] overflow-auto rounded-md bg-term p-3 font-mono text-xs whitespace-pre-wrap text-termfg">{snap}</pre>
       </Modal>
       {report && <ReportAnswer key={report.id} item={report} onClose={() => setReport(null)} />}
     </aside>
@@ -459,7 +459,7 @@ function ReportAnswer({ item, onClose }: { item: ChatItem; onClose: () => void }
         </Field>
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <a href={url} target="_blank" rel="noreferrer" onClick={onClose} className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 font-medium text-white hover:opacity-90">
+          <a href={url} target="_blank" rel="noreferrer" onClick={onClose} className="inline-flex items-center gap-1.5 rounded-md bg-btn px-3 py-1.5 font-medium text-white hover:opacity-90">
             <ExternalLink size={14} /> Open the report page
           </a>
         </div>
