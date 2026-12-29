@@ -3,6 +3,7 @@
 // is found with the MX record in DNS.
 import type { Device, MailMsg, MailService, SimStep, Topology } from './types';
 import { appRequest } from './sim';
+import { CLOSE, pop3, smtp, type Line } from './talk';
 import { dnsQuery, dnsResolve } from './services';
 
 export interface MailResult {
@@ -18,13 +19,13 @@ const ADDRESS = /^([^\s@]+)@([^\s@]+)$/;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** TCP connection to a mail server given by name or address */
-function connect(topo: Topology, from: string, server: string, port: 25 | 110, steps: SimStep[], what: string): { dev?: Device; mail?: MailService; reason?: string } {
+function connect(topo: Topology, from: string, server: string, port: 25 | 110, steps: SimStep[], talk: (dev: Device) => Line[]): { dev?: Device; mail?: MailService; reason?: string } {
   const app = port === 25 ? 'SMTP' : 'POP3';
   const dns = dnsResolve(topo, from, server.trim());
   steps.push(...dns.steps);
   if (!dns.ok) return { reason: `The name of the mail server ${server} cannot be resolved: ${dns.reason}` };
   const r = appRequest(topo, from, dns.ip!, 'tcp', port, app);
-  if (r.answer && r.ask) r.ask.note = what;
+  if (r.ok && r.device?.services?.mail?.enabled) r.say?.([...talk(r.device), ...CLOSE]);
   steps.push(...r.steps);
   if (!r.ok || !r.device) return { reason: `No ${app} connection to ${server} (TCP ${port}): ${r.reason}` };
   if (!r.device.services?.mail?.enabled) return { reason: `${r.device.name} does not run a mail server` };
@@ -57,7 +58,7 @@ function deliver(topo: Topology, srv: Device, m: MailMsg, steps: SimStep[], via:
   if (!mx.length) return `${srv.name} finds no mail server for ${domain}: the DNS server ${q.server} has no MX record for it`;
   let why = '';
   for (const x of mx) {
-    const c = connect(topo, srv.id, x.host, 25, steps, `for ${m.to}`);
+    const c = connect(topo, srv.id, x.host, 25, steps, () => smtp(m));
     if (c.dev) return deliver(topo, c.dev, m, steps, via);
     why = c.reason!;
   }
@@ -71,7 +72,8 @@ export function sendMail(topo: Topology, devId: string, msg: { to: string; subje
   if (!c?.email || !c.outgoing) return no('Set up the account first: your e-mail address and the outgoing (SMTP) server.');
   if (!ADDRESS.test(c.email.trim())) return no(`"${c.email}" is not an e-mail address (name@domain).`);
   if (!ADDRESS.test(msg.to.trim())) return no(`"${msg.to}" is not an e-mail address (name@domain).`);
-  const s = connect(topo, devId, c.outgoing, 25, steps, `for ${msg.to.trim()}`);
+  const allowed = (x: Device) => x.services!.mail!.users.some((y) => same(y.name, c.user) && y.password === c.password);
+  const s = connect(topo, devId, c.outgoing, 25, steps, (x) => smtp({ from: c.email.trim(), to: msg.to.trim(), subject: msg.subject }, allowed(x)));
   if (!s.dev || !s.mail) return no(s.reason!);
   const u = s.mail.users.find((x) => same(x.name, c.user));
   if (!u || u.password !== c.password) return no(`535 ${s.dev.name}: wrong user name or password for "${c.user}"`);
@@ -89,7 +91,10 @@ export function fetchMail(topo: Topology, devId: string): MailResult {
   const steps: SimStep[] = [];
   const no = (reason: string): MailResult => ({ ok: false, reason, steps });
   if (!c?.incoming || !c.user) return no('Set up the account first: user name, password and the incoming (POP3) server.');
-  const s = connect(topo, devId, c.incoming, 110, steps, `user ${c.user}`);
+  const s = connect(topo, devId, c.incoming, 110, steps, (x) => {
+    const u = x.services!.mail!.users.find((y) => same(y.name, c.user));
+    return pop3(c.user, u && u.password === c.password ? (x.services!.mail!.boxes[u.name] ?? []).length : undefined);
+  });
   if (!s.dev || !s.mail) return no(s.reason!);
   const u = s.mail.users.find((x) => same(x.name, c.user));
   if (!u || u.password !== c.password) return no(`-ERR ${s.dev.name}: wrong user name or password for "${c.user}"`);

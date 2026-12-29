@@ -9,6 +9,7 @@ import { farEnds, key, l3Peers } from './l2';
 import { debugging, debugLine, logMessage } from './console';
 import { netTime } from './time';
 import { maskToPrefix } from './ip';
+import { recordNeighbour } from './exchange';
 
 const last = new WeakMap<Topology, DerivedState>();
 const last6 = new WeakMap<Topology, State6>();
@@ -138,19 +139,25 @@ function neighbours(topo: Topology, d: Device, before: DerivedState, now: Derive
       const why = !d.ios!.ospf.length ? undefined : down(d, now, n.iface) ? 'Interface down or detached' : m ? undefined : 'Dead timer expired';
       say(`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${n.rid} on ${n.iface} from FULL to ${m ? '2WAY' : 'DOWN'}, Neighbor Down: ${why ?? 'Adjacency forced to reset'}`);
     }
-    for (const n of o2) if (full(n.state) && !o1.some((x) => x.iface === n.iface && x.rid === n.rid && full(x.state))) say(`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${n.rid} on ${n.iface} from LOADING to FULL, Loading Done`);
+    for (const n of o2) {
+      if (!full(n.state) || o1.some((x) => x.iface === n.iface && x.rid === n.rid && full(x.state))) continue;
+      recordNeighbour(topo, d, topo.devices[n.dev], 'OSPF');
+      say(`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${n.rid} on ${n.iface} from LOADING to FULL, Loading Done`);
+    }
   }
   // EIGRP
   const e1 = before.eigrp?.get(d.id);
   const e2 = now.eigrp?.get(d.id);
   const same = (a: { iface: string; ip: string }, b: { iface: string; ip: string }) => a.iface === b.iface && a.ip === b.ip;
   for (const n of e1?.nbrs ?? []) if (!e2?.nbrs.some((x) => same(x, n))) say(`%DUAL-5-NBRCHANGE: EIGRP-IPv4 ${e1!.asn}: Neighbor ${n.ip} (${n.iface}) is down: ${down(d, now, n.iface) ? 'interface down' : e2 ? 'holding time expired' : 'manually cleared'}`);
+  for (const n of e2?.nbrs ?? []) if (!e1?.nbrs.some((x) => same(x, n))) recordNeighbour(topo, d, topo.devices[n.dev], 'EIGRP');
   for (const n of e2?.nbrs ?? []) if (!e1?.nbrs.some((x) => same(x, n))) say(`%DUAL-5-NBRCHANGE: EIGRP-IPv4 ${e2!.asn}: Neighbor ${n.ip} (${n.iface}) is up: new adjacency`);
   // BGP
   const g1 = before.bgp?.get(d.id)?.nbrs ?? [];
   const g2 = now.bgp?.get(d.id)?.nbrs ?? [];
   const est = (l: { ip: string; state: string }[], ip: string) => l.some((x) => x.ip === ip && x.state === 'Established');
   for (const n of g1) if (n.state === 'Established' && !est(g2, n.ip)) say(`%BGP-5-ADJCHANGE: neighbor ${n.ip} Down ${g2.some((x) => x.ip === n.ip) ? 'Peer closed the session' : 'Neighbor deleted'}`);
+  for (const n of g2) if (n.state === 'Established' && !est(g1, n.ip) && n.dev) recordNeighbour(topo, d, topo.devices[n.dev], 'BGP');
   for (const n of g2) if (n.state === 'Established' && !est(g1, n.ip)) say(`%BGP-5-ADJCHANGE: neighbor ${n.ip} Up`);
   // HSRP, VRRP
   for (const i of d.interfaces) {

@@ -2,7 +2,12 @@ import { makeLink, validateConnection } from '../engine/cables';
 import { DEFAULT_MODEL, hasHardware, type HwType } from '../engine/hardware';
 import { create } from 'zustand';
 import type { CableType, Device, DeviceType, Link, Topology, Shape } from '../engine/types';
-import { addressOf, canTest, runTest, type FlowTest, type SimView, type TestType } from '../engine/flow';
+import { addressOf, canTest, runSaved, runTest, together, type FlowTest, type SavedTest, type Scenario, type SimView, type TestType } from '../engine/flow';
+import { nextMoment, stepsOf } from '../engine/background';
+import { listen, record } from '../engine/talk';
+import { nextJob } from '../engine/cli/session';
+import type { OwnPacket } from '../engine/own';
+import { netTime } from '../engine/time';
 import { readPref, savePref } from './prefs';
 import type { OwnLab } from '../engine/ownlab';
 import { createDevice, emptyTopology, findIface, isIosDevice, newId } from '../engine/devices';
@@ -180,6 +185,29 @@ interface SimState {
   /** open the panel after every ping, DHCP request, web page ... (also from a terminal) */
   flowAuto: boolean;
   flowType: TestType;
+  /** values of the own packet */
+  flowOwn: OwnPacket;
+  /** what the panel shows: one test, the packets of the whole network, the list of saved tests */
+  flowTab: 'test' | 'net' | 'list';
+  setFlowTab: (t: 'test' | 'net' | 'list') => void;
+  /** details of a step: packet, osi or headers */
+  flowView: string;
+  setFlowView: (v: string) => void;
+  /** the last test, while another tab is open */
+  lastTest: SimView | null;
+  /** simulation: the time stands still and goes on from packet to packet */
+  simulation: boolean;
+  setSimulation: (on: boolean) => void;
+  capture: SimView;
+  /** let the time run until somebody sends the next packet */
+  captureNext: (play?: boolean) => boolean;
+  captureClear: () => void;
+  /** protocols that are not listed */
+  netHidden: string[];
+  setNetHidden: (l: string[]) => void;
+  /** saved tests */
+  editTests: (fn: (s: Scenario[]) => void) => void;
+  runList: (tests: SavedTest[], how: 'each' | 'together') => void;
   /** "click two devices": the sender is chosen first, then the receiver */
   pduPick: { from?: string } | null;
   /** a picture of the canvas is being made: no packet on it */
@@ -215,6 +243,8 @@ interface SimState {
   load: (t: Topology, meta?: { projectId?: number | null; projectName?: string; mission?: Mission | null }) => void;
   touch: () => void;
   mutate: (fn: (t: Topology) => void) => void;
+  /** in the simulation: packets that are sent because of f (syslog, new neighbours) join the list */
+  during: <T>(f: () => T) => T;
   select: (id: string | null) => void;
   selectLink: (id: string | null) => void;
   addDevice: (type: DeviceType, x: number, y: number) => string;
@@ -287,6 +317,10 @@ function begin(t: Topology) {
 const initial = loadWorkspace();
 begin(initial.topo);
 const HISTORY = 60;
+const saved = (t: Topology): SavedTest[] => t.scenarios?.flatMap((s) => s.tests) ?? [];
+const EMPTY_CAPTURE: SimView = { title: 'Packets of the whole network', steps: [], ok: true };
+/** the list of the whole network keeps so many steps */
+const KEEP = 1500;
 
 /** put an undo/redo snapshot in place without resetting terminals (sessions re-attach in getSession) */
 function restore(t: Topology) {
@@ -324,6 +358,17 @@ export const useSim = create<SimState>((set, get) => ({
   flowSpeed: readPref('flow.speed', 1),
   flowAuto: readPref('flow.autoopen', true),
   flowType: 'ping',
+  flowOwn: { app: 'ping' },
+  flowView: readPref('flow.view', 'packet'),
+  setFlowView: (v) => {
+    savePref('flow.view', v);
+    set({ flowView: v });
+  },
+  flowTab: 'test',
+  lastTest: null,
+  simulation: false,
+  capture: EMPTY_CAPTURE,
+  netHidden: readPref('flow.netHidden', []),
   pduPick: null,
   clean: false,
   showIps: true,
@@ -355,6 +400,9 @@ export const useSim = create<SimState>((set, get) => ({
       projectId: meta.projectId !== undefined ? meta.projectId : get().projectId,
       projectName: meta.projectName ?? get().projectName,
       mission: meta.mission !== undefined ? meta.mission : get().mission,
+      capture: EMPTY_CAPTURE,
+      lastTest: null,
+      flowTab: 'test',
     });
     autosave(get());
   },
@@ -362,9 +410,22 @@ export const useSim = create<SimState>((set, get) => ({
     const t = get().topo;
     bootPhones(t);
     // links, neighbours and spanning tree may have changed: the devices write their messages
-    announce(t);
+    get().during(() => announce(t));
     set({ version: get().version + 1, dirty: true });
     autosave(get());
+  },
+  during: (f) => {
+    if (!get().simulation) return f();
+    const { result, steps } = listen(f);
+    const add = steps.filter((s) => !get().netHidden.includes(s.msg?.proto ?? ''));
+    if (add.length) {
+      const { capture, topo, simNo } = get();
+      const t = netTime(topo);
+      const old = capture.steps.slice(-KEEP);
+      const next = { ...capture, steps: [...old, ...add.map((x, k) => ({ ...x, t: t + k + 1 }))] };
+      set({ capture: next, ...(get().flowTab === 'net' ? { sim: next, simStep: old.length, simNo: simNo + 1 } : {}) });
+    }
+    return result;
   },
   pulse: () => {
     bootPhones(get().topo);
@@ -589,7 +650,76 @@ export const useSim = create<SimState>((set, get) => ({
     get().touch();
     return null;
   },
-  setSim: (s, play = false) => set({ sim: s, simStep: 0, simNo: get().simNo + 1, flowPlaying: !!s && play && s.steps.length > 1 && !isCalm(), flowOpen: get().flowOpen || (!!s && (play || get().flowAuto)) }),
+  setSim: (s, play = false) => {
+    const { simulation, simNo, flowOpen, flowAuto, topo, capture } = get();
+    // in the simulation every packet joins the list of the whole network
+    if (simulation && s) {
+      const t = netTime(topo);
+      const add = s.steps.map((x, k) => ({ ...x, t: t + k + 1 }));
+      const old = capture.steps.slice(-KEEP);
+      const next = { ...capture, steps: [...old, ...add], note: s.note, ok: true };
+      return set({ capture: next, sim: next, lastTest: s, flowTab: 'net', simStep: add.length ? old.length : Math.max(0, old.length - 1), simNo: simNo + 1, flowPlaying: play && add.length > 1 && !isCalm(), flowOpen: true });
+    }
+    set({ sim: s, lastTest: s, flowTab: 'test', simStep: 0, simNo: simNo + 1, flowPlaying: !!s && play && s.steps.length > 1 && !isCalm(), flowOpen: flowOpen || (!!s && (play || flowAuto)) });
+  },
+  setFlowTab: (t) => {
+    const { flowTab, sim, lastTest, capture, simNo } = get();
+    if (t === flowTab) return;
+    const keep = flowTab === 'test' ? sim : lastTest;
+    const show = t === 'net' ? capture : t === 'test' ? keep : null;
+    set({ flowTab: t, lastTest: keep, sim: show, simStep: t === 'net' ? Math.max(0, capture.steps.length - 1) : 0, simNo: simNo + 1, flowPlaying: false });
+  },
+  setSimulation: (on) => {
+    set({ simulation: on, flowPlaying: false });
+    if (on) {
+      set({ flowOpen: true });
+      get().setFlowTab('net');
+    }
+  },
+  captureNext: (play = true) => {
+    const { topo, capture, netHidden, simNo } = get();
+    const now = netTime(topo);
+    const m = nextMoment(topo, now, (p) => !netHidden.includes(p));
+    // running commands (ping -t) and repeated tests send too
+    const again = saved(topo).filter((x) => x.every);
+    const turn = (x: SavedTest) => (Math.floor(now / 1000 / x.every!) + 1) * x.every! * 1000;
+    const job = nextJob(topo);
+    const t = Math.min(m?.t ?? Infinity, ...again.map(turn), job === undefined ? Infinity : Math.max(job, now + 1000));
+    if (t === Infinity) return false;
+    const { steps: extra } = listen(() => {
+      tick(topo, t - now);
+      for (const x of again) if (turn(x) === t) record(runSaved(topo, x).steps);
+    });
+    const add = [...(m?.t === t ? stepsOf(topo, m) : []), ...extra.map((s, k) => ({ ...s, t: t + k }))].filter((s) => !netHidden.includes(s.msg?.proto ?? '')).sort((a, b) => a.t! - b.t!);
+    // only hidden packets at this moment: nothing to show, the time has gone on
+    if (!add.length) {
+      get().pulse();
+      return true;
+    }
+    const old = capture.steps.slice(-KEEP);
+    const next = { ...capture, steps: [...old, ...add], note: undefined };
+    set({ capture: next, sim: next, simStep: old.length, simNo: simNo + 1, flowPlaying: play && !isCalm() });
+    get().pulse();
+    return true;
+  },
+  captureClear: () => set({ capture: EMPTY_CAPTURE, ...(get().flowTab === 'net' ? { sim: EMPTY_CAPTURE, simStep: 0, flowPlaying: false } : {}) }),
+  setNetHidden: (l) => {
+    savePref('flow.netHidden', l);
+    set({ netHidden: l });
+  },
+  editTests: (fn) => {
+    const t = get().topo;
+    fn((t.scenarios = t.scenarios?.length ? t.scenarios : [{ id: 'sc1', name: 'Scenario 1', tests: [] }]));
+    get().touch();
+  },
+  runList: (tests, how) => {
+    const { topo } = get();
+    const views = tests.map((x) => runSaved(topo, x));
+    if (how === 'together' && views.length) {
+      get().setSim(together(views, `${views.length} tests at the same time`), true);
+    } else if (views.length === 1) get().setSim(views[0], true);
+    get().touch();
+  },
   setSimStep: (n) => set({ simStep: n }),
   setFlow: ({ speed, auto }) => {
     if (speed !== undefined) savePref('flow.speed', speed);
@@ -616,7 +746,7 @@ export const useSim = create<SimState>((set, get) => ({
     if (!to) return say(`${d.name} has no IP address yet. Give it one first, or click another device.`);
     // the name reads better than the address, as long as it means this device
     const named = Object.values(topo.devices).find((x) => x.name.toLowerCase() === d.name.toLowerCase());
-    get().runFlow({ type: flowType === 'dns' ? 'ping' : flowType, from: p.from, to: named === d ? d.name : to });
+    get().runFlow({ type: flowType === 'dns' ? 'ping' : flowType, from: p.from, to: named === d ? d.name : to, ...(flowType === 'own' ? { own: get().flowOwn } : {}) });
   },
   setProject: (id, name) => {
     set({ projectId: id, projectName: name, dirty: false });
@@ -642,6 +772,15 @@ function heartbeat() {
   if (sec < 1) return;
   beat = sec > 120 ? now : beat + sec * 1000;
   const s = useSim.getState();
-  if (Object.keys(s.topo.devices).length && tick(s.topo, Math.min(sec, 120) * 1000)) s.pulse();
+  if (s.simulation || !Object.keys(s.topo.devices).length) return;
+  const from = netTime(s.topo);
+  let seen = tick(s.topo, Math.min(sec, 120) * 1000);
+  // saved tests that run again and again
+  for (const x of saved(s.topo)) {
+    if (!x.every || Math.floor(from / 1000 / x.every) === Math.floor(netTime(s.topo) / 1000 / x.every)) continue;
+    runSaved(s.topo, x);
+    seen = true;
+  }
+  if (seen) s.pulse();
 }
 setInterval(heartbeat, 1000);

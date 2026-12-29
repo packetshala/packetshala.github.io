@@ -224,7 +224,7 @@ function Simulator() {
   );
 }
 
-const PICK_NAME: Partial<Record<TestType, string>> = { trace: 'Traceroute', http: 'Web page', ssh: 'SSH', telnet: 'Telnet' };
+const PICK_NAME: Partial<Record<TestType, string>> = { own: 'Own packet', nbr: 'Router neighbours', trace: 'Traceroute', http: 'Web page', ssh: 'SSH', telnet: 'Telnet' };
 
 const DRAW = [
   { id: 'rect', label: 'Area (rectangle)', icon: Square },
@@ -306,6 +306,7 @@ const SHORTCUTS: [string, string][] = [
   ['Double-click name', 'rename a device on the canvas'],
   ['Hover a device', 'see its ports, link state and addresses'],
   ['P', 'send a packet: click the sender, then the receiver'],
+  ['Shift + S / Shift + R', 'simulation (the time stands still, you see every packet) / realtime'],
   ['Arrow keys, Space', 'packet flow: step back and forward, play or pause'],
   ['Alt + D', 'fast forward 30 seconds: amber lights turn green'],
   ['Alt + S', 'power cycle all devices'],
@@ -380,6 +381,8 @@ function useCanvasKeys(onCycle: () => void) {
         useSim.setState({ clipboard: keep });
       } else if (!ctrl && !e.altKey && k === 'n') {
         s.set({ placing: { type: 'note', sticky: false }, pendingConnect: null, pduPick: null });
+      } else if (!ctrl && !e.altKey && e.shiftKey && (k === 's' || k === 'r')) {
+        s.setSimulation(k === 's');
       } else if (!ctrl && !e.altKey && k === 'p') {
         s.set({ pduPick: s.pduPick ? null : {}, placing: null, pendingConnect: null });
       } else if (!ctrl && !e.altKey && k === 'f') {

@@ -5,6 +5,7 @@ import type { Device, NatEntry, Packet, SimMsg, SimStep, SimWire, Topology } fro
 import type { DerivedState } from './compute';
 import { findIface, shortIfName } from './devices';
 import { linksAt, portUp, type FloodResult, type L2Hop, type SentFrame } from './l2';
+import { CLOSE, type Line } from './talk';
 
 export interface SimCtx {
   /** port forwarding translations used by the request of this simulation */
@@ -33,7 +34,7 @@ export const newMsg = (m: Omit<SimMsg, 'id'>): SimMsg => ({ id: ++msgNo, ...m })
 
 export function pduOf(p: Packet | undefined): Partial<SimStep> {
   if (!p) return {};
-  return { ttl: p.ttl, sport: p.sport, dport: p.dport, icmpType: p.icmpType, l4: p.proto === 'icmp' && p.v6 ? 'icmpv6' : p.proto, app: p.app, v6: p.v6, flags: p.flags, size: p.size, df: p.df, inner: p.inner && { what: packetMsg(p.inner, '', '').title, srcIp: p.inner.src, dstIp: p.inner.dst } };
+  return { ttl: p.ttl, sport: p.sport, dport: p.dport, icmpType: p.icmpType, l4: p.proto === 'icmp' && p.v6 ? 'icmpv6' : p.proto, app: p.app, v6: p.v6, flags: p.flags, size: p.size, df: p.df, dscp: p.dscp, inner: p.inner && { what: packetMsg(p.inner, '', '').title, srcIp: p.inner.src, dstIp: p.inner.dst } };
 }
 
 export function protoLabel(p: Packet): string {
@@ -225,12 +226,10 @@ export function sameWay(ctx: SimCtx, w: Walk, msg: SimMsg, patch: Partial<SimSte
   if (end) ctx.steps.push({ ...end, ...patch, msg, text: done });
 }
 
-/** what the two sides say to each other once a TCP connection is open (other programs: only the handshake is shown) */
+/** what the two sides say to each other once a TCP connection is open (other programs: see talk.ts) */
 const TALK: Record<string, [string, string]> = {
   HTTP: ['HTTP GET', 'HTTP 200 OK'],
   HTTPS: ['HTTPS request (encrypted)', 'HTTPS answer (encrypted)'],
-  SMTP: ['SMTP: the e-mail', 'SMTP: 250 OK'],
-  POP3: ['POP3: fetch the mailbox', 'POP3: the messages'],
   SCCP: ['SCCP message', 'SCCP answer'],
   'H.323': ['H.323 call setup', 'H.323 answer'],
 };
@@ -247,5 +246,20 @@ export function tcpTalk(ctx: SimCtx, there: Walk, back: Walk, app: string): { as
   sameWay(ctx, there, ask, { flags: 'PSH, ACK' }, `${b} gets it: ${talk[0]}`);
   const answer = newMsg({ proto: app, title: talk[1], from: b, to: a });
   sameWay(ctx, back, answer, { flags: 'PSH, ACK' }, `${a} gets it: ${talk[1]}`);
+  if (app.startsWith('HTTP')) sayer(ctx, there, back, app, true)(CLOSE);
   return { ask, answer };
 }
+
+/** more messages in the same connection, on the same way as the first two packets */
+export const sayer =
+  (ctx: SimCtx, there: Walk, back: Walk, app: string, tcp: boolean) =>
+  (lines: Line[]): void => {
+    const moved = ctx.steps.slice(there.range[0], there.range[1]).some((s) => s.linkId);
+    if (ctx.quiet || !there.msg || !back.msg || !moved) return;
+    const [a, b] = [there.msg.from, there.msg.to];
+    for (const l of lines) {
+      const mine = l.by === 'c';
+      const msg = newMsg({ proto: l.proto ?? app, title: l.title, from: mine ? a : b, to: mine ? b : a, note: l.note, body: l.body });
+      sameWay(ctx, mine ? there : back, msg, tcp ? { flags: l.flags ?? 'PSH, ACK' } : {}, l.done ?? `${mine ? b : a} gets it: ${l.title}`);
+    }
+  };

@@ -22,6 +22,36 @@ const COLOR: Record<string, string> = {
   RTP: '#86198f',
   SCCP: '#86198f',
   'H.323': '#86198f',
+  // what devices send by themselves
+  STP: '#a16207',
+  CDP: '#0369a1',
+  LLDP: '#0369a1',
+  DTP: '#6d28d9',
+  VTP: '#6d28d9',
+  LACP: '#6d28d9',
+  PAgP: '#6d28d9',
+  OSPF: '#15803d',
+  EIGRP: '#0f766e',
+  RIP: '#9f1239',
+  RIPng: '#9f1239',
+  BGP: '#3730a3',
+  HSRP: '#c2410c',
+  VRRP: '#c2410c',
+  GLBP: '#c2410c',
+  PPP: '#57534e',
+  HDLC: '#57534e',
+  'Frame Relay': '#57534e',
+  NTP: '#155e75',
+  Syslog: '#4b5563',
+  SNMP: '#4b5563',
+  RADIUS: '#a21caf',
+  'TACACS+': '#a21caf',
+  Telnet: '#b91c1c',
+  SSH: '#166534',
+  SCP: '#166534',
+  SFTP: '#166534',
+  FTP: '#1d4ed8',
+  TFTP: '#1d4ed8',
 };
 export const protoColor = (p: string): string => COLOR[p] ?? '#475569';
 export const stepColor = (s: SimStep | undefined): string => protoColor(protoOf(s));
@@ -38,6 +68,7 @@ export function shortLabel(s: SimStep): string {
 
 /** what the device does in this step */
 export function kindLabel(s: SimStep, type?: DeviceType): string {
+  if (s.l2proto) return s.l2proto;
   switch (s.kind) {
     case 'l2':
       if (!type) return 'Frame';

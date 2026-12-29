@@ -1011,6 +1011,7 @@ export interface Topology {
   time?: number; // simulated time in ms
   live?: boolean; // the time runs: ports need their 30 seconds, elections are remembered ...
   quick?: boolean; // the time runs, but nobody waits for spanning tree, OSPF or HSRP
+  scenarios?: import('./flow').Scenario[]; // lists of saved tests
   mission?: boolean; // a lab, ticket or exam: "show interfaces" does not name the fault
 }
 
@@ -1056,6 +1057,7 @@ export interface SimMsg {
   from: string; // names of the devices
   to: string;
   note?: string; // what is inside: "www.shala.local?", "GET /"
+  body?: [string, string | number][]; // the fields of the protocol, for the picture of the packet
 }
 
 export interface SimStep {
@@ -1092,4 +1094,7 @@ export interface SimStep {
   size?: number;
   df?: boolean;
   inner?: { what: string; srcIp: string; dstIp: string }; // the packet inside a GRE or ESP packet
+  l2proto?: string; // a frame without an IP packet: STP, CDP, LLDP, DTP, VTP, LACP, PAgP, PPP, HDLC
+  dscp?: number;
+  t?: number; // network time in ms (list of the whole network): steps with the same time happen together
 }

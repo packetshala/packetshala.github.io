@@ -53,7 +53,7 @@ export function Badge({ children, tone = 'default', className }: { children: Rea
     ok: 'bg-ok/10 text-ok border-ok/30',
     warn: 'bg-warn/10 text-warn border-warn/30',
     bad: 'bg-bad/10 text-bad border-bad/30',
-    accent: 'bg-accent/10 text-accent border-accent/30',
+    accent: 'bg-accent/10 text-accent2 border-accent/30',
   }[tone];
   return <span className={cx('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium', t, className)}>{children}</span>;
 }

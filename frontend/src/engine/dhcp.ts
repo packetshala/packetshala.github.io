@@ -8,6 +8,7 @@ import { backPath, key, l2Flood, type L2Endpoint, type L2Hop } from './l2';
 import { appRequest, type AppResult } from './sim';
 import { newMsg, pduOf, sameWay, showFlood, showPath, step, type SimCtx } from './steps';
 import { debugging, debugLine, logMessage } from './console';
+import { record } from './talk';
 import { netTime } from './time';
 
 export interface DhcpResult {
@@ -186,7 +187,7 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   const takes = fl.endpoints.filter((e) => [isServer, isRelay].some((is) => is(topo.devices[e.device], findIface(topo.devices[e.device], e.iface)!))).map((e) => e.device);
   /** DISCOVER and REQUEST: the client has no address yet, so it asks everybody */
   const ask = (op: 'DISCOVER' | 'REQUEST', text: string, note?: string) => {
-    ctx.msg = newMsg({ proto: 'DHCP', title: `DHCP ${op}`, from: d.name, to: 'everybody', note });
+    ctx.msg = newMsg({ proto: 'DHCP', title: `DHCP ${op}`, from: d.name, to: 'everybody', note, body: [['Operation', 'BOOTREQUEST (1)'], ['Client IP', '0.0.0.0'], ['Your IP', '0.0.0.0'], ['Client MAC', nic.mac], ['Option 53', op === 'DISCOVER' ? 'Discover (1)' : 'Request (3)'], ...(note ? [['Option 50', `I want ${note}`] as [string, string]] : []), ['Option 55', 'please send: mask, router, DNS, domain name']] });
     const p: Packet = { src: '0.0.0.0', dst: '255.255.255.255', proto: 'udp', sport: 68, dport: 67, ttl: isHostType(d.type) ? 128 : 255, app: 'DHCP' };
     showFlood(ctx, d, fl, { ...pduOf(p), kind: 'info', op, text, outIface: nic.name, srcIp: p.src, dstIp: p.dst, srcMac: nic.mac, dstMac: 'ffff.ffff.ffff', proto: 'DHCP' }, { takes, word: 'broadcast', ignore: 'they are no DHCP server' });
   };
@@ -194,7 +195,7 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   const give = (op: 'OFFER' | 'ACK', e: L2Endpoint, o: Offer, text: string, stopAt?: Device) => {
     const by = topo.devices[e.device];
     const bi = findIface(by, e.iface)!;
-    ctx.msg = newMsg({ proto: 'DHCP', title: `DHCP ${op}`, from: by.name, to: d.name, note: o.ip });
+    ctx.msg = newMsg({ proto: 'DHCP', title: `DHCP ${op}`, from: by.name, to: d.name, note: o.ip, body: [['Operation', 'BOOTREPLY (2)'], ['Your IP', o.ip], ['Server IP', o.server.interfaces.find((x) => x.ip)?.ip ?? '-'], ['Relay IP', by === o.server ? '0.0.0.0' : (bi.ip ?? '-')], ['Client MAC', nic.mac], ['Option 53', op === 'OFFER' ? 'Offer (2)' : 'ACK (5)'], ['Option 1', `Subnet mask ${o.mask}`], ...(o.gateway ? [['Option 3', `Router ${o.gateway}`] as [string, string]] : []), ...(o.dns ? [['Option 6', `DNS ${[o.dns, ...(o.dnsMore ?? [])].join(', ')}`] as [string, string]] : []), ...(o.domain ? [['Option 15', `Domain ${o.domain}`] as [string, string]] : []), ...(o.tftp ? [['Option 150', `TFTP server ${o.tftp}`] as [string, string]] : []), ['Option 51', o.secs === undefined ? 'Lease without an end' : `Lease ${o.secs} seconds`]] });
     const p: Packet = { src: bi.ip ?? '', dst: o.ip, proto: 'udp', sport: 67, dport: 68, ttl: 128, app: 'DHCP' };
     const way = backPath(st2, e.path);
     showPath(ctx, stopAt ? way.slice(0, way.findIndex((h) => h.device === stopAt.id) + 1) : way, { ...pduOf(p), op, srcIp: p.src, dstIp: p.dst, srcMac: bi.mac, dstMac: nic.mac, proto: 'DHCP' }, { first: { kind: 'info', text } });
@@ -351,6 +352,12 @@ export function dhcpClientRequest(topo: Topology, d: Device, i: Iface): string |
 // ---------------------------------------------------------------------------
 // clients while the time runs
 // ---------------------------------------------------------------------------
+/** an automatic question; the list of the whole network shows its packets */
+function asks(topo: Topology, d: Device): boolean {
+  const r = dhcpRenew(topo, d.id);
+  record(r.steps);
+  return r.ok;
+}
 interface Try {
   at: number; // network time of the next question
   n: number; // questions without an answer
@@ -408,7 +415,7 @@ export function dhcpTick(topo: Topology): boolean {
         }
       }
       work--;
-      const ok = d.ios ? dhcpClientRequest(topo, d, nic) === '' : dhcpRenew(topo, d.id).ok;
+      const ok = d.ios ? dhcpClientRequest(topo, d, nic) === '' : asks(topo, d);
       Object.assign(t, { again: false, renew: undefined, n: ok ? 0 : t.n + 1, at: now + (PAUSE[t.n] ?? 300) * 1000 });
       st = getState(topo);
       hit = true;

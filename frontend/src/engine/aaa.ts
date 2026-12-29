@@ -2,6 +2,7 @@
 // The router sends the user name and password to the server with a real simulated
 // packet, so routing, ACLs, a wrong shared key or an unknown client address all
 // have the effect they have on a real network: no valid answer, next method.
+import { name, radiusBody, record, silence, tacacs } from './talk';
 import type { AaaConfig, AaaServer, Device, Topology } from './types';
 import { findIface } from './devices';
 import { appRequest } from './sim';
@@ -74,24 +75,35 @@ export function askServer(topo: Topology, d: Device, s: AaaServer, user: string,
   const source = srcIf ? findIface(d, srcIf)?.ip : undefined;
   const port = s.port ?? (radius ? 1645 : 49);
   const r = appRequest(topo, d.id, s.ip, radius ? 'udp' : 'tcp', port, proto, { source });
+  if (radius) name(r.ask, 'RADIUS Access-Request', { note: user, body: radiusBody(user, r.srcSeen ?? source ?? '') });
+  if (!r.ok || !r.device) record(r.steps);
   if (!r.ok || !r.device) return none(`${proto} server ${s.ip} did not answer: ${r.reason}`);
   const svc = r.device.services?.aaa;
+  const quiet = (why: string) => {
+    silence(r, r.device!, why);
+    record(r.steps);
+  };
   if (!svc?.enabled) return none(`the AAA service is off on ${r.device.name}`);
   const log = (t: string) => (svc.log = [...(svc.log || []).slice(-99), `${new Date().toLocaleTimeString()} ${t}`]);
   const from = r.srcSeen ?? '';
   const cl = svc.clients.find((c) => c.ip === from && c.type === s.kind);
   if (!cl) {
     log(`${proto} request from ${from} ignored: not in the client list`);
+    quiet(`${r.device.name} ignores the request: ${from} is not in its client list`);
     return none(`${r.device.name} has no ${proto} client with the address ${from}, so it ignores the request`);
   }
   if ((cl.key || '') !== (key || '')) {
     log(`${proto} request from ${from} (${cl.name}) ignored: shared secret does not match`);
+    quiet(`${r.device.name} ignores the request: the shared key is not the same`);
     return none(`the shared key of ${d.name} and the secret on ${r.device.name} are different`);
   }
   const u = svc.users.find((x) => x.name === user);
   const ok = !!u && u.password === pw;
   log(`${proto} ${ok ? 'ACCEPT' : 'REJECT'} user "${user}" from ${cl.name} (${from})`);
   ctr[ok ? 'ok' : 'no']++;
+  if (radius) name(r.answer, ok ? 'RADIUS Access-Accept' : 'RADIUS Access-Reject', { note: ok ? 'let the user in' : 'refuse the user', body: [['Code', ok ? 'Access-Accept (2)' : 'Access-Reject (3)'], ...(ok ? [['Service-Type', 'Login (1)'] as [string, string]] : [])] });
+  else r.say?.(tacacs(user, ok));
+  record(r.steps);
   return ok ? { answer: 'accept' } : { answer: 'reject', why: u ? 'wrong password' : `the server has no user "${user}"` };
 }
 

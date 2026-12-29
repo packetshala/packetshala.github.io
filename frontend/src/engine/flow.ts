@@ -10,12 +10,31 @@ import { appRequest6, ping6, traceroute6 } from './sim6';
 import { dnsResolve, dnsResolve6, httpGet } from './services';
 import { isIp, sameSubnet } from './ip';
 import { fmt6, isIp6 } from './ip6';
+import { appOf, checkOwn, sendOwn, type OwnPacket } from './own';
+import { sshStart, telnetOpen } from './talk';
+import { neighbourView } from './exchange';
+import { netTime } from './time';
 
-export type TestType = 'ping' | 'trace' | 'http' | 'dns' | 'ssh' | 'telnet';
+export type TestType = 'ping' | 'trace' | 'http' | 'dns' | 'ssh' | 'telnet' | 'own' | 'nbr';
 export interface FlowTest {
   type: TestType;
   from: string; // device id
   to: string; // address, device name, DNS name or URL
+  own?: OwnPacket; // type "own": the values of the packet
+}
+/** a test in the list: it is kept in the project and can be run again */
+export interface SavedTest {
+  id: string;
+  test: FlowTest;
+  fail?: boolean; // the test must fail (an access list, a guest network)
+  every?: number; // seconds: it runs again and again
+  last?: { ok: boolean; t: number; note?: string };
+}
+export interface Scenario {
+  id: string;
+  name: string;
+  note?: string;
+  tests: SavedTest[];
 }
 
 export interface SimView {
@@ -81,6 +100,23 @@ export function runTest(topo: Topology, t: FlowTest): SimView {
   const to = t.to.trim();
   if (!d) return { title: 'The device of this test does not exist any more', steps: [], ok: false };
   const test: FlowTest = { ...t, to };
+  if (t.type === 'nbr') {
+    const x = Object.values(topo.devices).find((y) => y.name.toLowerCase() === to.toLowerCase() || y.interfaces.some((i) => i.ip === to));
+    if (!x || x === d) return { title: `Neighbours of ${d.name}`, steps: [], ok: false, note: `${to || 'This'} is no other router of this network.`, test };
+    return { ...neighbourView(topo, d, x), test };
+  }
+  if (t.type === 'own') {
+    const o = t.own ?? { app: 'ping' };
+    const app = appOf(o.app);
+    const bad = checkOwn(o);
+    const x = isIp(to) ? undefined : Object.values(topo.devices).find((y) => y.name.toLowerCase() === to.toLowerCase());
+    const ip = x ? addressOf(topo, x, d) : to;
+    const what = `${app.label.split(' (')[0]}${app.port && o.dport && o.dport !== app.port ? ` on port ${o.dport}` : !app.port && o.dport ? ` ${o.dport}` : ''}`;
+    const title = `Own packet: ${what} to ${to} from ${d.name}`;
+    if (bad || !ip || !isIp(ip)) return { title, steps: [], ok: false, note: bad ?? `${to} is no IPv4 address and no device with one.`, test };
+    const r = sendOwn(topo, d.id, ip, o);
+    return { title, steps: r.steps, ok: r.ok, note: r.note, test };
+  }
   if (t.type === 'dns') {
     const r = dnsResolve(topo, d.id, to);
     const six = r.ok ? undefined : dnsResolve6(topo, d.id, to);
@@ -110,7 +146,53 @@ export function runTest(topo: Topology, t: FlowTest): SimView {
   const port = t.type === 'ssh' ? 22 : 23;
   const app = t.type === 'ssh' ? 'SSH' : 'Telnet';
   const r = (isIp6(ip) ? appRequest6 : appRequest)(topo, d.id, ip, 'tcp', port, app);
-  return { title: `${app} (TCP ${port}) to ${ip} from ${d.name}`, steps: [...before, ...r.steps], ok: r.ok, note: r.ok ? 'The TCP connection is open. The login itself is not shown.' : r.reason, test };
+  const host = r.device?.name ?? ip;
+  r.say?.(t.type === 'ssh' ? sshStart(host) : telnetOpen(host).slice(0, 1));
+  return { title: `${app} (TCP ${port}) to ${ip} from ${d.name}`, steps: [...before, ...r.steps], ok: r.ok, note: r.ok ? 'The connection is open. The login comes next: use the terminal to see it too.' : r.reason, test };
+}
+
+/** run a test of the list and remember how it ended */
+export function runSaved(topo: Topology, s: SavedTest): SimView {
+  const v = runTest(topo, s.test);
+  s.last = { ok: v.ok, t: netTime(topo), ...(v.note ? { note: v.note } : {}) };
+  return v;
+}
+/** is the result what was expected? */
+export const asWanted = (s: SavedTest): boolean | undefined => (s.last ? s.last.ok !== !!s.fail : undefined);
+
+/** several tests that start in the same moment: steps with the same time happen together */
+export function together(views: SimView[], title: string): SimView {
+  const steps = views.flatMap((v) => v.steps.map((s, t) => ({ ...s, t })));
+  steps.sort((a, b) => a.t - b.t);
+  const ok = views.filter((v) => v.ok).length;
+  return { title, steps, ok: ok === views.length, note: `${ok} of ${views.length} were successful.` };
+}
+
+/** steps that happen in the same moment: the indexes of the first and the last one */
+export interface Frame {
+  from: number;
+  to: number;
+}
+export function framesOf(steps: SimStep[]): Frame[] {
+  const out: Frame[] = [];
+  steps.forEach((s, i) => {
+    const l = out[out.length - 1];
+    if (l && s.t !== undefined && steps[l.from].t === s.t) l.to = i;
+    else out.push({ from: i, to: i });
+  });
+  return out;
+}
+
+/** all steps that are on the canvas together with step i */
+export function momentOf(steps: SimStep[], i: number): SimStep[] {
+  const s = steps[i];
+  if (!s) return [];
+  if (s.t === undefined) return [s];
+  let a = i;
+  while (a > 0 && steps[a - 1].t === s.t) a--;
+  let b = i;
+  while (b < steps.length - 1 && steps[b + 1].t === s.t) b++;
+  return steps.slice(a, b + 1);
 }
 
 // ---------------------------------------------------------------------------

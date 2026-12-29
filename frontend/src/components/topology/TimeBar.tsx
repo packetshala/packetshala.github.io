@@ -1,7 +1,7 @@
 // The clock of the network at the bottom of the canvas: the time runs, "Fast forward" lets it
 // jump, "Power cycle" starts all devices again (as in Packet Tracer).
 import { useEffect, useState } from 'react';
-import { ChevronUp, FastForward, Power } from 'lucide-react';
+import { ChevronUp, FastForward, Pause, Play, Power } from 'lucide-react';
 import { useApp, useSim } from '../../lib/store';
 import { netTime } from '../../engine/time';
 import { portTimers, secondsLeft } from '../../engine/stptime';
@@ -60,6 +60,8 @@ export function TimeBar() {
   const waits = useSim((s) => s.waits);
   const setWaits = useSim((s) => s.setWaits);
   const toast = useApp((s) => s.toast);
+  const simulation = useSim((s) => s.simulation);
+  const setSimulation = useSim((s) => s.setSimulation);
   useSim((s) => s.version);
   const [menu, setMenu] = useState(false);
   const [ask, setAsk] = useState(false);
@@ -106,6 +108,9 @@ export function TimeBar() {
           </div>
         )}
       </div>
+      <button type="button" className={cx(btn, 'border-r border-line', simulation && 'bg-btn text-white hover:bg-btn2')} onClick={() => setSimulation(!simulation)} aria-pressed={simulation} title={simulation ? 'Simulation: the time stands still. Click for realtime' : 'Realtime. Click for the simulation: see every packet, also those that devices send by themselves'}>
+        {simulation ? <Pause size={13} /> : <Play size={13} />} <span className="max-md:hidden">{simulation ? 'Simulation' : 'Realtime'}</span>
+      </button>
       <button type="button" className={btn} onClick={() => setAsk(true)} title="Power cycle: all devices start again (Alt+S)" aria-label="Power cycle all devices">
         <Power size={13} /> <span className="max-md:hidden">Power cycle</span>
       </button>

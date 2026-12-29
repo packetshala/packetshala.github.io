@@ -20,7 +20,7 @@ import { loginQuietLeft } from './session';
 import { runningConfig } from './runconfig';
 import * as S from './show';
 import { autoArchive } from './show2';
-import { ping, traceroute, appRequest } from '../sim';
+import { ping, traceroute, appRequest, type AppResult } from '../sim';
 import { dnsResolve } from '../services';
 import { logMessage } from '../console';
 import type { Session } from './session';
@@ -1179,28 +1179,28 @@ function doTrace(c: CliCtx, host: string, o: { source?: string; minTtl?: number;
   c.s.lastSim = traceView(c.d, ip, r);
 }
 
-export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 'ssh' | 'telnet'): { ok: boolean; target?: Device; msg?: string; srcSeen?: string } {
+export function vtyCheck(topo: Topology, fromId: string, host: string, proto: 'ssh' | 'telnet'): { ok: boolean; target?: Device; msg?: string; srcSeen?: string; req: AppResult } {
   const six = isIp6(host);
   const r = (six ? appRequest6 : appRequest)(topo, fromId, host, 'tcp', proto === 'ssh' ? 22 : 23, proto === 'ssh' ? 'SSH' : 'Telnet');
   if (!r.ok || !r.device) {
     const refused = r.device ? true : false;
-    return { ok: false, msg: `% Connection ${refused ? 'refused by remote host' : 'timed out; remote host not responding'}\n! PacketShala hint: ${r.reason}` };
+    return { req: r, ok: false, msg: `% Connection ${refused ? 'refused by remote host' : 'timed out; remote host not responding'}\n! PacketShala hint: ${r.reason}` };
   }
   const t = r.device;
-  if (!t.ios) return { ok: false, msg: '% Connection refused by remote host' };
+  if (!t.ios) return { req: r, ok: false, msg: '% Connection refused by remote host' };
   const ac = t.ios.lineVty.accessClass;
   if (ac && t.ios.acls[ac] && !six) {
     const acl = t.ios.acls[ac];
     const hit = acl.entries.find((e) => e.remark === undefined && ((ipToInt(r.srcSeen!) & ~ipToInt(e.srcWild)) >>> 0) === ((ipToInt(e.src) & ~ipToInt(e.srcWild)) >>> 0));
     if (hit) hit.hits++;
-    if (!hit || hit.action === 'deny') return { ok: false, msg: `% Connection refused by remote host\n! PacketShala hint: access-class ${ac} on ${t.name}'s VTY lines denies source ${r.srcSeen}` };
+    if (!hit || hit.action === 'deny') return { req: r, ok: false, msg: `% Connection refused by remote host\n! PacketShala hint: access-class ${ac} on ${t.name}'s VTY lines denies source ${r.srcSeen}` };
   }
   const ac6 = t.ios.lineVty.accessClass6;
   if (ac6 && six) {
     const hit = checkAcl6(t, ac6, { src: r.srcSeen!, dst: host, proto: 'tcp', dport: proto === 'ssh' ? 22 : 23, ttl: 64, v6: true }, true);
-    if (hit && !hit.permit) return { ok: false, msg: `% Connection refused by remote host\n! PacketShala hint: ipv6 access-class ${ac6} on ${t.name}'s VTY lines denies source ${r.srcSeen}` };
+    if (hit && !hit.permit) return { req: r, ok: false, msg: `% Connection refused by remote host\n! PacketShala hint: ipv6 access-class ${ac6} on ${t.name}'s VTY lines denies source ${r.srcSeen}` };
   }
-  return { ok: true, target: t, srcSeen: r.srcSeen };
+  return { req: r, ok: true, target: t, srcSeen: r.srcSeen };
 }
 
 registerIpv6(cmd);

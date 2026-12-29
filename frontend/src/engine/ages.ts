@@ -18,6 +18,13 @@ export function beats(topo: Topology, d: Device, every: number, who: string, fro
   const n = (t: number) => Math.floor((Math.floor((t - sinceStart(d)) / 1000) + (seed(who) % every)) / every);
   return every > 0 ? n(netTime(topo)) - n(from) : 0;
 }
+/** network time (ms) of the next message after "after" */
+export function nextBeat(d: Device, every: number, who: string, after: number): number {
+  const off = seed(who) % every;
+  const s = Math.floor((after - sinceStart(d)) / 1000) + 1;
+  const wait = (every - ((s + off) % every)) % every;
+  return sinceStart(d) + (s + wait) * 1000;
+}
 /** seconds until a neighbour is given up when no further hello comes */
 export const holdLeft = (topo: Topology, d: Device, hold: number, every: number, who: string): number => Math.max(0, hold - 1 - sinceLast(topo, d, every, who));
 export const hms = (s: number): string => fmtAge(s * 1000);

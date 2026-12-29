@@ -171,7 +171,7 @@ describe('programs', () => {
     const r = httpGet(t, 'PC1', 'http://www.a.com/news.html');
     expect(r.ok).toBe(true);
     consistent(t, r.steps);
-    expect(titles(r.steps).filter((x) => !x!.startsWith('ARP'))).toEqual(['DNS request', 'DNS answer', 'TCP SYN', 'TCP SYN, ACK', 'TCP ACK', 'HTTP GET', 'HTTP 200 OK']);
+    expect(titles(r.steps).filter((x) => !x!.startsWith('ARP'))).toEqual(['DNS request', 'DNS answer', 'TCP SYN', 'TCP SYN, ACK', 'TCP ACK', 'HTTP GET', 'HTTP 200 OK', 'TCP FIN, ACK', 'TCP FIN, ACK', 'TCP ACK']);
     const note = (x: string) => r.steps.find((s) => s.msg?.title === x)?.msg?.note;
     expect(note('DNS request')).toBe('www.a.com (A)?');
     expect(note('DNS answer')).toBe('10.0.50.10');

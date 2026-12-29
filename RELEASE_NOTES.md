@@ -1,4 +1,16 @@
-**What is new in 2.6.0: the network is alive**
+**What is new in 2.7.0: you see every packet of the network**
+
+- **Simulation mode** (button next to the clock, or Shift+S): the time stands still and goes on from packet to packet. The new tab **Whole network** lists everything that the devices send by themselves, with the time: BPDUs of spanning tree, CDP, LLDP, DTP, VTP, LACP, PAgP, OSPF and EIGRP hellos, RIP updates, BGP and serial keepalives, HSRP, VRRP, router advertisements, NTP. Packets that are sent at the same moment move at the same time. A filter hides what you do not need.
+- **How routers become neighbours:** the test *Router neighbours* shows OSPF from INIT to FULL (hello, database description, request, update, acknowledgment), EIGRP and BGP, or the reason why they do not find each other.
+- **All services show their packets:** Telnet (the password can be read!), SSH (it cannot), TFTP, FTP, SCP and SFTP copies, e-mail, RADIUS, TACACS+, Syslog, NTP, and the end of a TCP connection with FIN.
+- **Own packet:** choose the program, source address, ports, TTL, size, ToS (DSCP) and "do not fragment". With it you can test access lists, a false sender or the MTU.
+- **Saved tests:** keep your tests in lists, mark the ones that must fail (a guest network, for example), run all with one click, all at the same time, or again and again every few seconds. The lists are saved with the project.
+- **OSI layers:** what a device reads on layer 1, 2, 3, 4 and 7 when a packet comes in, and what it writes when it goes out.
+- **Headers:** every field of Ethernet, 802.1Q, ARP, IPv4, IPv6, ICMP, TCP and UDP in its place, bit by bit.
+- **Challenge:** a question before every step. What will the switch do? Which route does the router take? Which MAC address comes next? You see your result at the end.
+- **Honest limits:** SNMP packets come with the real SNMP in a later version. Checksums of the data and the frame are named, not calculated; the IPv4 header checksum is a real one.
+
+**Also in 2.6.0: the network is alive**
 
 - **The time runs.** The clock is at the bottom of the canvas. **Fast forward** (Alt+D) jumps 30 seconds, 5 minutes, 1 hour or 1 day. **Power cycle** (Alt+S) starts all devices again and tells you first what is not saved.
 - **Amber lights like on a real switch:** a new port listens for 15 seconds and learns for 15 seconds before it forwards. `show spanning-tree` shows LIS, LRN and FWD, and a ping says how long it still takes. PortFast and rapid spanning tree forward at once.

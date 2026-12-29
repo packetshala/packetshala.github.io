@@ -1,4 +1,5 @@
 // Windows-style command prompt for simulated end hosts.
+import { record } from '../talk';
 import type { SimStep } from '../types';
 import type { Session } from './session';
 import { CliError } from './session';
@@ -222,6 +223,7 @@ function run(s: Session, line: string, out: string[]): string | void {
           step: () => {
             sent++;
             const e = ping(s.topo, d.id, ip, 1, more);
+            record(e.steps);
             const x = e.results[0];
             if (x !== '.') got++;
             return x === '!' ? `Reply from ${ip}: bytes=${o.size} time<1ms TTL=${e.ttl}` : x === 'U' ? `Reply from ${e.unreachableFrom}: Destination host unreachable.` : x === 'M' ? `Reply from ${e.unreachableFrom}: Packet needs to be fragmented but DF set.` : 'Request timed out.';

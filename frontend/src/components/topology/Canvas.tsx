@@ -32,6 +32,7 @@ import { usePref } from '../../lib/prefs';
 import { DeviceHoverCard } from './DeviceHoverCard';
 import { ShapeNodeView, type ShapeNode } from './Shapes';
 import { endState, maskBits, type EndState } from './deviceInfo';
+import { momentOf } from '../../engine/flow';
 import { edgeLayout, midLabelOffset } from './edgeLabels';
 import { center, ICON_BOX, type Internal } from './geometry';
 import { PacketLayer, useFollowPacket, useStayInSight, type Lanes } from './PacketLayer';
@@ -415,9 +416,12 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
   const path = `M${x1},${y1} L${x2},${y2}`;
   // packet flow: the current step uses this cable ("1#2468d0" = from end a to end b, in this colour)
   const flow = useSim((s) => {
-    const st = s.flowOpen && !s.clean ? s.sim?.steps[s.simStep] : undefined;
-    const w = st ? wayOn(st, data.link) : 0;
-    return w ? `${w}${stepColor(st)}` : '';
+    if (!s.flowOpen || s.clean || !s.sim) return '';
+    for (const st of momentOf(s.sim.steps, s.simStep)) {
+      const w = wayOn(st, data.link);
+      if (w) return `${w}${stepColor(st)}`;
+    }
+    return '';
   });
   const hl = flow ? flow.slice(flow.indexOf('#')) : undefined;
   const keyA = `${data.link.a.device}|${data.link.a.iface}`;

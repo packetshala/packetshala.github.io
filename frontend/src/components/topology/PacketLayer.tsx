@@ -4,7 +4,7 @@ import { getViewportForBounds, useInternalNode, useReactFlow, useViewportStore, 
 import { Check, X } from 'lucide-react';
 import { useSim } from '../../lib/store';
 import { isCalm } from '../../lib/usePhone';
-import { devicesOf, marksOf, wiresOf, type Mark, type SimView } from '../../engine/flow';
+import { devicesOf, marksOf, momentOf, wiresOf, type Mark, type SimView } from '../../engine/flow';
 import type { SimStep, SimWire } from '../../engine/types';
 import { center, ICON_BOX } from './geometry';
 import { kindLabel, shortLabel, stepColor, stepTime } from './flowStyle';
@@ -23,7 +23,7 @@ export function EnvelopeIcon({ color, size = 28, className }: { color: string; s
 
 const pill = 'absolute rounded px-1 text-[10px] leading-[14px] font-bold whitespace-nowrap text-white shadow';
 
-function Envelope({ wire, lanes, color, label }: { wire: SimWire; lanes: Lanes; color: string; label?: string }) {
+function Envelope({ wire, lanes, color, label, side = 0 }: { wire: SimWire; lanes: Lanes; color: string; label?: string; side?: number }) {
   const a = useInternalNode(wire.from);
   const b = useInternalNode(wire.to);
   if (!a || !b) return null;
@@ -33,7 +33,7 @@ function Envelope({ wire, lanes, color, label }: { wire: SimWire; lanes: Lanes; 
   const ux = (q.x - p.x) / len;
   const uy = (q.y - p.y) / len;
   const lane = lanes.get(wire.linkId);
-  const off = lane ? lane.off * (lane.a === wire.from ? 1 : -1) : 0;
+  const off = (lane ? lane.off * (lane.a === wire.from ? 1 : -1) : 0) + side;
   // from the edge of one icon to the edge of the other
   const gap = Math.min(ICON_BOX / 2 + 4, len / 3);
   const stop = Math.min(ICON_BOX / 2 + 18, len / 3); // a little earlier: its label must not cover the receiver
@@ -110,25 +110,40 @@ export function PacketLayer({ lanes }: { lanes: Lanes }) {
   const zoom = useViewportStore((s) => s.transform[2]);
   const s = sim?.steps[i];
   if (!sim || !s) return null;
-  const wires = wiresOf(s);
-  const marks = [...marksOf(sim.steps, i)];
-  const color = stepColor(s);
-  const label = shortLabel(s);
+  const now = momentOf(sim.steps, i);
   // on a small picture of a big network the envelope stays readable
   const k = Math.min(2.6, Math.max(1, 0.85 / zoom));
   const cycle = playing ? stepTime(s) / speed : 2000;
-  const text = wires.length ? undefined : kindLabel(s, topo.devices[s.device]?.type);
+  const all = now.map((x) => {
+    const wires = wiresOf(x);
+    return { x, wires, marks: [...marksOf([x], 0)], color: stepColor(x), text: wires.length ? undefined : kindLabel(x, topo.devices[x.device]?.type) };
+  });
+  // one mark for each device, also when several packets meet there: the most important one wins
+  const rank = { drop: 3, done: 2, here: 1, ignore: 0 } as const;
+  const marks = new Map<string, { mark: Mark; color: string; text?: string; late: boolean }>();
+  for (const a of all)
+    for (const [id, m] of a.marks) {
+      const old = marks.get(id);
+      if (!old || rank[m.mark] > rank[old.mark]) marks.set(id, { mark: m.mark, color: a.color, text: id === a.x.device ? a.text : undefined, late: a.wires.length > 0 && m.mark !== 'here' });
+    }
+  const many = all.reduce((n, a) => n + a.wires.length, 0);
+  // several packets on one cable in the same direction: side by side
+  const queue = new Map<string, number>();
+  const place = (w: SimWire) => {
+    const id = `${w.linkId}${w.from}`;
+    const n = queue.get(id) ?? 0;
+    queue.set(id, n + 1);
+    return (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 30;
+  };
   return (
     <ViewportPortal>
       <div key={`${no}.${i}`} className={playing ? 'nl-packets' : 'nl-packets nl-still'} style={{ '--nl-cycle': `${cycle}ms`, '--nl-k': k } as CSSProperties} data-testid="packet-layer" aria-hidden>
-        {marks.map(([id, m]) => (
-          <DeviceMark key={id} id={id} mark={m.mark} color={color} text={id === s.device ? text : undefined} late={wires.length > 0 && m.mark !== 'here'} />
+        {[...marks].map(([id, m]) => (
+          <DeviceMark key={id} id={id} mark={m.mark} color={m.color} text={m.text} late={m.late} />
         ))}
         {/* a switch that floods and gets the same frame on a blocked port: it sends and ignores */}
-        {marks.map(([id, m]) => m.mark === 'ignore' && wires.some((w) => w.from === id) && <DeviceMark key={`${id}+`} id={id} mark="here" color={color} />)}
-        {wires.map((w, n) => (
-          <Envelope key={`${w.linkId}${w.from}`} wire={w} lanes={lanes} color={color} label={wires.length < 4 || n === 0 ? label : undefined} />
-        ))}
+        {all.map((a, n) => a.marks.map(([id, m]) => m.mark === 'ignore' && a.wires.some((w) => w.from === id) && <DeviceMark key={`${id}+${n}`} id={id} mark="here" color={a.color} />))}
+        {all.map((a, n) => a.wires.map((w, j) => <Envelope key={`${n}.${w.linkId}${w.from}`} wire={w} lanes={lanes} color={a.color} label={many < 4 || j === 0 ? shortLabel(a.x) : undefined} side={place(w)} />))}
       </div>
     </ViewportPortal>
   );
@@ -201,11 +216,11 @@ export function useFollowPacket(area: RefObject<HTMLDivElement | null>, width: n
       const all = there(devicesOf(sim.steps));
       if (!all.length) return;
       const fits = getViewportForBounds(rf.getNodesBounds(all), r.width, r.height, 0.05, 2, pad).zoom >= READABLE;
-      if (fits && Date.now() - seen.current.at < 700) {
+      if (fits && sim.steps[0].t === undefined && Date.now() - seen.current.at < 700) {
         if (tiny || hidden(all)) show(all, tiny ? 0.8 : zoom);
         return;
       }
-      const now = there(placesOf(sim.steps[step]));
+      const now = there([...new Set(momentOf(sim.steps, step).flatMap(placesOf))]);
       if (now.length && (tiny || hidden(now))) show(now, fits ? zoom : Math.min(1, Math.max(0.65, zoom)));
     }, 120);
     return () => clearTimeout(t);

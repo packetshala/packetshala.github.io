@@ -2,7 +2,8 @@
 // opened with ssh/telnet). Handles modes, prompts, password prompts, "?" help,
 // Tab completion, history, nested and suspended remote sessions, the text of a
 // starting device, ROMMON, and the messages a device prints by itself.
-import type { Device, LineCfg, Topology } from '../types';
+import { listen, sshAsk, sshEnd, sshStart, telnetAsk, telnetEnd, telnetOpen } from '../talk';
+import type { Device, LineCfg, Topology, SimStep } from '../types';
 import type { SimView } from '../flow';
 import { COMMANDS, vtyCheck, type CliCtx, type Cmd, type Mode } from './ios';
 import { completeLine, helpFor, matchLine } from './parser';
@@ -848,8 +849,23 @@ export class Session {
     if (own?.transportOut && own.transportOut !== 'all' && own.transportOut !== proto) throw new CliError(`% ${proto} connections not permitted from this terminal`);
     if (own?.sessionLimit !== undefined && this.suspended.length + 1 > own.sessionLimit) throw new CliError(`% Session limit exceeded for this terminal\n! PacketShala hint: "session-limit ${own.sessionLimit}" on the line of ${this.d.name}`);
     const chk = vtyCheck(this.topo, this.deviceId, ip, proto);
-    if (!chk.ok) throw new CliError(chk.msg!);
+    const app = proto === 'ssh' ? 'SSH' : 'Telnet';
+    const view = (ok: boolean, note?: string) => void (this.lastSim = { title: `${app} to ${hostOf(chk.target ?? this.d) === hostOf(this.d) ? ip : `${hostOf(chk.target!)} (${ip})`} from ${hostOf(this.d)}`, steps: [...chk.req.steps], ok, note });
+    if (!chk.ok) {
+      view(false, chk.msg?.split('hint: ')[1] ?? chk.req.reason);
+      throw new CliError(chk.msg!);
+    }
     const t = chk.target!;
+    const say = chk.req.say;
+    if (proto === 'ssh') say?.(sshStart(hostOf(t)));
+    /** the login as packets: the question and the password, what the router asks its AAA server, the answer */
+    const shown = (u: string | undefined, pw: string, r: { ok: boolean; hints: string[] }, extra: SimStep[]) => {
+      const l = { user: u, pw, host: hostOf(t), ok: r.ok };
+      say?.(proto === 'ssh' ? sshAsk() : telnetAsk(l));
+      chk.req.steps.push(...extra);
+      say?.(proto === 'ssh' ? sshEnd(r.ok) : telnetEnd(l));
+      view(r.ok, r.ok ? (proto === 'ssh' ? 'Logged in. Everything after the key exchange is encrypted.' : 'Logged in. Telnet sends the password in clear text: look into the packet.') : (r.hints.at(-1) ?? 'The login was refused.'));
+    };
     const port = proto === 'ssh' ? 22 : 23;
     const src = chk.srcSeen ?? '';
     const busy = new Set(vtyList(this.topo, t.id).map((s) => s.vtyNo));
@@ -859,7 +875,11 @@ export class Session {
     if (no > max) throw new CliError(`Trying ${ip} ...\n% Connection refused by remote host\n! PacketShala hint: all ${max + 1} VTY lines of ${t.name} are in use`);
     const line = lineOf(t.ios!, 'vty', no);
     const aaa = t.ios!.aaaNewModel;
-    const login = (u: string, pw: string) => authenticate(this.topo, t, 'vty', u, pw, no);
+    const login = (u: string, pw: string, asked = true) => {
+      const { result, steps } = listen(() => authenticate(this.topo, t, 'vty', u, pw, no));
+      shown(asked ? u : undefined, pw, result, steps);
+      return result;
+    };
     const why = (r: { hints: string[] }) => (r.hints.length ? `\n! PacketShala hint: ${r.hints.join('; ')}` : '');
     const quiet = loginQuietLeft(t);
     if (quiet) throw new CliError(`Trying ${ip} ...\n% Connection refused by remote host\n! PacketShala: ${t.name} is in quiet mode ("login block-for") for ${quiet} more seconds after too many failed logins`);
@@ -895,13 +915,17 @@ export class Session {
     }
     // telnet
     const plan = lineMethods(t, 'vty', no);
-    if (!plan) return `Trying ${ip} ...Open\n\n${motd}${enter({})}`.trimEnd();
+    if (!plan) {
+      say?.(telnetOpen(hostOf(t)));
+      view(true, 'The line asks for no login ("no login"). Everything is sent in clear text.');
+      return `Trying ${ip} ...Open\n\n${motd}${enter({})}`.trimEnd();
+    }
     if (!asksUser(plan.methods)) {
       if (!aaa && !line.password) throw new CliError(`Trying ${ip} ...Open\n\nPassword required, but none set\n\n[Connection to ${ip} closed by foreign host]`);
       let tries = 0;
       const ask = () =>
         this.ask('Password: ', true, (pw) => {
-          const r = login('', pw);
+          const r = login('', pw, false);
           if (r.ok) return enter(r);
           fail('');
           if (++tries >= 3 || loginQuietLeft(t)) return '% Bad passwords\n\n[Connection to ' + ip + ' closed by foreign host]';
@@ -909,7 +933,7 @@ export class Session {
           return '';
         });
       this.ask(`Trying ${ip} ...Open\n\n${motd}User Access Verification\n\nPassword: `, true, (pw) => {
-        const r = login('', pw);
+        const r = login('', pw, false);
         if (r.ok) return enter(r);
         fail('');
         tries++;
@@ -992,6 +1016,12 @@ export function runJobs(topo: Topology) {
     if (s.late.length > 1000) s.late.splice(0, 500);
   }
 }
+
+/** when the next running command (ping -t) goes on */
+export const nextJob = (topo: Topology): number | undefined => {
+  const all = sessionsOf(topo).flatMap((s) => (s.job ? [s.job.next] : []));
+  return all.length ? Math.min(...all) : undefined;
+};
 
 /** "exec-timeout" on a line: sessions in which nobody has typed for so long are closed. Only a configured value counts, not the 10 minutes of IOS. */
 export function idleSessions(topo: Topology): boolean {

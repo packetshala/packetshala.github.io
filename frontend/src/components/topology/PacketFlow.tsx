@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, MousePointerClick, Pause, Play, RotateCw, X, Zap } from 'lucide-react';
-import { useSim } from '../../lib/store';
+import { useApp, useSim } from '../../lib/store';
 import { useLow, usePhone } from '../../lib/usePhone';
 import { usePref } from '../../lib/prefs';
-import { canTest, changesAt, groupsOf, protoOf, wiresOf, type StepGroup, type TestType } from '../../engine/flow';
-import type { DeviceType, SimStep } from '../../engine/types';
-import { Badge, Button, Input, Select, cx } from '../ui';
-import { PduInspector } from './PduInspector';
+import { canTest, framesOf, groupsOf, protoOf, type FlowTest, type StepGroup, type TestType } from '../../engine/flow';
+import type { SimStep } from '../../engine/types';
+import { Button, Input, Select, cx } from '../ui';
 import { EnvelopeIcon } from './PacketLayer';
-import { kindLabel, protoColor, SPEEDS, stepTime } from './flowStyle';
+import { protoColor, SPEEDS, stepTime } from './flowStyle';
+import { Challenge, route, StepDetails, useDetailView, type Names } from './flow/StepDetails';
+import { NetFilter, NetList } from './flow/NetList';
+import { SavedTests } from './flow/SavedTests';
+import { OwnForm } from './flow/OwnForm';
 
 const TESTS: [TestType, string][] = [
   ['ping', 'Ping (ICMP)'],
@@ -17,7 +20,14 @@ const TESTS: [TestType, string][] = [
   ['dns', 'DNS lookup'],
   ['ssh', 'SSH (TCP 22)'],
   ['telnet', 'Telnet (TCP 23)'],
+  ['nbr', 'Router neighbours'],
+  ['own', 'Own packet …'],
 ];
+const TABS = [
+  ['test', 'One test'],
+  ['net', 'Whole network'],
+  ['list', 'Saved tests'],
+] as const;
 /** up to this many steps every message is open in the list, else only the current one */
 const OPEN_ALL = 60;
 
@@ -38,6 +48,13 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
   const picking = useSim((s) => !!s.pduPick);
   const runFlow = useSim((s) => s.runFlow);
   const set = useSim((s) => s.set);
+  const own = useSim((s) => s.flowOwn);
+  const view = useSim((s) => s.flowTab);
+  const setView = useSim((s) => s.setFlowTab);
+  const simulation = useSim((s) => s.simulation);
+  const setSimulation = useSim((s) => s.setSimulation);
+  const captureNext = useSim((s) => s.captureNext);
+  const toast = useApp((s) => s.toast);
   const phone = usePhone();
   const low = useLow();
   const [src, setSrc] = useState('');
@@ -45,6 +62,9 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState(false); // small screens: the form is folded away once a test is shown
   const [tab, setTab] = useState<'steps' | 'packet'>('steps');
   const [hidden, setHidden] = usePref<string[]>('flow.hidden', []);
+  const [quiz, setQuiz] = useState(false); // challenge: a question before every step
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const net = view === 'net';
   const setPlaying = useCallback((v: boolean) => set({ flowPlaying: v }), [set]);
 
   // the form takes over the test that is shown (also one from a terminal), so "Run" runs it again
@@ -54,8 +74,11 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
     if (!t) return;
     setSrc(t.from);
     setDst(t.to);
-    set({ flowType: t.type });
+    set({ flowType: t.type, ...(t.own ? { flowOwn: t.own } : {}) });
   }, [sim, set]);
+  // a new test: the questions start again
+  const title = sim?.title;
+  useEffect(() => setAnswers({}), [no, title]);
 
   const steps = useMemo(() => sim?.steps ?? [], [sim]);
   const groups = useMemo(() => groupsOf(steps), [steps]);
@@ -65,14 +88,19 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
     return [...m];
   }, [steps]);
   // hidden protocols are skipped (not when nothing would be left)
-  const shown = useMemo(() => {
-    const some = steps.map((_, i) => i).filter((i) => !hidden.includes(protoOf(steps[i])));
+  const visible = useMemo(() => {
+    const some = net ? [] : steps.map((_, i) => i).filter((i) => !hidden.includes(protoOf(steps[i])));
     return some.length ? some : steps.map((_, i) => i);
-  }, [steps, hidden]);
-  const at = shown.indexOf(step);
+  }, [steps, hidden, net]);
+  // steps of the same moment count as one: the first of them stands for all
+  const shown = useMemo(() => {
+    const first = new Set(framesOf(steps).map((f) => visible.find((i) => i >= f.from && i <= f.to)));
+    return visible.filter((i) => first.has(i));
+  }, [steps, visible]);
+  const at = shown.reduce((n, i, k) => (i <= step ? k : n), shown.length && shown[0] > step ? -1 : 0);
   useEffect(() => {
-    if (shown.length && at < 0) setStep(shown.find((i) => i > step) ?? shown[shown.length - 1]);
-  }, [shown, at, step, setStep]);
+    if (shown.length && !visible.includes(step)) setStep(shown.find((i) => i > step) ?? shown[shown.length - 1]);
+  }, [shown, visible, step, setStep]);
   const go = useCallback((n: number) => shown.length && setStep(shown[Math.max(0, Math.min(shown.length - 1, n))]), [shown, setStep]);
   const cur = steps[step];
   const last = at >= shown.length - 1;
@@ -80,14 +108,24 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
   // play: every step stays as long as the envelope needs, then the next one
   useEffect(() => {
     if (!playing) return;
-    if (last) return setPlaying(false);
-    const t = setTimeout(() => go(at + 1), stepTime(cur) / speed);
+    // in the simulation the time goes on to the next packet
+    if (last && !(net && simulation)) return setPlaying(false);
+    const t = setTimeout(() => (last ? captureNext() || setPlaying(false) : go(at + 1)), cur ? stepTime(cur) / speed : 0);
     return () => clearTimeout(t);
-  }, [playing, last, at, cur, speed, go, setPlaying]);
+  }, [playing, last, at, cur, speed, go, setPlaying, net, simulation, captureNext, no]);
   useEffect(() => () => set({ flowPlaying: false }), [set]);
+  const capture = () => {
+    setPlaying(false);
+    if (!simulation) setSimulation(true);
+    if (!last) return go(at + 1);
+    if (!captureNext(false)) toast('Nobody sends anything by itself. Check the filter, or connect two switches or routers.', 'info');
+  };
   const play = () => {
     if (playing) return setPlaying(false);
-    if (last) go(0);
+    if (net) {
+      if (!simulation) setSimulation(true);
+      if (last && !captureNext()) return toast('Nobody sends anything by itself. Check the filter, or connect two switches or routers.', 'info');
+    } else if (last) go(0);
     setPlaying(true);
   };
   const hold = (n: number) => {
@@ -96,9 +134,9 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
   };
 
   const keys = (e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'preventDefault'>, el: HTMLElement | null) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || !shown.length || el?.closest?.('input, select, textarea, [contenteditable="true"], .xterm')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || quiz || !shown.length || el?.closest?.('input, select, textarea, [contenteditable="true"], .xterm')) return;
     if (e.key === ' ' && el?.closest?.('button, a')) return;
-    const act = { ArrowRight: () => hold(at + 1), ArrowDown: () => hold(at + 1), ArrowLeft: () => hold(at - 1), ArrowUp: () => hold(at - 1), Home: () => hold(0), End: () => hold(shown.length - 1), ' ': play }[e.key];
+    const act = { ArrowRight: () => (net ? capture() : hold(at + 1)), ArrowDown: () => hold(at + 1), ArrowLeft: () => hold(at - 1), ArrowUp: () => hold(at - 1), Home: () => hold(0), End: () => hold(shown.length - 1), ' ': play }[e.key];
     if (!act) return;
     e.preventDefault();
     act();
@@ -116,7 +154,7 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
 
   const devs = Object.values(topo.devices).filter(canTest);
   const run = () => {
-    if (src && dst.trim()) runFlow({ type, from: src, to: dst });
+    if (src && dst.trim()) runFlow({ type, from: src, to: dst, ...(type === 'own' ? { own } : {}) });
   };
   const small = (phone || low) && !!sim;
   const showForm = !small || form;
@@ -127,6 +165,29 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
     </label>
   );
   const names = (id: string) => topo.devices[id]?.name ?? '?';
+  const challenge = (on: boolean) => {
+    setQuiz(on);
+    setAnswers({});
+    if (on) hold(0);
+  };
+  const wide = useDetailView()[0] !== 'packet' && !quiz; // OSI layers and headers need more room than the list
+  /** a saved test goes into the form */
+  const edit = (t: FlowTest) => {
+    setView('test');
+    setSrc(t.from);
+    setDst(t.to);
+    setForm(true);
+    set({ flowType: t.type, ...(t.own ? { flowOwn: t.own } : {}) });
+  };
+  const speedBox = (
+    <select value={speed} onChange={(e) => setFlow({ speed: +e.target.value })} aria-label="Speed" title="Speed" className="shrink-0 cursor-pointer rounded border border-line bg-panel2 px-0.5 py-1 text-xs">
+      {SPEEDS.map((x) => (
+        <option key={x} value={x}>
+          {x}x
+        </option>
+      ))}
+    </select>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col text-sm" onKeyDown={(e) => keys(e, e.target as HTMLElement)} data-testid="packet-flow">
@@ -135,7 +196,7 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
           <Zap size={15} className="text-accent" /> Packet flow
         </h3>
         <div className="ml-auto">
-          {small ? (
+          {small && view === 'test' ? (
             <Button size="sm" variant={form ? 'primary' : 'default'} onClick={() => setForm(!form)} aria-expanded={form}>
               New test
             </Button>
@@ -147,7 +208,45 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
           <X size={16} />
         </Button>
       </div>
-      {showForm && (
+      <div className="flex shrink-0 border-b border-line px-1.5" role="tablist" aria-label="Packet flow">
+        {TABS.map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className={cx('-mb-px cursor-pointer border-b-2 px-2 py-1.5 text-xs font-medium', view === id ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-fg')}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === 'list' && <SavedTests onEdit={edit} />}
+      {net && (
+        <>
+          <div className="shrink-0 space-y-1.5 border-b border-line px-2.5 py-2">
+            <div className="flex items-center gap-1">
+              <Button size="sm" variant={simulation ? 'primary' : 'default'} onClick={() => setSimulation(!simulation)} aria-pressed={simulation} title="Simulation: the time stands still and goes on from packet to packet. Realtime: it runs by itself">
+                {simulation ? 'Simulation' : 'Realtime'}
+              </Button>
+              <Button size="sm" onClick={() => hold(at - 1)} disabled={at <= 0} aria-label="Previous packet" className="px-1.5">
+                <ChevronLeft size={14} />
+              </Button>
+              <Button size="sm" variant="primary" onClick={play} aria-label={playing ? 'Pause' : 'Play'} title="Let the packets go on by themselves (Space)">
+                {playing ? <Pause size={14} /> : <Play size={14} />}
+              </Button>
+              <Button size="sm" onClick={capture} title="On to the next packet (arrow right)">
+                Next packet <ChevronRight size={14} />
+              </Button>
+              <span className="ml-auto" />
+              {speedBox}
+            </div>
+            <p className="text-[11px] leading-snug text-muted">{simulation ? 'The time stands still. Next packet moves it to the next moment in which somebody sends something. Pings and other tests join the list.' : 'Press Play or Next packet: the time stops, and you see what the devices send by themselves: BPDUs, CDP, hellos, updates.'}</p>
+          </div>
+          <NetFilter />
+          {steps.length > 0 ? <NetList {...{ steps, step, names }} pick={(i) => { setPlaying(false); setStep(i); }} /> : <p className="flex-1 p-4 text-[13px] text-muted">The list is empty.</p>}
+          {cur && (
+            <div className={cx('min-h-0 overflow-auto border-t border-line bg-panel2 p-2.5', wide ? 'flex-[2.6]' : 'flex-[1.6]')}>
+              <StepDetails {...{ steps, step, names }} count={`${step + 1} of ${steps.length}`} />
+            </div>
+          )}
+        </>
+      )}
+      {view === 'test' && showForm && (
         <div className="shrink-0 space-y-1.5 border-b border-line p-2.5">
           <div className="grid grid-cols-2 gap-1.5">
             <Select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Source device">
@@ -180,16 +279,19 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
               ))}
             </datalist>
           </div>
+          {type === 'own' && <OwnForm v={own} set={(v) => set({ flowOwn: v })} />}
           {small && autoOpen}
         </div>
       )}
-      {!sim ? (
+      {view !== 'test' ? null : !sim ? (
         <div className="space-y-2 overflow-auto p-4 text-[13px] text-muted">
           <p>
             Choose who sends and where to, then press <b className="text-fg">Run</b>. Or press <MousePointerClick size={13} className="inline" /> and click two devices on the canvas. Tests from a terminal appear here too.
           </p>
           <p>The packet then moves from device to device. For every step you see the cable, the direction, MAC and IP addresses, the VLAN tag, NAT, ACL and firewall decisions, and why a packet is thrown away.</p>
-          <p>You see the packets of your test. What devices send by themselves (STP, CDP, OSPF hellos) is not shown here.</p>
+          <p>
+            <b className="text-fg">Whole network</b> shows what devices send by themselves: BPDUs, CDP, OSPF hellos, RIP updates. <b className="text-fg">Saved tests</b> keeps your tests with the project.
+          </p>
         </div>
       ) : (
         <>
@@ -215,7 +317,7 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
                 Clear
               </Button>
             </div>
-            {steps.length > 0 && (
+            {steps.length > 0 && !quiz && (
               <>
                 <div className="mt-1.5 flex items-center gap-1">
                   <Button size="sm" onClick={() => hold(0)} disabled={at <= 0} aria-label="First step" className="px-1.5">
@@ -237,13 +339,7 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
                   <span className="shrink-0 text-xs text-muted tabular-nums">
                     {at + 1} / {shown.length}
                   </span>
-                  <select value={speed} onChange={(e) => setFlow({ speed: +e.target.value })} aria-label="Speed" title="Speed" className="shrink-0 cursor-pointer rounded border border-line bg-panel2 px-0.5 py-1 text-xs">
-                    {SPEEDS.map((x) => (
-                      <option key={x} value={x}>
-                        {x}x
-                      </option>
-                    ))}
-                  </select>
+                  {speedBox}
                 </div>
                 {protos.length > 1 && (
                   <div className="mt-1.5 flex flex-wrap gap-1" aria-label="Show or hide protocols" role="group">
@@ -275,25 +371,17 @@ export function PacketFlow({ onClose }: { onClose: () => void }) {
               ))}
             </div>
           )}
-          {steps.length > 0 && (!phone || tab === 'steps') && <StepList key={no} {...{ steps, groups, shown, step, names }} pick={(i) => hold(shown.indexOf(i))} />}
-          {cur && (!phone || tab === 'packet') && (
-            <div className={cx('min-h-0 overflow-auto bg-panel2 p-2.5', phone ? 'flex-1' : 'flex-[1.15] border-t border-line')}>
-              <Details s={cur} type={topo.devices[cur.device]?.type} count={`step ${at + 1} of ${shown.length}`} {...{ steps, step, names }} />
+          {steps.length > 0 && (!phone || tab === 'steps' || quiz) && steps[0].t !== undefined && !quiz && <NetList {...{ steps, step, names }} pick={(i) => { setPlaying(false); setStep(i); }} />}
+          {steps.length > 0 && (!phone || tab === 'steps' || quiz) && (steps[0].t === undefined || quiz) && <StepList key={no} {...{ steps, groups, step, names }} shown={quiz ? visible.filter((i) => i < step || answers[i] !== undefined) : visible} pick={(i) => (quiz ? undefined : hold(shown.reduce((n, x, k) => (x <= i ? k : n), 0)))} />}
+          {cur && (!phone || tab === 'packet' || quiz) && (
+            <div className={cx('min-h-0 overflow-auto bg-panel2 p-2.5', phone ? 'flex-1' : wide ? 'flex-[2.6] border-t border-line' : 'flex-[1.15] border-t border-line')}>
+              {quiz ? <Challenge {...{ steps, step, answers, last }} onAnswer={(i, k) => setAnswers({ ...answers, [i]: k })} onNext={() => go(at + 1)} onEnd={() => challenge(false)} count={`step ${at + 1} of ${shown.length}`} /> : <StepDetails {...{ steps, step, names }} onQuiz={steps.length > 1 ? () => challenge(true) : undefined} count={`step ${at + 1} of ${shown.length}`} />}
             </div>
           )}
         </>
       )}
     </div>
   );
-}
-
-type Names = (id: string) => string;
-
-/** "PC1 → SW1", or "SW1 → 3 devices" for a broadcast */
-function route(s: SimStep, names: Names): string {
-  const w = wiresOf(s);
-  if (!w.length) return s.deviceName;
-  return `${s.deviceName} → ${w.length === 1 ? names(w[0].to) : `${w.length} devices`}`;
 }
 
 function StepList({ steps, groups, shown, step, pick, names }: { steps: SimStep[]; groups: StepGroup[]; shown: number[]; step: number; pick: (i: number) => void; names: Names }) {
@@ -369,28 +457,6 @@ function StepList({ steps, groups, shown, step, pick, names }: { steps: SimStep[
           </section>
         );
       })}
-    </div>
-  );
-}
-
-function Details({ s, type, count, steps, step, names }: { s: SimStep; type?: DeviceType; count: string; steps: SimStep[]; step: number; names: Names }) {
-  const changes = useMemo(() => changesAt(steps, step), [steps, step]);
-  return (
-    <div className="text-xs" data-testid="step-details">
-      <div className="mb-1 flex flex-wrap items-center gap-1.5">
-        <span className="text-[13px] font-semibold">{route(s, names)}</span>
-        <Badge tone={s.status === 'drop' ? 'bad' : s.kind === 'deliver' ? 'ok' : 'accent'}>{kindLabel(s, type)}</Badge>
-        <span className="ml-auto text-[11px] text-muted">{count}</span>
-      </div>
-      <p className={cx('mb-1.5 leading-snug', s.status === 'drop' && 'font-medium text-bad')} aria-live="polite">
-        {s.text}
-      </p>
-      {type === 'hub' && s.op !== 'request' && s.others?.map((o) => (
-        <p key={o.device} className="mb-1.5 leading-snug text-muted">
-          <b>{names(o.device)}</b> gets it too, but throws it away: {o.why}
-        </p>
-      ))}
-      <PduInspector s={s} changes={changes} type={type} names={names} />
     </div>
   );
 }

@@ -33,6 +33,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const version = useSim((s) => s.version);
   const touch = useSim((s) => s.touch);
   const setSim = useSim((s) => s.setSim);
+  const during = useSim((s) => s.during);
   const [, force] = useState(0);
   const [value, setValue] = useState('');
   const [guideOn, setGuideOn] = usePref('cli.portguide', true);
@@ -140,7 +141,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     push(prompt + echo);
     let out;
     try {
-      out = session.input(raw);
+      out = during(() => session.input(raw));
     } catch (e) {
       out = { text: `% Internal simulator error: ${(e as Error).message}` };
       console.error(e);

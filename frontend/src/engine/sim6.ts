@@ -7,7 +7,7 @@ import { getState, type DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
 import { backPath, key, l2Flood, learnAlongPath, type L2Hop } from './l2';
 import { firewallCheck, newCtx, serviceListening, type AppResult } from './sim';
-import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
+import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, sayer, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
 import { checkAcl6 } from './acl6';
 import { addrsOf, forwards6, getState6, globalsOf, hostNic6, linkLocalOf, lpm6, upAt, v6Enabled, type State6 } from './compute6';
 import { fmt6, inPrefix6, isLinkLocal, mcastMac, parse6, solicitedNode } from './ip6';
@@ -318,7 +318,7 @@ export function appRequest6(topo: Topology, srcId: string, dst: string, proto: '
   const back = sendPacket6(ctx, target.id, { ...answer, flags: tcp ? 'SYN, ACK' : undefined });
   if (back.ok && back.device && back.device.id !== srcId) wrongDevice(ctx, back.device, topo.devices[srcId], back, back.pkt.dst);
   if (!back.ok || back.device?.id !== srcId) return { ok: false, reason: `request reached ${target.name} but the reply was lost: ${back.reason || 'delivered to wrong device'}`, device: target, steps: ctx.steps, ask: fwd.msg };
-  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src, ...(tcp ? tcpTalk(ctx, fwd, back, app) : { ask: fwd.msg, answer: back.msg }) };
+  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src, say: sayer(ctx, fwd, back, app, tcp), ...(tcp ? tcpTalk(ctx, fwd, back, app) : { ask: fwd.msg, answer: back.msg }) };
 }
 
 export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opts: { source?: string } = {}): Ping6Result {

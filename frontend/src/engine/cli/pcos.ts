@@ -14,7 +14,7 @@ import { connectorOf } from '../cables';
 import { isIp, maskToPrefix, macToWindows, networkOf, broadcastOf } from '../ip';
 import { fmt6, isIp6 } from '../ip6';
 import { getState6 } from '../compute6';
-import { fileShell, openStore, pcFiles, putFile } from './files';
+import { fileShell, openStore, pcFiles, putFile, transferView } from './files';
 import { runAdhoc, runPlaybook } from '../ansible';
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
@@ -146,6 +146,7 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
     s.ask(`User (${ip}:(none)): `, false, (u) => {
       s.ask('Password: ', true, (p) => {
         const st = openStore(s.topo, d.id, 'ftp', ip, u.trim(), p);
+        s.lastSim = { title: `FTP login on ${ip} from ${d.name}`, steps: st.req?.steps ?? [], ok: st.ok, note: st.ok ? 'Logged in. FTP sends the password in clear text: look into the packet.' : st.reason };
         return st.ok ? fileShell(s, 'ftp', ip, st) : `530 Login incorrect.\n! PacketShala hint: ${st.reason}`;
       });
       return '331 Password required.';
@@ -162,6 +163,7 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
     if (!r.ok) return !!out.push(`ssh: connect to host ${ip} port 22: Connection timed out`, `! PacketShala hint: ${r.reason}`);
     s.ask(`${m[1] ?? 'user'}@${ip}'s password: `, true, (p) => {
       const st = openStore(s.topo, d.id, 'sftp', ip, m[1] ?? 'user', p);
+      s.lastSim = { title: `SFTP login on ${ip} from ${d.name}`, steps: st.req?.steps ?? [], ok: st.ok, note: st.ok ? 'Logged in. SFTP runs inside SSH: everything is encrypted.' : st.reason };
       return st.ok ? fileShell(s, 'sftp', ip, st) : `Permission denied, please try again.\n! PacketShala hint: ${st.reason}`;
     });
     return true;
@@ -176,6 +178,8 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
     if (!ip) return true;
     s.ask(`${m[1] ?? 'user'}@${ip}'s password: `, true, (p) => {
       const st = openStore(s.topo, d.id, 'scp', ip, m[1] ?? 'user', p);
+      const show = (file: string | undefined, asked: string, size: number) => void (s.lastSim = transferView(d, 'scp', ip, st, { up: !!fb, file, asked, size }));
+      if (!st.ok) show(undefined, '', 0);
       if (!st.ok) return st.why === 'timeout' ? `ssh: connect to host ${ip} port 22: Connection timed out\nlost connection\n! PacketShala hint: ${st.reason}` : `Permission denied, please try again.\n! PacketShala hint: ${st.reason}`;
       const base = (x: string) => x.replace(/^(flash:)?\/*/i, '').split('/').pop() || '';
       if (fb) {
@@ -183,9 +187,11 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
         if (!f) return `${a}: No such file or directory`;
         const to = base(m[3]) || a;
         st.put!(to, f.content);
+        show(to, to, f.content.length);
         return `${a}      100%  ${f.content.length} bytes   ${(f.content.length / 1024).toFixed(1)}KB/s   00:00`;
       }
       const f = st.list!().find((x) => x.name === base(m[3]));
+      show(f?.name, base(m[3]), f?.content.length ?? 0);
       if (!f) return `scp: ${m[3]}: No such file or directory`;
       const to = b === '.' ? f.name : b;
       putFile(pcFiles(d), to, f.content);
@@ -200,9 +206,13 @@ function transfers(s: Session, args: string[], out: string[]): boolean {
     const ip = need(w[0]);
     if (!ip) return true;
     const st = openStore(s.topo, d.id, 'tftp', ip);
+    const show = (file: string | undefined, size: number) => void (s.lastSim = transferView(d, 'tftp', ip, st, { up: op === 'put', file, asked: w[2], size }));
+    if (!st.ok) show(undefined, 0);
     if (!st.ok) return !!out.push('Connect request failed (timeout occurred)', `! PacketShala hint: ${st.reason}`);
     const from = (op === 'put' ? pcFiles(d) : st.list!()).find((x) => x.name === w[2]);
+    if (!from && op === 'get') show(undefined, 0);
     if (!from) return !!out.push(`Error on server : File not found: ${w[2]}`);
+    show(op === 'put' ? (w[3] ?? w[2]) : from.name, from.content.length);
     if (op === 'put') st.put!(w[3] ?? w[2], from.content);
     else putFile(pcFiles(d), w[3] ?? w[2], from.content);
     out.push(`Transfer successful: ${from.content.length} bytes in 1 second(s), ${from.content.length} bytes/s`);

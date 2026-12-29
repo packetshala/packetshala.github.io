@@ -7,12 +7,13 @@ import { broadcastOf, inPrefix, ipToInt, intToIp, isIp, isPrivate, maskToPrefix,
 import { evalAcl } from './acl';
 import { backPath, ifMtu, key, l2Flood, learnAlongPath, type L2Hop } from './l2';
 import { entryText } from './acl';
+import type { Line } from './talk';
 import { dbg, dbgIcmp, dbgIcmpError, dbgIp, ipText, logAcl } from './dbg';
 import { netTime } from './time';
 import { classfulMask } from './rip';
 import { countSa, cryptoMatch, mustBeEncrypted, negotiate, negotiateTunnel } from './ipsec';
 import { tunnelFor } from './tunnel';
-import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
+import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, sayer, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
 
 export { describeL2, pduOf, protoLabel, step, type SimCtx } from './steps';
 export { ifMtu } from './l2';
@@ -885,6 +886,7 @@ export interface AppResult {
   steps: SimStep[];
   ask?: SimMsg; // the message with the question of the program
   answer?: SimMsg; // and with its answer
+  say?: (lines: Line[]) => void; // more messages in this connection
 }
 
 export function appRequest(topo: Topology, srcId: string, dst: string, proto: 'tcp' | 'udp', dport: number, app: string, opts: { source?: string; commit?: boolean } = {}): AppResult {
@@ -912,7 +914,7 @@ export function appRequest(topo: Topology, srcId: string, dst: string, proto: 't
   const back = sendPacket(ctx, target.id, { ...answer, flags: tcp ? 'SYN, ACK' : undefined });
   if (back.ok && back.device && back.device.id !== srcId) wrongDevice(ctx, back.device, src, back, back.pkt.dst);
   if (!back.ok || back.device?.id !== srcId) return { ok: false, reason: `request reached ${target.name} but the reply was lost: ${back.reason || 'delivered to wrong device'}`, device: target, steps: ctx.steps, ask: fwd.msg };
-  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src, ...(tcp ? tcpTalk(ctx, fwd, back, app) : { ask: fwd.msg, answer: back.msg }) };
+  return { ok: true, device: target, steps: ctx.steps, srcSeen: fwd.pkt.src, say: sayer(ctx, fwd, back, app, tcp), ...(tcp ? tcpTalk(ctx, fwd, back, app) : { ask: fwd.msg, answer: back.msg }) };
 }
 
 export function serviceListening(d: Device, proto: string, port: number, ip: string): { ok: boolean; reason?: string } {

@@ -1,5 +1,6 @@
 // Application-layer services: DNS, HTTP, TFTP, NTP and Syslog (DHCP: dhcp.ts).
 // All use the packet simulator for reachability.
+import { name, record } from './talk';
 import type { Device, DnsType, SimMsg, SimStep, Topology } from './types';
 import { isIp } from './ip';
 import { hostOf } from './devices';
@@ -8,7 +9,7 @@ import { appRequest, deviceOwning, type AppResult } from './sim';
 import { appRequest6 } from './sim6';
 import { dns6Of, getState6, globalsOf } from './compute6';
 import { fmt6, isIp6, parse6 } from './ip6';
-import { debugging, debugLine, logMessage, onSyslog, severityOf } from './console';
+import { debugging, debugLine, logMessage, onSyslog, severityOf, SEVERITY } from './console';
 import { clockOf, netTime, setClock, stampOf } from './time';
 export { clientIdOf, dhcpRelease, dhcpRenew, type DhcpResult } from './dhcp';
 
@@ -84,8 +85,8 @@ export function dnsServersOf(topo: Topology, d: Device): string[] {
 export const dnsServerOf = (topo: Topology, d: Device): string | undefined => dnsServersOf(topo, d)[0];
 /** write into the packet flow what was asked and answered; the server's own question to its forwarder comes before its answer */
 function dnsSteps(r: AppResult, name: string, type: DnsType, answer: string, forwarded: SimStep[] = []): SimStep[] {
-  if (r.ask) r.ask.note = `${name} (${type})?`;
-  if (r.answer) r.answer.note = answer || 'no such name';
+  if (r.ask) Object.assign(r.ask, { note: `${name} (${type})?`, body: [['Transaction ID', '0x4a5b'], ['Flags', 'Standard query, recursion desired'], ['Question', `${name}, type ${type}, class IN`]] });
+  if (r.answer) Object.assign(r.answer, { note: answer || 'no such name', body: [['Transaction ID', '0x4a5b'], ['Flags', answer ? 'Response, no error' : 'Response, no such name (3)'], ['Question', `${name}, type ${type}, class IN`], ...(answer ? answer.split(', ').map((x) => ['Answer', x] as [string, string]) : [])] });
   const k = r.answer ? r.steps.findIndex((s) => s.msg === r.answer) : -1;
   return k < 0 ? [...r.steps, ...forwarded] : [...r.steps.slice(0, k), ...forwarded, ...r.steps.slice(k)];
 }
@@ -194,8 +195,9 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
   const host = m[2].replace(/^\[|\]$/g, '');
   const port = m[3] ? Number(m[3]) : https ? 443 : 80;
   const page = /^(?:https?:\/\/)?(?:\[[^\]]+\]|[^/]+)(\/\S*)?/i.exec(u)?.[1] ?? '/';
-  const named = (r: { ask?: SimMsg }) => {
-    if (r.ask && !https) r.ask.note = page;
+  const named = (r: { ask?: SimMsg; answer?: SimMsg }) => {
+    if (r.ask && !https) Object.assign(r.ask, { note: page, body: [['Request', `GET ${page} HTTP/1.1`], ['Host', host], ['User-Agent', 'PacketShala Browser']] });
+    if (r.answer && !https) r.answer.body = [['Status', 'HTTP/1.1 200 OK'], ['Content-Type', 'text/html']];
   };
   const lit = isIp6(host);
   const dns: DnsResult = lit ? { ok: true, ip: host, steps: [] } : dnsResolve(topo, devId, host);
@@ -218,16 +220,6 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
   }
   if (r.device.ios && !r.device.services && r.device.type !== 'wrouter') return { ok: true, ...devicePage(r.device, login, page), steps, ip: dns.ip };
   return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps, ip: dns.ip };
-}
-
-export function tftpPut(topo: Topology, devId: string, serverIp: string, file: string, content: string): { ok: boolean; reason?: string } {
-  const r = appRequest(topo, devId, serverIp, 'udp', 69, 'TFTP');
-  if (!r.ok || !r.device?.services) return { ok: false, reason: r.reason || 'not a TFTP server' };
-  const files = r.device.services.tftp.files;
-  const ex = files.find((f) => f.name === file);
-  if (ex) ex.content = content;
-  else files.push({ name: file, content });
-  return { ok: true };
 }
 
 export interface NtpPeer {
@@ -286,6 +278,18 @@ export function ntpStatus(topo: Topology, devId: string, depth = 0): NtpState {
   return { synced: false, stratum: 16, server: peers[0]?.ip, reason: peers[0]?.reason ?? 'no NTP server configured', peers };
 }
 
+/** the two packets of one NTP question */
+export function ntpSteps(topo: Topology, d: Device, ip: string): SimStep[] {
+  const r = appRequest(topo, d.id, ip, 'udp', 123, 'NTP', { commit: false, source: d.ios?.ntp?.source });
+  const at = (utc: number) => new Date(utc).toISOString().slice(11, 23);
+  const me = ntpStatus(topo, d.id);
+  const p = me.peers.find((x) => x.ip === ip);
+  name(r.ask, 'NTP request', { note: 'what time is it?', body: [['Version', 4], ['Mode', 'client (3)'], ['Stratum', me.stratum], ['Transmit time', at(clockOf(topo, d))]] });
+  if (p?.ok) name(r.answer, 'NTP answer', { note: `${at(p.time!)} UTC`, body: [['Version', 4], ['Mode', 'server (4)'], ['Stratum', p.stratum], ['Reference', p.ref], ['Receive time', at(p.time!)], ['Transmit time', at(p.time!)]] });
+  else if (r.answer) name(r.answer, 'NTP answer', { note: 'not synchronised itself', body: [['Mode', 'server (4)'], ['Stratum', 16]] });
+  return r.steps;
+}
+
 /** take over the time of the NTP server */
 export function ntpSync(topo: Topology, d: Device): NtpState | undefined {
   if (!d.ios?.ntpServers.length) return undefined;
@@ -311,6 +315,10 @@ onSyslog((topo, d, msg) => {
   if (!o?.loggingHosts.length || o.log?.trap === false || severityOf(msg) > (o.log?.trap ?? 6)) return;
   for (const h of o.loggingHosts) {
     const r = appRequest(topo, d.id, h, 'udp', 514, 'Syslog', { commit: false, source: o.log?.source });
+    // one packet, no answer
+    name(r.ask, 'Syslog message', { note: msg.split(':')[0], body: [['Facility', o.log?.facility ?? 'local7'], ['Severity', `${severityOf(msg)} (${SEVERITY[severityOf(msg)]})`], ['Text', msg]] });
+    if (r.answer) r.steps.splice(r.steps.findIndex((x) => x.msg === r.answer));
+    record(r.steps);
     const logs = r.ok ? r.device?.services?.syslog.logs : undefined;
     if (!logs) continue;
     logs.push(`${new Date().toLocaleTimeString()} ${d.name}: ${stampOf(topo, d, 'log')}${msg}`);

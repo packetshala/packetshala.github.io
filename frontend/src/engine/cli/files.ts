@@ -2,6 +2,8 @@
 // TFTP / FTP / SCP / SFTP servers, dir, delete, more, configure replace.
 // Transfers use the simulated network: the server must be reachable, its service
 // must be on and the login must be right.
+import { ftpFile, ftpLogin, sshAsk, sshEnd, sshFile, sshStart, tftp, tftpError, type Transfer } from '../talk';
+import type { SimView } from '../flow';
 import type { Device, FileEntry, Topology } from '../types';
 import { FLASH_TOTAL, flashOf, sizeOf } from '../images';
 import { switchFiles } from '../boot';
@@ -12,7 +14,7 @@ import type { Session } from './session';
 import { restoreStartup, saveStartup, vtyCheck } from './ios';
 import { runningConfig } from './runconfig';
 import { authenticate } from '../aaa';
-import { appRequest } from '../sim';
+import { appRequest, type AppResult } from '../sim';
 import { dnsResolve } from '../services';
 import { isIp } from '../ip';
 import { findIface, shortIfName } from '../devices';
@@ -76,17 +78,20 @@ export interface Store {
   list?: () => FileEntry[];
   put?: (name: string, content: string, like?: FileEntry) => string | undefined; // error text
   del?: (name: string) => boolean;
+  req?: AppResult; // the connection, for the packet flow
 }
 
 export function openStore(topo: Topology, fromId: string, proto: Remote, host: string, user = '', pass = ''): Store {
   const ssh = proto === 'scp' || proto === 'sftp';
   const port = proto === 'tftp' ? 69 : proto === 'ftp' ? 21 : 22;
   const r = appRequest(topo, fromId, host, proto === 'tftp' ? 'udp' : 'tcp', port, proto.toUpperCase());
-  if (!r.ok || !r.device) return { ok: false, why: 'timeout', reason: r.reason ?? 'no answer' };
+  if (!r.ok || !r.device) return { ok: false, why: 'timeout', reason: r.reason ?? 'no answer', req: r };
   const dev = r.device;
+  if (ssh) r.say?.([...sshStart(dev.name), ...sshAsk()]);
   const plain = (files: FileEntry[]): Store => ({
     ok: true,
     dev,
+    req: r,
     list: () => files,
     put: (n, c, like) => void putFile(files, n, c, like),
     del: (n) => {
@@ -101,7 +106,9 @@ export function openStore(topo: Topology, fromId: string, proto: Remote, host: s
     const box = proto === 'ftp' ? sv.ftp : sv.ssh!;
     box.files = box.files || [];
     const u = box.users.find((x) => x.name === user);
-    if (!u || u.password !== pass) return { ok: false, why: 'denied', dev, reason: u ? `wrong password for the user "${user}" on ${dev.name}` : `${dev.name} has no ${proto === 'ftp' ? 'FTP' : 'SSH/SFTP'} user "${user}"` };
+    const fine = !!u && u.password === pass;
+    r.say?.(proto === 'ftp' ? ftpLogin({ user, pw: pass, ok: fine }) : sshEnd(fine));
+    if (!u || u.password !== pass) return { ok: false, why: 'denied', dev, req: r, reason: u ? `wrong password for the user "${user}" on ${dev.name}` : `${dev.name} has no ${proto === 'ftp' ? 'FTP' : 'SSH/SFTP'} user "${user}"` };
     return plain(box.files);
   }
   if (dev.ios && ssh) {
@@ -109,12 +116,14 @@ export function openStore(topo: Topology, fromId: string, proto: Remote, host: s
     if (!v.ok) return { ok: false, why: 'timeout', dev, reason: v.msg?.split('hint: ')[1] ?? 'refused' };
     if (!dev.ios.scpServer) return { ok: false, why: 'denied', dev, reason: `${dev.name} is not an SCP server: "ip scp server enable" is missing` };
     const l = authenticate(topo, dev, 'vty', user, pass);
+    r.say?.(sshEnd(l.ok));
     if (!l.ok) return { ok: false, why: 'denied', dev, reason: `login of "${user}" on ${dev.name} failed` };
     if (!l.priv) return { ok: false, why: 'denied', dev, reason: `the user "${user}" needs privilege level 15 on ${dev.name}${dev.ios.aaaNewModel ? ' and "aaa authorization exec default local"' : ''}` };
     const files = flashOf(dev);
     return {
       ok: true,
       dev,
+      req: r,
       list: () => [{ name: 'running-config', content: runningConfig(dev) }, ...(dev.startup ? [{ name: 'startup-config', content: runningConfig(dev, dev.startup.ios, dev.startup.ifaces, dev.startup.name) }] : []), ...files],
       put: (n, c, like) => {
         if (n === 'running-config') applyText(topo, dev, c);
@@ -130,6 +139,22 @@ export function openStore(topo: Topology, fromId: string, proto: Remote, host: s
     };
   }
   return { ok: false, why: 'timeout', dev, reason: `${dev.name} has no ${proto.toUpperCase()} service` };
+}
+
+/** the packets of a copy, for the packet flow. file undefined: the server has no such file */
+export function transferView(d: Device, proto: Remote, host: string, st: Store, t: Pick<Transfer, 'up' | 'size'> & { file?: string; asked: string }): SimView | null {
+  const r = st.req;
+  if (!r) return null;
+  const x: Transfer = { file: t.file ?? t.asked, size: t.size, up: t.up };
+  const title = `${proto.toUpperCase()} ${t.up ? 'to' : 'from'} ${host}: ${x.file}`;
+  if (!st.ok) return { title: `${proto.toUpperCase()} connection to ${host} from ${d.name}`, steps: r.steps, ok: false, note: st.reason };
+  if (t.file === undefined) {
+    if (proto === 'tftp') tftpError(r, t.asked);
+    return { title, steps: r.steps, ok: false, note: `${st.dev?.name ?? host} has no file ${t.asked}.` };
+  }
+  if (proto === 'tftp') tftp(r, x);
+  else r.say?.(proto === 'ftp' ? ftpFile(x) : sshFile(x));
+  return { title, steps: r.steps, ok: true, note: `${t.size} bytes ${t.up ? 'sent' : 'received'}${proto === 'tftp' ? '. TFTP has no login and no encryption' : proto === 'ftp' ? '. FTP shows the password to everybody on the way' : ', everything encrypted'}.` };
 }
 
 const NOISE = /^(Building configuration|Current configuration|Using \d|version |!|end$|\s*$)/;
@@ -231,15 +256,19 @@ function doCopy(c: CliCtx, a: Loc, b: Loc) {
     const text = up ? localText(d, src) : '';
     if (text === undefined) return `%Error opening ${url(src)} (No such file or directory)`;
     const s = openStore(topo(), d.id, f.place as Remote, ip, user, pass);
+    const show = (file: string | undefined, asked: string, size: number) => void (c.s.lastSim = transferView(d, f.place as Remote, ip, s, { up, file, asked, size }));
+    if (!s.ok) show(undefined, f.file ?? '', 0);
     if (!s.ok) return `%Error opening ${url(f)} (${s.why === 'denied' ? 'Permission denied' : 'Timed out'})\n! PacketShala hint: ${s.reason}${f.place === 'ftp' && s.why === 'denied' ? ' - set "ip ftp username" and "ip ftp password", or use ftp://user:password@host/file' : ''}`;
     const marks = (n: number) => '!'.repeat(Math.max(1, Math.min(68, Math.floor(n / 500000))));
     if (up) {
       const like = src.place === 'flash' ? flashFiles(d).find((x) => x.name === src.file) : undefined;
       const n = like ? sizeOf(like) : text.length;
       s.put!(dst.file!, text, like);
+      show(dst.file!, dst.file!, n);
       return `${f.place === 'tftp' ? `Writing ${src.file ?? 'running-config'}...!${marks(n)}` : `Writing ${dst.file} !${marks(n)}`}\n[OK - ${n} bytes]\n\n${copied(n)}`;
     }
     const got = s.list!().find((y) => y.name === src.file);
+    show(got?.name, src.file ?? '', got ? sizeOf(got) : 0);
     if (!got) return `%Error opening ${url(src)} (No such file or directory)\n! PacketShala hint: ${s.dev!.name} has ${s.list!().length ? s.list!().map((y) => y.name).join(', ') : 'no files'}`;
     const n = sizeOf(got);
     if (dst.place === 'flash' && n > freeBytes(d)) return `%Error copying ${url(src)} (Not enough space on device)\n! PacketShala hint: the file has ${n} bytes, ${freeBytes(d)} are free - delete an old file first`;
@@ -387,6 +416,7 @@ export function pcFiles(d: Device): FileEntry[] {
 
 /** interactive "ftp>" / "sftp>" prompt */
 export function fileShell(s: Session, proto: 'ftp' | 'sftp', host: string, store: Store): string {
+  const show = (t: { up: boolean; file?: string; asked: string; size: number }) => void (s.lastSim = transferView(s.d, proto, host, store, t));
   const mine = () => pcFiles(s.d);
   const again = (text: string): string => {
     s.ask(`${proto}> `, false, (line) => {
@@ -399,12 +429,14 @@ export function fileShell(s: Session, proto: 'ftp' | 'sftp', host: string, store
         const f = mine().find((q) => q.name === x);
         if (!f) return again(x ? `${x}: File not found on this PC (use "lls" to list its files)` : 'Usage: put <file> [<new name>]');
         store.put!(y || x, f.content);
+        show({ up: true, file: y || x, asked: x, size: f.content.length });
         return again(proto === 'ftp' ? `226 Transfer complete.\n${f.content.length} bytes sent.` : `Uploading ${x} to /${y || x}\n${x}   100%  ${f.content.length} bytes`);
       }
       if (c === 'get') {
         const f = store.list!().find((q) => q.name === x);
         if (!f) return again(x ? `550 ${x}: No such file.` : 'Usage: get <file> [<new name>]');
         putFile(mine(), y || x, f.content);
+        show({ up: false, file: x, asked: x, size: f.content.length });
         return again(proto === 'ftp' ? `226 Transfer complete.\n${f.content.length} bytes received.` : `Fetching /${x} to ${y || x}\n${x}   100%  ${f.content.length} bytes`);
       }
       if (c === 'delete' || c === 'rm') return again(store.del!(x) ? `Removed ${x}` : `${x ?? ''}: No such file`);
