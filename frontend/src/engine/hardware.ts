@@ -712,7 +712,13 @@ export interface HwState {
   model: string;
   modules: Record<string, string>;
   off?: boolean;
+  wifi?: boolean; // extra Wi-Fi card
+  nics?: NicKind[]; // network cards of a PC, server or printer, when they are not the built-in one
 }
+/** network cards: Fast Ethernet, Gigabit, or Gigabit with a fibre port */
+export type NicKind = 'fe' | 'ge' | 'fibre';
+export const NIC_LABEL: Record<NicKind, string> = { fe: 'Fast Ethernet, copper (100 Mbit/s)', ge: 'Gigabit Ethernet, copper', fibre: 'Gigabit Ethernet, fibre (SFP)' };
+export const nicName = (k: NicKind, n: number): string => `${k === 'fe' ? 'FastEthernet' : 'GigabitEthernet'}${n}`;
 
 export function defaultHw(t: HwType, modelId = DEFAULT_MODEL[t]): HwState {
   const m = hwModel(modelId) ?? hwModel(DEFAULT_MODEL[t])!;
@@ -737,7 +743,9 @@ export function moduleFits(slot: SlotSpec, mod: ModuleSpec): boolean {
 export function hardwarePorts(hw: HwState): PortSpec[] {
   const m = hwModel(hw.model);
   if (!m) return [];
-  const out: PortSpec[] = [...m.ports];
+  const cards = hw.nics?.map((k, n): PortSpec => ({ name: nicName(k, n), kind: 'eth', bw: k === 'fe' ? FE : GE, connector: k === 'fibre' ? 'SFP' : 'RJ-45', speed: k === 'fe' ? '10/100 Mbps' : '1 Gbps', label: `Card ${n + 1}` }));
+  const out: PortSpec[] = cards ? [...cards, ...m.ports.filter((p) => p.kind !== 'eth')] : [...m.ports];
+  if (hw.wifi) out.push(wifi('Wireless0', '802.11n card', 'Wi-Fi card'));
   for (const s of m.slots) {
     const mod = hw.modules[s.id] && hwModule(hw.modules[s.id]);
     if (!mod || !moduleFits(s, mod)) continue;
@@ -760,6 +768,22 @@ export function portSpec(d: Device, ifName: string): PortSpec | undefined {
   const hw = hwOf(d);
   return hw ? hardwarePorts(hw).find((p) => p.name === ifName) : undefined;
 }
+
+/** put other network cards into a PC or server. A card that stays keeps its settings; the cables of the others are gone */
+export function setNics(topo: Topology, d: Device, nics: NicKind[], make: (name: string, kind: 'eth', bw: number) => Iface): string[] {
+  const hw = (d.hw = d.hw ?? defaultHw(d.type));
+  hw.nics = nics;
+  const old = d.interfaces.filter((i) => i.kind === 'eth');
+  const eth = nics.map((k, n) => old.find((i) => i.name === nicName(k, n)) ?? make(nicName(k, n), 'eth', k === 'fe' ? FE : GE));
+  const gone = old.filter((i) => !eth.includes(i));
+  // the first card takes over the address of the one it replaces
+  if (gone[0] && !old.includes(eth[0])) Object.assign(eth[0], { ip: gone[0].ip, mask: gone[0].mask });
+  d.interfaces = [...eth, ...d.interfaces.filter((i) => i.kind !== 'eth')];
+  topo.links = topo.links.filter((l) => ![l.a, l.b].some((e) => e.device === d.id && gone.some((g) => g.name === e.iface)));
+  topo.rev++;
+  return gone.map((g) => g.name);
+}
+export const nicsOf = (d: Device): NicKind[] => hwOf(d)?.nics ?? d.interfaces.filter((i) => i.kind === 'eth').map((i) => (i.name.startsWith('G') ? 'ge' : 'fe'));
 
 type IfaceMaker = (name: string, kind: 'eth' | 'serial', bw: number) => Iface;
 

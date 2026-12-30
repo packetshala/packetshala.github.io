@@ -9,7 +9,7 @@ import { dhcpRelease, dhcpRenew, dnsResolve, dnsResolve6 } from '../services';
 import { netTime } from '../time';
 import { isIp, isValidMask, macToWindows, sameSubnet } from '../ip';
 import { fmt6, isIp6, parse6, parseCidr6 } from '../ip6';
-import { dns6Of, getState6, hostNic6 } from '../compute6';
+import { dns6Of, getState6, globalsOf, hostNic6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
 import { runUnix, runWinExtra, winPingOpts, WIN_HELP } from './pcos';
 import { runSnmp, SNMP_TOOLS } from './snmptool';
@@ -21,6 +21,8 @@ const HELP = `Available commands (PacketShala simulated host):
   ipconfig /release        Release the DHCP address
   ipconfig <ip> <mask> [<gateway>]   Set a static IP address
   ipconfig /dns <server>   Set the DNS server
+  ipconfig /displaydns     Names that this PC remembers (/flushdns forgets them)
+  ipv6config [/all]        Show IPv6 (/autoconfig, or <addr/len> [<gateway>] sets it)
   ipconfig /ipv6 auto      IPv6 SLAAC (address from the router advertisement)
   ipconfig /ipv6 <addr/len> [<gateway>]   Static IPv6 address
   ipconfig /ipv6 off       Disable IPv6
@@ -33,6 +35,7 @@ const HELP = `Available commands (PacketShala simulated host):
   hostname                 Show this computer's name
   cls                      Clear the screen`;
 
+const fmtOr = (a: bigint | undefined) => (a === undefined ? '::' : fmt6(a));
 export function runPc(s: Session, line: string, out: string[]): string | void {
   try {
     return run(s, line, out);
@@ -109,8 +112,46 @@ function run(s: Session, line: string, out: string[]): string | void {
     case 'hostname':
       out.push(d.name);
       return;
+    case 'ipv6config': {
+      const w = (args[1] || '').toLowerCase();
+      const h6 = d.host!;
+      if (!w || w === '/all') {
+        const st6 = getState6(s.topo);
+        const nic = hostNic6(d);
+        const L = nic ? (st6.addrs.get(`${d.id}|${nic.name}`) ?? []) : [];
+        out.push(`${nic?.name ?? d.interfaces[0].name} Connection:(default port)`, '');
+        if (w === '/all') out.push(`   Physical Address................: ${(nic ?? d.interfaces[0]).mac.toUpperCase()}`);
+        out.push(`   Link-local IPv6 Address.........: ${fmtOr(L.find((a) => a.type === 'link-local')?.addr)}`);
+        const g = L.filter((a) => a.type === 'global');
+        out.push(...(g.length ? g.map((a) => `   IPv6 Address....................: ${fmt6(a.addr)}/${a.len}`) : ['   IPv6 Address....................: ::']), `   Default Gateway.................: ${fmtOr(st6.gw.get(d.id)?.ip)}`);
+        if (w === '/all') out.push(`   DNS Servers.....................: ${dns6Of(s.topo, d).join(', ') || '::'}`);
+        if (!nic) out.push('! PacketShala hint: IPv6 is off. "ipv6config /autoconfig" asks the router, "ipv6config 2001:db8:1::10/64 2001:db8:1::1" sets an address');
+        return;
+      }
+      if (/^(\/autoconfig|autoconfig|auto|dhcp|\/renew)$/.test(w)) {
+        h6.ipv6Mode = 'auto';
+        s.topo.rev++;
+        const a = globalsOf(getState6(s.topo), d, hostNic6(d)?.name ?? '');
+        out.push(a.length ? `IPv6 address: ${a.map((x) => fmt6(x.addr)).join(', ')}` : `IPv6 autoconfiguration failed.\n! PacketShala hint: ${getState6(s.topo).slaacFail.get(d.id) ?? getState6(s.topo).dhcpFail.get(d.id) ?? 'no answer'}`);
+        return;
+      }
+      if (/^(\/release|off)$/.test(w)) return void ((h6.ipv6Mode = 'off'), s.topo.rev++, out.push('IPv6 address released.'));
+      return runPc(s, `ipconfig /ipv6 ${args.slice(1).join(' ')}`, out);
+    }
     case 'ipconfig': {
       const opt = (args[1] || '').toLowerCase();
+      if (opt === '/flushdns') {
+        delete d.runtime.dnsCache;
+        out.push('', 'Windows IP Configuration', '', 'Successfully flushed the DNS Resolver Cache.');
+        return;
+      }
+      if (opt === '/displaydns') {
+        out.push('', 'Windows IP Configuration', '');
+        const c = (d.runtime.dnsCache ?? []).filter((x) => x.until > netTime(s.topo));
+        for (const x of c) out.push(`    ${x.name}`, '    ----------------------------------------', `    Record Name . . . . . : ${x.name}`, '    Record Type . . . . . : 1', `    Time To Live  . . . . : ${Math.round((x.until - netTime(s.topo)) / 1000)}`, `    A (Host) Record . . . : ${x.ip}`, '');
+        if (!c.length) out.push('! PacketShala hint: the cache is empty. Every name that this PC has asked for is remembered for 5 minutes.');
+        return;
+      }
       if (opt === '/renew') {
         if (!d.host?.dhcp) {
           out.push('The operation failed: this adapter is set to a static IP. Select DHCP in IP Configuration first.');

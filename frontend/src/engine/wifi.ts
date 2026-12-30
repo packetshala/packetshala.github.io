@@ -3,6 +3,7 @@
 import type { Device, Iface, Link, Ssid, Topology } from './types';
 import { askServer } from './aaa';
 import { mkIface } from './devices';
+import { defaultHw } from './hardware';
 import { netTime } from './time';
 import { channelOf, metres, overlaps, signal } from './radio';
 import { wlansOf, wlcOf, type WlcSsid } from './wlc';
@@ -141,12 +142,14 @@ export function addWifiCard(topo: Topology, d: Device): string | undefined {
   if (nicOf(d)) return 'There is already a Wi-Fi card';
   d.interfaces.push(mkIface(topo, 'Wireless0', 'wireless', 54000));
   d.wifi = {};
+  (d.hw = d.hw ?? defaultHw(d.type)).wifi = true;
   topo.rev++;
   return undefined;
 }
 export function removeWifiCard(topo: Topology, d: Device): string | undefined {
   d.interfaces = d.interfaces.filter((i) => i.kind !== 'wireless');
   delete d.wifi;
+  delete d.hw?.wifi;
   topo.rev++;
   return undefined;
 }

@@ -150,7 +150,7 @@ const serves = (p: DhcpPool, ip: string) => (p.network ? inPrefix(ip, p.network,
 const isServer = (ed: Device, ei: Iface) => !!((ed.type === 'internet' && ei.ip) || (ed.services?.dhcp.enabled && ei.ip) || (ed.ios && !ed.ios.noDhcpService && ei.ip && ed.ios.dhcpPools.some((p) => serves(p, ei.ip!))));
 const isRelay = (ed: Device, ei: Iface) => !!(ed.ios && !ed.ios.noDhcpService && !ed.ios.noForwardUdp?.includes(67) && ei.helpers && ei.helpers.length && ei.ip);
 /** the network card a host uses for DHCP */
-const clientNic = (topo: Topology, d: Device): Iface | undefined => (d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0]);
+export const clientNic = (topo: Topology, d: Device): Iface | undefined => (d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0]);
 
 export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpResult {
   const d = topo.devices[devId];
@@ -309,7 +309,7 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
     d.host.dns = offer.dns;
     d.host.dnsMore = offer.dnsMore?.length ? offer.dnsMore : undefined;
     d.host.lease = { server: from, from: now, end, domain: offer.domain, wins: offer.wins, node: offer.node };
-    if (d.type === 'ipphone') d.host.tftp = offer.tftp;
+    if (d.type === 'ipphone' || offer.tftp) d.host.tftp = offer.tftp;
     d.host.apipa = false;
   } else if (d.lwap) {
     d.apGateway = offer.gateway;

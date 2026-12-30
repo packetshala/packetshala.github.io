@@ -115,6 +115,21 @@ export function dnsResolve(topo: Topology, devId: string, name: string, depth = 
   if (isIp(name)) return { ok: true, ip: name, steps: [] };
   const me = topo.devices[devId];
   const l = dnsServersOf(topo, me);
+  // a PC remembers an answer for some time ("ipconfig /displaydns", "ipconfig /flushdns")
+  if (me.host && !me.services && topo.live) {
+    const k = cleanName(name);
+    const c = me.runtime.dnsCache?.find((x) => x.name === k && x.server === l[0] && x.until > netTime(topo));
+    if (c) return { ok: true, ip: c.ip, server: l[0], steps: [] };
+    const r = askServers(topo, devId, name, depth, l);
+    if (r.ok && r.ip && l[0]) me.runtime.dnsCache = [...(me.runtime.dnsCache ?? []).filter((x) => x.name !== k && x.until > netTime(topo)).slice(-49), { name: k, ip: r.ip, server: l[0], until: netTime(topo) + DNS_TTL * 1000 }];
+    return r;
+  }
+  return askServers(topo, devId, name, depth, l);
+}
+/** seconds that a PC or a DNS server remembers an answer */
+export const DNS_TTL = 300;
+function askServers(topo: Topology, devId: string, name: string, depth: number, l: string[]): DnsResult {
+  const me = topo.devices[devId];
   // a router adds its domain ("ip domain-name", "ip domain-list") to a name without one
   if (me.ios?.domainLookup && !name.includes('.') && !me.ios.hosts[name.toLowerCase()] && l.length) {
     const doms = me.ios.extraLines.filter((x) => x.startsWith('ip domain-list ')).map((x) => x.slice(15));
@@ -147,7 +162,12 @@ function resolveAt(topo: Topology, devId: string, name: string, depth: number, d
   let more: SimStep[] = [];
   // DNS servers forward unknown names to their own DNS server (forwarder), like a real resolver
   if (!ip && depth < 2 && r.device.services?.dns.enabled && r.device.host?.dns && r.device.host.dns !== dnsServer) {
+    const srv = r.device;
+    const k = cleanName(name);
+    const c = topo.live ? srv.runtime.dnsCache?.find((x) => x.name === k && x.until > netTime(topo)) : undefined;
+    if (c) return { ok: true, ip: c.ip, server: dnsServer, steps: dnsSteps(r, name, 'A', c.ip) };
     const f = dnsResolve(topo, r.device.id, name, depth + 1);
+    if (f.ok && f.ip && topo.live) srv.runtime.dnsCache = [...(srv.runtime.dnsCache ?? []).filter((x) => x.name !== k).slice(-49), { name: k, ip: f.ip, server: srv.host!.dns!, until: netTime(topo) + DNS_TTL * 1000 }];
     if (f.ok) return { ok: true, ip: f.ip, server: dnsServer, steps: dnsSteps(r, name, 'A', f.ip!, f.steps) };
     more = f.steps;
   }
@@ -169,6 +189,8 @@ export interface HttpResult {
   steps: SimStep[];
   ip?: string;
   auth?: boolean; // the page asks for a login
+  missing?: boolean; // 404
+  page?: string; // file on the server
   router?: string; // settings page of this home router or controller
 }
 
@@ -185,6 +207,22 @@ function devicePage(d: Device, login: { user: string; pw: string } | undefined, 
   return { body: `<h2>${hostOf(d)}</h2><p>PacketShala web page of ${d.model} (${page})</p><table>${row('Host name', hostOf(d))}${row('Model', d.model)}${row('MAC address', d.interfaces[0]?.mac ?? '-')}</table><h3>Interfaces</h3><table>${ports}</table><p>Real devices offer more here. In PacketShala the settings are made in the CLI.</p>` };
 }
 
+/** a page of a web server with its pictures; every other name is "404 Not Found" */
+export function sitePage(d: Device, path: string): { body: string; missing?: boolean; page?: string } {
+  const h = d.services?.http;
+  if (!h) return { body: '<p>OK</p>' };
+  const want = decodeURIComponent(path.replace(/[?#].*$/, '')).replace(/^\/+/, '').toLowerCase() || 'index.html';
+  const f = want === 'index.html' ? { name: 'index.html', content: h.page } : h.files?.find((x) => x.name.toLowerCase() === want);
+  if (!f) return { missing: true, page: want, body: `<h2>404 Not Found</h2><p>${d.name} has no page with this name.</p>` };
+  if (isPicture(f.name)) return { page: want, body: `<img alt="" src="${f.content}">` };
+  const body = f.content.replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["']?)([^"'\s>]+)\2/gi, (all, a: string, _q, src: string) => {
+    const pic = h.files?.find((x) => x.name.toLowerCase() === src.replace(/^\.?\//, '').toLowerCase());
+    return pic && isPicture(pic.name) ? `${a}"${pic.content}"` : all;
+  });
+  return { page: want, body };
+}
+export const isPicture = (n: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(n);
+
 export function httpGet(topo: Topology, devId: string, url: string): HttpResult {
   const cred = /^((?:https?:\/\/)?)([^/:@]+):([^/@]*)@/i.exec(url.trim());
   const login = cred ? { user: decodeURIComponent(cred[2]), pw: decodeURIComponent(cred[3]) } : undefined;
@@ -196,9 +234,10 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
   const host = m[2].replace(/^\[|\]$/g, '');
   const port = m[3] ? Number(m[3]) : https ? 443 : 80;
   const page = /^(?:https?:\/\/)?(?:\[[^\]]+\]|[^/]+)(\/\S*)?/i.exec(u)?.[1] ?? '/';
-  const named = (r: { ask?: SimMsg; answer?: SimMsg }) => {
+  const named = (r: { ask?: SimMsg; answer?: SimMsg; device?: Device }) => {
     if (r.ask && !https) Object.assign(r.ask, { note: page, body: [['Request', `GET ${page} HTTP/1.1`], ['Host', host], ['User-Agent', 'PacketShala Browser']] });
-    if (r.answer && !https) r.answer.body = [['Status', 'HTTP/1.1 200 OK'], ['Content-Type', 'text/html']];
+    const gone = r.device?.services && sitePage(r.device, page).missing;
+    if (r.answer && !https) r.answer.body = [['Status', gone ? 'HTTP/1.1 404 Not Found' : 'HTTP/1.1 200 OK'], ['Content-Type', 'text/html']];
   };
   const lit = isIp6(host);
   const dns: DnsResult = lit ? { ok: true, ip: host, steps: [] } : dnsResolve(topo, devId, host);
@@ -208,7 +247,7 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
     named(r);
     const ip = fmt6(parse6(six)!);
     if (!r.ok || !r.device) return { ok: false, reason: `Request timeout / connection failed: ${r.reason}`, steps: r.steps, ip };
-    return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps: r.steps, ip };
+    return { ok: true, ...sitePage(r.device, page), steps: r.steps, ip };
   }
   if (!dns.ok) return { ok: false, reason: `Cannot resolve ${host}: ${dns.reason}`, steps: dns.steps };
   const r = appRequest(topo, devId, dns.ip!, 'tcp', port, https ? 'HTTPS' : 'HTTP', { http: { host, ...(https ? {} : { url: page }) } });
@@ -221,7 +260,7 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
   }
   if (r.device.wrouter || r.device.wlc) return { ok: true, body: `<h2>${r.device.name}</h2><p>Settings page of the ${r.device.wlc ? 'wireless controller' : 'home router'}. Open it in the Web Browser tab of a PC.</p>`, router: r.device.id, steps, ip: dns.ip };
   if (r.device.ios && !r.device.services) return { ok: true, ...devicePage(r.device, login, page), steps, ip: dns.ip };
-  return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps, ip: dns.ip };
+  return { ok: true, ...sitePage(r.device, page), steps, ip: dns.ip };
 }
 
 export interface NtpPeer {

@@ -115,7 +115,7 @@ Browser (React + TypeScript)                Python (FastAPI)              SQLite
   - routing: connected, static and floating static routes, OSPF (neighbors, DR/BDR by priority, passive interfaces, cost, hello/dead and area mismatch checks) and EIGRP (AS number, network statements with wildcards, passive interfaces, classic bandwidth + delay metric, successors and feasible successors, variance, AS-mismatch detection);
   - IPv6: global, EUI-64 and link-local addresses, `ipv6 unicast-routing`, SLAAC for PCs (prefix from the router advertisement, router link-local as gateway), static IPv6 hosts, Neighbor Discovery (NS/NA, solicited-node multicast), IPv6 static and default routes, OSPFv3 with areas, EIGRP for IPv6, RIPng, prefix delegation, tunnels (manual, 6to4, ISATAP, GRE), ping and traceroute;
   - inter-VLAN routing (router-on-a-stick and SVIs);
-  - DHCP (router pools, server pools and relay), DNS (including a forwarder), HTTP and SSH reachability;
+  - DHCP (router pools, server pools and relay), DNS (including a forwarder, SOA and a cache), websites with several pages and pictures, FTP with permissions, DHCPv6, NTP with an own time, and SSH reachability;
   - QoS (marking, policing, shaping, LLQ, CBWFQ, WRED), running traffic and the load of every line, SNMP, NetFlow, SPAN;
   - NAT and PAT, policy based routing, IP SLA with tracked routes, VRF;
   - standard, extended and named ACLs;
@@ -359,4 +359,4 @@ For real-device behaviour, verify important configurations on Cisco Packet Trace
 
 ---
 
-Version 2.10.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).
+Version 2.11.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).

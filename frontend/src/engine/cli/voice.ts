@@ -5,7 +5,7 @@ import type { Args } from './parser';
 import type { CliCtx } from './ios';
 import type { Reg } from './routing';
 import { getState } from '../compute';
-import { phoneMac, phoneRegs, telOf, voiceIf } from '../telephony';
+import { isPhone, phoneMac, phoneRegs, telOf, voiceIf } from '../telephony';
 
 const EXEC = 'user,priv';
 const R = { devs: 'router' };
@@ -227,7 +227,7 @@ function showEphone(c: CliCtx, only: boolean): string {
   const L: string[] = [];
   const regs = phoneRegs(c.topo);
   const st = getState(c.topo);
-  const phones: { id: number; mac?: string; type?: string; buttons: [number, number][]; dev?: Device }[] = t.phones.map((p) => ({ ...p, dev: Object.values(c.topo.devices).find((d) => d.type === 'ipphone' && phoneMac(d) === p.mac) }));
+  const phones: { id: number; mac?: string; type?: string; buttons: [number, number][]; dev?: Device }[] = t.phones.map((p) => ({ ...p, dev: Object.values(c.topo.devices).find((d) => isPhone(d) && phoneMac(d) === p.mac) }));
   for (const [id, r] of regs) if (r.router === c.d && r.auto) phones.push({ id: r.ephone!, mac: phoneMac(c.topo.devices[id]), buttons: r.dn ? [[1, r.dn]] : [], dev: c.topo.devices[id] });
   phones.sort((a, b) => a.id - b.id).forEach((p, k) => {
     const r = p.dev && regs.get(p.dev.id);

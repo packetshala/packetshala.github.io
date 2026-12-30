@@ -216,6 +216,27 @@ function ConfigTab({ dev }: { dev: Device }) {
   return <p className="text-sm text-muted">This device has no configurable settings.</p>;
 }
 
+/** what a browser shows when a router asks for a login (HTTP 401) */
+function AuthLogin({ host, again, onLogin }: { host: string; again: boolean; onLogin: (user: string, pw: string) => void }) {
+  const [f, setF] = useState({ user: '', pw: '' });
+  return (
+    <form className="mx-auto mt-8 w-72 space-y-3 rounded-md border border-line bg-panel p-4 text-sm text-fg" onSubmit={(e) => (e.preventDefault(), onLogin(f.user, f.pw))}>
+      <h2 className="font-semibold">Sign in</h2>
+      <p className="text-xs text-muted">{host} asks for a user name and a password.</p>
+      <Field label="User name">
+        <Input value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} autoFocus />
+      </Field>
+      <Field label="Password">
+        <Input type="password" value={f.pw} onChange={(e) => setF({ ...f, pw: e.target.value })} />
+      </Field>
+      {again && <p className="text-xs text-bad">The device did not accept this login. With &quot;ip http authentication enable&quot; the password is the enable password; with &quot;local&quot; the user needs privilege 15.</p>}
+      <Button type="submit" variant="primary" size="sm">
+        Sign in
+      </Button>
+    </form>
+  );
+}
+
 function PageLogin({ dev, onOk }: { dev: Device; onOk: () => void }) {
   const [f, setF] = useState({ user: '', pw: '' });
   const [bad, setBad] = useState(false);
@@ -251,13 +272,20 @@ function Browser({ dev }: { dev: Device }) {
   const setSim = useSim((s) => s.setSim);
   const touch = useSim((s) => s.touch);
   const [url, setUrl] = useState('http://');
-  const [res, setRes] = useState<{ ok: boolean; body?: string; reason?: string; router?: string } | null>(null);
+  const [res, setRes] = useState<{ ok: boolean; body?: string; reason?: string; router?: string; auth?: boolean } | null>(null);
   const [login, setLogin] = useState<string | null>(null); // the device whose settings page is open
-  const go = () => {
-    const r = httpGet(topo, dev.id, url);
+  const [creds, setCreds] = useState<{ host: string; user: string; pw: string } | null>(null); // login of a router page
+  const hostOf = (u: string) => u.replace(/^https?:\/\//i, '').replace(/^[^/@]*@/, '').split('/')[0].toLowerCase();
+  const load = (u: string, c = creds) => {
+    const known = c && c.host === hostOf(u) && !u.includes('@');
+    return httpGet(topo, dev.id, known ? u.replace(/^(https?:\/\/)?/i, (m) => `${m}${encodeURIComponent(c.user)}:${encodeURIComponent(c.pw)}@`) : u);
+  };
+  const go = (u = url, c = creds) => {
+    const r = load(u, c);
+    setUrl(u);
     setRes(r);
     setLogin(null);
-    setSim({ title: `Web page ${url} for ${dev.name}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The page is loaded.' : r.reason, test: { type: 'http', from: dev.id, to: url } });
+    setSim({ title: `Web page ${u} for ${dev.name}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The page is loaded.' : r.reason, test: { type: 'http', from: dev.id, to: u } });
     touch();
   };
   const page = res?.ok && res.router ? topo.devices[res.router] : undefined;
@@ -270,7 +298,7 @@ function Browser({ dev }: { dev: Device }) {
       <div className="flex gap-2">
         <Globe size={18} className="mt-1.5 text-muted" />
         <Input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} placeholder="http://192.168.1.10 or http://www.example.com" />
-        <Button variant="primary" onClick={go}>
+        <Button variant="primary" onClick={() => go()}>
           Go
         </Button>
       </div>
@@ -286,7 +314,28 @@ function Browser({ dev }: { dev: Device }) {
             {page.wlc ? <WlcPage key={page.id} dev={page} onSaved={check} /> : <RouterPage key={page.id} dev={page} onSaved={check} />}
           </div>
         )}
-        {res && res.ok && !page && <iframe title="page" sandbox="" srcDoc={res.body} className="h-full w-full" />}
+        {res?.ok && res.auth && <AuthLogin key={url} host={hostOf(url)} again={creds?.host === hostOf(url)} onLogin={(user, pw) => { const c = { host: hostOf(url), user, pw }; setCreds(c); go(url, c); }} />}
+        {res && res.ok && !page && !res.auth && (
+          <iframe
+            title="page"
+            // no scripts: "allow-same-origin" only lets this window see clicks on links
+            sandbox="allow-same-origin"
+            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>body{font-family:system-ui,sans-serif;padding:8px}img{max-width:100%}</style>${(res.body ?? '').replace(/<meta\b/gi, '&lt;meta')}`}
+            className="h-full w-full"
+            onLoad={(e) => {
+              const doc = e.currentTarget.contentDocument;
+              doc?.addEventListener('submit', (ev) => ev.preventDefault());
+              doc?.addEventListener('click', (ev) => {
+                const a = (ev.target as Element | null)?.closest?.('a[href], area[href]');
+                if (!a) return;
+                ev.preventDefault();
+                const h = a.getAttribute('href') ?? '';
+                if (/^https?:\/\//i.test(h)) go(h);
+                else if (h && !/^[a-z]+:|^#/i.test(h)) go(`${/^https?:\/\//i.exec(url)?.[0] ?? 'http://'}${hostOf(url)}/${h.replace(/^\.?\//, '')}`);
+              });
+            }}
+          />
+        )}
         {res && !res.ok && (
           <div className="p-6 text-gray-800">
             <h2 className="mb-2 text-lg font-semibold">This site can't be reached</h2>

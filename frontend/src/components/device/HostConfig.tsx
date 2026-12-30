@@ -1,10 +1,12 @@
+import { NIC_LABEL, nicsOf, setNics, type NicKind } from '../../engine/hardware';
+import { clientNic } from '../../engine/dhcp';
 import { SECURITY, addWifiCard, channelOf, dbm, isEnt, metres, removeWifiCard, scan, wifiLogin, wifiSpeed, wifiState } from '../../engine/wifi';
 import { useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Trash2 } from 'lucide-react';
 import { useSim, useApp } from '../../lib/store';
 import { dhcpRelease, dhcpRenew } from '../../engine/services';
 import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
-import { isMobile } from '../../engine/devices';
+import { isMobile, mkIface } from '../../engine/devices';
 import type { Device, Iface } from '../../engine/types';
 import { Badge, Button, Callout, Field, Input, Select } from '../ui';
 import { fmt6, parse6, parseCidr6 } from '../../engine/ip6';
@@ -44,6 +46,7 @@ export function HostConfig({ dev }: { dev: Device }) {
   };
   const phone = dev.type === 'ipphone';
   const nics = phone ? dev.interfaces.filter((i) => i.kind === 'vlan') : dev.interfaces; // the two ports of a phone are a switch
+  const dhcpNic = h.dhcp ? clientNic(topo, dev)?.name : undefined;
   const firstIp = nics.find((i) => i.ip);
   const gwWarn = gw && firstIp?.ip && firstIp.mask && isIp(gw) && !sameSubnet(gw, firstIp.ip, firstIp.mask);
 
@@ -81,7 +84,7 @@ export function HostConfig({ dev }: { dev: Device }) {
         {msg && <Callout tone={msg.ok ? 'ok' : 'warn'}>{msg.text}</Callout>}
         {h.apipa && <Callout tone="warn">APIPA address (169.254.x.x): no DHCP server answered. Check the cable/VLAN, the DHCP pool, or the "ip helper-address" on the router.</Callout>}
         {nics.map((n) => (
-          <NicForm key={n.name} dev={dev} nic={n} disabled={h.dhcp} onApply={bump} />
+          <NicForm key={n.name} dev={dev} nic={n} disabled={h.dhcp && n.name === dhcpNic} onApply={bump} />
         ))}
         <div className="grid grid-cols-2 gap-2">
           <Field label="Default gateway">
@@ -125,6 +128,7 @@ export function HostConfig({ dev }: { dev: Device }) {
         <p className="text-xs text-muted">Only the commands of the Command Prompt change; the network settings stay the same. Type help there to see the list.</p>
       </section>}
       {(dev.type === 'laptop' || (dev.wifi && !isMobile(dev.type))) && <WifiForm dev={dev} onApply={bump} />}
+      {['pc', 'server', 'printer', 'laptop'].includes(dev.type) && <NetworkCards dev={dev} onApply={bump} />}
       {['pc', 'server', 'printer'].includes(dev.type) && (
         <Button
           size="sm"
@@ -138,6 +142,41 @@ export function HostConfig({ dev }: { dev: Device }) {
         </Button>
       )}
     </div>
+  );
+}
+
+function NetworkCards({ dev, onApply }: { dev: Device; onApply: () => void }) {
+  const topo = useSim((s) => s.topo);
+  const toast = useApp((s) => s.toast);
+  const cards = nicsOf(dev);
+  const put = (l: NicKind[]) => {
+    const gone = setNics(topo, dev, l, (n, k, bw) => mkIface(topo, n, k, bw));
+    if (gone.length) toast(`${gone.join(', ')} removed with its cable`, 'info');
+    onApply();
+  };
+  return (
+    <section className="space-y-1">
+      <h4 className="font-semibold">Network cards</h4>
+      {cards.map((k, n) => (
+        <div key={n} className="flex items-center gap-2">
+          <Select value={k} aria-label={`Network card ${n + 1}`} onChange={(e) => put(cards.map((x, i) => (i === n ? (e.target.value as NicKind) : x)))}>
+            {Object.entries(NIC_LABEL).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </Select>
+          {cards.length > 1 && (
+            <Button size="sm" variant="ghost" onClick={() => put(cards.filter((_, i) => i !== n))} aria-label={`Remove network card ${n + 1}`}>
+              <Trash2 size={13} />
+            </Button>
+          )}
+        </div>
+      ))}
+      <Button size="sm" disabled={cards.length > 3} onClick={() => put([...cards, 'ge'])}>
+        Add a network card
+      </Button>
+    </section>
   );
 }
 

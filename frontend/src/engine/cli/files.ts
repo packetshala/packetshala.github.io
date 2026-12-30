@@ -78,6 +78,7 @@ export interface Store {
   list?: () => FileEntry[];
   put?: (name: string, content: string, like?: FileEntry) => string | undefined; // error text
   del?: (name: string) => boolean;
+  may?: (op: 'R' | 'W' | 'D' | 'N' | 'L') => boolean; // permissions of an FTP user: read, write, delete, rename, list
   req?: AppResult; // the connection, for the packet flow
 }
 
@@ -109,7 +110,8 @@ export function openStore(topo: Topology, fromId: string, proto: Remote, host: s
     const fine = !!u && u.password === pass;
     r.say?.(proto === 'ftp' ? ftpLogin({ user, pw: pass, ok: fine }) : sshEnd(fine));
     if (!u || u.password !== pass) return { ok: false, why: 'denied', dev, req: r, reason: u ? `wrong password for the user "${user}" on ${dev.name}` : `${dev.name} has no ${proto === 'ftp' ? 'FTP' : 'SSH/SFTP'} user "${user}"` };
-    return plain(box.files);
+    const perm = (u as { perm?: string }).perm;
+    return { ...plain(box.files), may: perm === undefined || proto !== 'ftp' ? undefined : (op) => perm.includes(op) };
   }
   if (dev.ios && ssh) {
     const v = vtyCheck(topo, fromId, host, 'ssh');
@@ -259,6 +261,7 @@ function doCopy(c: CliCtx, a: Loc, b: Loc) {
     const show = (file: string | undefined, asked: string, size: number) => void (c.s.lastSim = transferView(d, f.place as Remote, ip, s, { up, file, asked, size }));
     if (!s.ok) show(undefined, f.file ?? '', 0);
     if (!s.ok) return `%Error opening ${url(f)} (${s.why === 'denied' ? 'Permission denied' : 'Timed out'})\n! PacketShala hint: ${s.reason}${f.place === 'ftp' && s.why === 'denied' ? ' - set "ip ftp username" and "ip ftp password", or use ftp://user:password@host/file' : ''}`;
+    if (s.may && !s.may(up ? 'W' : 'R')) return `%Error opening ${url(f)} (Permission denied)\n! PacketShala hint: the FTP user "${user}" on ${s.dev!.name} may not ${up ? 'write' : 'read'}`;
     const marks = (n: number) => '!'.repeat(Math.max(1, Math.min(68, Math.floor(n / 500000))));
     if (up) {
       const like = src.place === 'flash' ? flashFiles(d).find((x) => x.name === src.file) : undefined;
@@ -423,6 +426,16 @@ export function fileShell(s: Session, proto: 'ftp' | 'sftp', host: string, store
       const [c0 = '', x, y] = line.trim().split(/\s+/);
       const c = c0.toLowerCase();
       if (['quit', 'bye', 'exit'].includes(c)) return proto === 'ftp' ? '221 Goodbye.' : '';
+      const need = ({ dir: 'L', ls: 'L', put: 'W', get: 'R', delete: 'D', rm: 'D', rename: 'N' } as const)[c];
+      if (need && store.may && !store.may(need)) return again('550 Permission denied.');
+      if (c === 'pwd') return again(proto === 'ftp' ? '257 "/" is the current directory' : 'Remote working directory: /');
+      if (c === 'rename') {
+        const f = store.list!().find((q) => q.name === x);
+        if (!f || !y) return again(y ? `550 ${x}: No such file.` : 'Usage: rename <file> <new name>');
+        if (store.list!().some((q) => q.name === y)) return again(`550 ${y}: The file exists already.`);
+        f.name = y;
+        return again('250 Rename successful.');
+      }
       if (c === 'dir' || c === 'ls') return again(store.list!().map((f) => `${String(f.content.length).padStart(10)}  ${f.name}`).join('\n') || '(no files)');
       if (c === 'lls' || c === '!dir') return again(mine().map((f) => `${String(f.content.length).padStart(10)}  ${f.name}`).join('\n'));
       if (c === 'put') {
@@ -440,7 +453,7 @@ export function fileShell(s: Session, proto: 'ftp' | 'sftp', host: string, store
         return again(proto === 'ftp' ? `226 Transfer complete.\n${f.content.length} bytes received.` : `Fetching /${x} to ${y || x}\n${x}   100%  ${f.content.length} bytes`);
       }
       if (c === 'delete' || c === 'rm') return again(store.del!(x) ? `Removed ${x}` : `${x ?? ''}: No such file`);
-      if (c === 'help' || c === '?') return again('dir (or ls)   files on the server\nlls           files on this PC\nput <file>    send a file\nget <file>    receive a file\ndelete <file> remove a file on the server\nquit          close the session');
+      if (c === 'help' || c === '?') return again('dir (or ls)   files on the server\nlls           files on this PC\nput <file>    send a file\nget <file>    receive a file\ndelete <file> remove a file on the server\nrename <file> <new name>\npwd           current directory\nquit          close the session');
       return again(c ? `?Invalid command. Type "help".` : '');
     });
     return text;

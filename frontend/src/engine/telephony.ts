@@ -9,9 +9,12 @@ import { dhcpRenew } from './services';
 
 export const emptyTel = (): TelCfg => ({ maxPhones: 0, maxDn: 0, dns: [], phones: [], peers: [] });
 export const telOf = (d: Device): TelCfg => (d.ios!.tel = d.ios!.tel || emptyTel());
-export const voiceIf = (d: Device): Iface => d.interfaces.find((i) => i.kind === 'vlan')!;
+export const voiceIf = (d: Device): Iface => (d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan')! : d.interfaces.find((i) => i.ip) ?? d.interfaces[0]);
+/** a desk phone, or a PC with a phone program (IP Communicator) */
+export const isPhone = (d: Device): boolean => d.type === 'ipphone' || !!d.host?.soft?.on;
+const managerOf = (d: Device) => d.host?.soft?.tftp || d.host?.tftp;
 export const phoneMac = (d: Device) => voiceIf(d).mac;
-export const phoneType = (d: Device) => (d.hw?.model === 'CP-8841' ? '8841' : '7960');
+export const phoneType = (d: Device) => (d.type !== 'ipphone' ? 'CIPC' : d.hw?.model === 'CP-8841' ? '8841' : '7960');
 
 export interface PhoneReg {
   registered: boolean;
@@ -32,7 +35,7 @@ export function phoneRegs(topo: Topology): Map<string, PhoneReg> {
   const c = cache.get(topo);
   if (c && c.rev === topo.rev) return c.map;
   const map = new Map<string, PhoneReg>();
-  const phones = Object.values(topo.devices).filter((d) => d.type === 'ipphone');
+  const phones = Object.values(topo.devices).filter(isPhone);
   const waiting: { d: Device; router: Device }[] = [];
   const count = new Map<string, number>();
   for (const d of phones) {
@@ -92,11 +95,13 @@ export function phoneRegs(topo: Topology): Map<string, PhoneReg> {
 function reach(topo: Topology, d: Device): { router?: Device; reason?: string; hint?: string } {
   const st = getState(topo);
   const v = voiceIf(d);
+  const soft = d.type !== 'ipphone';
   if (st.off.has(d.id)) return { reason: 'the phone has no power', hint: 'connect it to a PoE switch or give it a power adapter' };
   if (!isUp(st, d.id, v.name)) return { reason: 'the phone has no link to a switch', hint: 'connect its SWITCH port' };
   const vlan = st.voice.get(d.id);
+  if (soft && !v.ip) return { reason: 'the PC has no IP address' };
   if (!v.ip) return { reason: `no IP address from DHCP${vlan ? ` in voice VLAN ${vlan}` : ''}`, hint: vlan ? undefined : 'the switch port has no "switchport voice vlan", so the phone asks in the access VLAN' };
-  const tftp = d.host?.tftp;
+  const tftp = managerOf(d);
   if (!tftp) return { reason: 'DHCP gave no address of a call manager', hint: 'ip dhcp pool, then option 150 ip <address of the router>' };
   const f = appRequest(topo, d.id, tftp, 'udp', 69, 'TFTP', { commit: false });
   if (!f.ok || !f.device) return { reason: `the call manager ${tftp} does not answer (TFTP): ${f.reason}`, hint: 'telephony-service on the router with this address' };
@@ -118,10 +123,10 @@ const booted = new WeakMap<Topology, number>();
  */
 export function bootPhones(topo: Topology): void {
   if (booted.get(topo) === topo.rev) return;
-  const phones = Object.values(topo.devices).filter((d) => d.type === 'ipphone' && d.host);
+  const phones = Object.values(topo.devices).filter((d) => isPhone(d) && d.host);
   if (!phones.length) return;
   for (const p of phones) {
-    if (!p.host!.dhcp) continue;
+    if (!p.host!.dhcp || p.type !== 'ipphone') continue;
     const st = getState(topo);
     const v = voiceIf(p);
     if (!isUp(st, p.id, v.name)) {

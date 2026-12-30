@@ -1,4 +1,15 @@
-**What is new in 2.10.0: Wi-Fi like in an office**
+**What is new in 2.11.0: PCs and servers can do more**
+
+- **Real websites:** a server has several pages and pictures. Links work in the browser of a PC, and a wrong name brings "404 Not Found".
+- **Login window:** when a router asks for a password, the browser of the PC shows a login window.
+- **Text editor** for the files of a PC, and **IP Communicator**: a phone as a program, with a number from the router and calls to desk phones.
+- **Network cards:** change the card of a PC, laptop, server or printer (Fast Ethernet, Gigabit, fibre), or add more cards. A server can stand in two networks.
+- **Server services:** DHCPv6, permissions for FTP users (write, read, delete, rename, list), an own time and a key for NTP, and SOA records for DNS.
+- **DNS memory:** PCs and DNS servers remember answers for five minutes. `ipconfig /displaydns` shows them, `ipconfig /flushdns` forgets them.
+- **New PC commands:** `ipv6config`, `delete`, and `rename` in FTP.
+- **Not yet:** the VPN client comes with the firewall part, the PPPoE dialer with the WAN part.
+
+**Also in 2.10.0: Wi-Fi like in an office**
 
 - **Wireless LAN Controller (WLC):** a new device. Access points in the mode *Lightweight* look for it by themselves: broadcast, DHCP option 43, the DNS name CISCO-CAPWAP-CONTROLLER, or an address that you type. When one does not join, it tells you why.
 - **The web page of the controller** opens in the browser of a PC: WLANs, interfaces and VLANs, access points, FlexConnect, RADIUS servers, MAC filtering, an own DHCP server. Channels 1, 6 and 11 are given automatically. Packet flow shows the CAPWAP tunnel.

@@ -459,6 +459,10 @@ function dhcp6(topo: Topology, st: DerivedState, s6: State6, w: Wait6, direct = 
   for (const e of l3Peers(topo, st, d.id, i)) {
     const rd = topo.devices[e.device];
     const ri = rd && findIface(rd, e.iface);
+    if (rd && ri && host && rd.services?.dhcp6?.enabled && upAt(st, rd, ri)) {
+      [server, sif, local] = [rd, ri, ri];
+      break;
+    }
     if (!ri || !upAt(st, rd, ri) || !(ri.dhcp6Server || ri.dhcp6Relay) || !forwards6(rd)) continue;
     const acl = checkAcl6(rd, ri.acl6In, ask, false);
     if (acl && !acl.permit) {
@@ -478,7 +482,7 @@ function dhcp6(topo: Topology, st: DerivedState, s6: State6, w: Wait6, direct = 
       continue;
     }
     const inIf = go.inIf ?? go.dev.interfaces.find((x) => addrsOf(s6, go.dev, x.name).some((a) => a.addr === dst));
-    if (!inIf?.dhcp6Server) {
+    if (!inIf?.dhcp6Server && !go.dev.services?.dhcp6?.enabled) {
       fail(`${go.dev.name} received the relayed request on ${inIf ? shortIfName(inIf.name) : 'an interface'} but "ipv6 dhcp server" is not configured there`);
       continue;
     }
@@ -488,7 +492,7 @@ function dhcp6(topo: Topology, st: DerivedState, s6: State6, w: Wait6, direct = 
       fail(`the DHCPv6 reply does not come back to the relay ${rd.name}: ${back.error}`);
       continue;
     }
-    [server, sif, relay] = [go.dev, inIf, rd];
+    [server, sif, relay] = [go.dev, inIf ?? hostNic6(go.dev), rd];
     break;
   }
   if (!server || !sif) {
@@ -496,8 +500,14 @@ function dhcp6(topo: Topology, st: DerivedState, s6: State6, w: Wait6, direct = 
     return false;
   }
   s6.dhcpFail.delete(d.id);
-  const pool = server.ios?.dhcp6Pools?.find((p) => p.name === sif.dhcp6Server);
-  if (!pool) return fail(`${server.name}: the DHCPv6 pool "${sif.dhcp6Server}" does not exist`);
+  const own = server.services?.dhcp6?.pools;
+  const pool = own
+    ? (own.find((p) => {
+        const c = p.prefix ? parseCidr6(p.prefix) : null;
+        return !!c && !!ra?.prefixes.some((n) => inPrefix6(n, c.addr, c.len));
+      }) ?? own[0])
+    : server.ios?.dhcp6Pools?.find((p) => p.name === sif.dhcp6Server);
+  if (!pool) return fail(own ? `${server.name}: the DHCPv6 service has no pool` : `${server.name}: the DHCPv6 pool "${sif.dhcp6Server}" does not exist`);
   const lease: Lease6 = { host: d.id, iface: i.name, ll, server: server.id, serverIface: sif.name, pool: pool.name, relay: relay?.id, dns: pool.dns || [], domain: pool.domain };
   if (stateful) {
     const c = pool.prefix ? parseCidr6(pool.prefix) : null;

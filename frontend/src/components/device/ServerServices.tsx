@@ -2,14 +2,17 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useSim } from '../../lib/store';
 import { isIp, isValidMask } from '../../engine/ip';
-import { parse6 } from '../../engine/ip6';
+import { parse6, parseCidr6 } from '../../engine/ip6';
+import { netTime } from '../../engine/time';
+import { WebFiles } from './WebFiles';
 import { emptyMail } from '../../engine/mail';
 import type { Device, DnsType, FileEntry } from '../../engine/types';
 import { Button, Field, Input, Select, Tabs, Textarea, Toggle } from '../ui';
 
-type Svc = 'dhcp' | 'dns' | 'http' | 'mail' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
+type Svc = 'dhcp' | 'dhcp6' | 'dns' | 'http' | 'mail' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
 const TABS: [Svc, string][] = [
   ['dhcp', 'DHCP'],
+  ['dhcp6', 'DHCPv6'],
   ['dns', 'DNS'],
   ['http', 'HTTP'],
   ['mail', 'Email'],
@@ -31,27 +34,22 @@ export function ServerServices({ dev }: { dev: Device }) {
   sv.mail ??= emptyMail();
   sv.ssh ??= { enabled: false, users: [{ name: 'admin', password: 'cisco' }], files: [] };
   sv.aaa ??= { enabled: false, clients: [], users: [] };
+  sv.dhcp6 ??= { enabled: false, pools: [] };
   const [ssh, aaa, mail] = [sv.ssh, sv.aaa, sv.mail];
   const bump = () => {
     topo.rev++;
     touch();
   };
-  const now = tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : tab === 'mail' ? mail : sv[tab];
+  const now = tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : tab === 'mail' ? mail : tab === 'dhcp6' ? sv.dhcp6 : sv[tab];
   const label = TABS.find((t) => t[0] === tab)![1];
   return (
     <div className="space-y-3 text-sm">
       <Tabs value={tab} onChange={setTab} className="gap-0 overflow-x-auto [&>button]:mb-0 [&>button]:shrink-0 [&>button]:px-2" tabs={TABS.map(([id, text]) => ({ id, label: <span className={sv[id]?.enabled ? '' : 'opacity-60'}>{text}</span> }))} />
       <Toggle checked={now.enabled} onChange={(v) => ((now.enabled = v), bump())} label={`${label} service ${now.enabled ? 'ON' : 'OFF'}`} />
       {tab === 'dhcp' && <DhcpPools dev={dev} bump={bump} />}
+      {tab === 'dhcp6' && <Dhcp6Pools dev={dev} bump={bump} />}
       {tab === 'dns' && <DnsRecords dev={dev} bump={bump} />}
-      {tab === 'http' && (
-        <div className="space-y-2">
-          <Toggle checked={sv.http.https} onChange={(v) => ((sv.http.https = v), bump())} label="HTTPS (port 443) also enabled" />
-          <Field label="index.html (shown in the PC web browser)">
-            <Textarea rows={6} value={sv.http.page} onChange={(e) => ((sv.http.page = e.target.value), bump())} className="font-mono text-xs" />
-          </Field>
-        </div>
-      )}
+      {tab === 'http' && <WebFiles dev={dev} bump={bump} />}
       {tab === 'mail' && (
         <div className="space-y-3">
           <p className="text-muted">Mail server: SMTP (TCP 25) takes messages, POP3 (TCP 110) gives them to the user. Mail for another domain goes to the server in its MX record, so this server needs a DNS server (Config).</p>
@@ -81,7 +79,7 @@ export function ServerServices({ dev }: { dev: Device }) {
           <p className="text-muted">
             FTP server (port 21, not encrypted). PC: <span className="font-mono">ftp &lt;server-ip&gt;</span>, then dir, put, get. Router: <span className="font-mono">ip ftp username</span>, <span className="font-mono">ip ftp password</span> and <span className="font-mono">copy running-config ftp:</span>
           </p>
-          <Users title="Users" users={sv.ftp.users} bump={bump} />
+          <Users title="Users" users={sv.ftp.users} bump={bump} perms />
           <Files files={(sv.ftp.files ??= [])} bump={bump} />
         </div>
       )}
@@ -91,7 +89,7 @@ export function ServerServices({ dev }: { dev: Device }) {
           <Files files={sv.tftp.files} bump={bump} />
         </div>
       )}
-      {tab === 'ntp' && <p className="text-muted">When ON, routers configured with "ntp server &lt;this server's IP&gt;" show as synchronised in "show ntp status" (if reachable).</p>}
+      {tab === 'ntp' && <NtpService dev={dev} bump={bump} />}
       {tab === 'syslog' && (
         <div>
           <p className="mb-1 text-muted">Messages from devices configured with "logging host &lt;ip&gt;":</p>
@@ -107,14 +105,104 @@ export function ServerServices({ dev }: { dev: Device }) {
   );
 }
 
-function Users({ title, users, bump }: { title: string; users: { name: string; password: string }[]; bump: () => void }) {
+const PERMS = [
+  ['W', 'write'],
+  ['R', 'read'],
+  ['D', 'delete'],
+  ['N', 'rename'],
+  ['L', 'list'],
+] as const;
+
+/** time of the server and its key */
+function NtpService({ dev, bump }: { dev: Device; bump: () => void }) {
+  const n = dev.services!.ntp;
+  const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const [when, setWhen] = useState(local(Date.now() + (n.offset ?? 0)));
+  const [k, setK] = useState({ id: String(n.key?.id ?? ''), pw: n.key?.pw ?? '' });
+  return (
+    <div className="space-y-3">
+      <p className="text-muted">When ON, routers with &quot;ntp server &lt;address of this server&gt;&quot; take over its time (&quot;show ntp status&quot;).</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label={`Time of this server (${n.offset ? 'set by hand' : 'clock of your computer'})`}>
+          <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+        </Field>
+        <Button size="sm" disabled={!Number.isFinite(Date.parse(when))} onClick={() => ((n.offset = Date.parse(when) - Date.now()), bump())}>
+          Set time
+        </Button>
+        {!!n.offset && (
+          <Button size="sm" onClick={() => (delete n.offset, setWhen(local(Date.now())), bump())}>
+            Clock of my computer
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Key number (authentication)">
+          <Input value={k.id} onChange={(e) => setK({ ...k, id: e.target.value.trim() })} placeholder="1" />
+        </Field>
+        <Field label="Key">
+          <Input value={k.pw} onChange={(e) => setK({ ...k, pw: e.target.value })} />
+        </Field>
+        <Button size="sm" disabled={!!k.id && (!/^\d+$/.test(k.id) || !k.pw)} onClick={() => ((n.key = k.id ? { id: +k.id, pw: k.pw } : undefined), bump())}>
+          Save key
+        </Button>
+      </div>
+      <p className="text-xs text-muted">
+        Router: <span className="font-mono">ntp authentication-key 1 md5 KEY</span>, <span className="font-mono">ntp trusted-key 1</span>, <span className="font-mono">ntp authenticate</span>, <span className="font-mono">ntp server ADDRESS key 1</span>
+      </p>
+    </div>
+  );
+}
+
+function Dhcp6Pools({ dev, bump }: { dev: Device; bump: () => void }) {
+  const pools = dev.services!.dhcp6!.pools;
+  const [p, setP] = useState({ name: 'LAN6', prefix: '', dns: '', domain: '' });
+  const c = parseCidr6(p.prefix);
+  return (
+    <div className="space-y-2">
+      <p className="text-muted">The router of the network tells the PCs to ask here: &quot;ipv6 nd managed-config-flag&quot; for an address, &quot;ipv6 nd other-config-flag&quot; for DNS only. In another network it also needs &quot;ipv6 dhcp relay destination &lt;server&gt;&quot;.</p>
+      {pools.map((x, i) => (
+        <div key={i} className="flex items-center justify-between rounded border border-line px-2 py-1 font-mono text-xs">
+          <span>
+            {x.name}: {x.prefix} dns {x.dns?.join(', ') || '-'} domain {x.domain || '-'}
+          </span>
+          <button className="cursor-pointer text-bad" onClick={() => (pools.splice(i, 1), bump())} aria-label="Remove pool">
+            <Trash2 size={14} />
+          </button>
+        </div>
+      ))}
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Pool name">
+          <Input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
+        </Field>
+        <Field label="Prefix">
+          <Input value={p.prefix} onChange={(e) => setP({ ...p, prefix: e.target.value.trim() })} placeholder="2001:db8:1::/64" />
+        </Field>
+        <Field label="DNS server">
+          <Input value={p.dns} onChange={(e) => setP({ ...p, dns: e.target.value.trim() })} placeholder="2001:db8:1::53" />
+        </Field>
+        <Field label="Domain">
+          <Input value={p.domain} onChange={(e) => setP({ ...p, domain: e.target.value.trim() })} />
+        </Field>
+      </div>
+      <Button size="sm" disabled={!p.name || c?.len !== 64 || (!!p.dns && parse6(p.dns) === null)} onClick={() => (pools.push({ name: p.name, prefix: p.prefix, dns: p.dns ? [p.dns] : undefined, domain: p.domain || undefined }), bump())}>
+        <Plus size={14} /> Add pool
+      </Button>
+    </div>
+  );
+}
+
+function Users({ title, users, bump, perms }: { title: string; users: { name: string; password: string; perm?: string }[]; bump: () => void; perms?: boolean }) {
   return (
     <div className="space-y-1">
       <h4 className="font-semibold">{title}</h4>
       {users.map((u, i) => (
-        <div key={i} className="flex gap-2">
+        <div key={i} className="flex flex-wrap gap-2 [&>input]:w-36">
           <Input value={u.name} onChange={(e) => ((u.name = e.target.value.trim()), bump())} aria-label="User name" />
           <Input value={u.password} onChange={(e) => ((u.password = e.target.value), bump())} aria-label="Password" />
+          {perms &&
+            PERMS.map(([p, what]) => (
+              <Toggle key={p} label={what} checked={(u.perm ?? 'WRDNL').includes(p)} onChange={(v) => ((u.perm = PERMS.map((x) => x[0]).filter((x) => (x === p ? v : (u.perm ?? 'WRDNL').includes(x))).join('')), bump())} />
+            ))}
           <Button size="sm" variant="ghost" onClick={() => (users.splice(i, 1), bump())} aria-label="Remove user">
             <Trash2 size={14} />
           </Button>
@@ -264,10 +352,13 @@ const DNS: Record<DnsType, { name: string; value: string; label: string; what: s
   MX: { name: 'office.local', value: '10 mail.office.local', label: 'Preference and mail server', what: 'domain → its mail server (lowest number first)' },
   NS: { name: 'office.local', value: 'ns1.office.local', label: 'Name server', what: 'domain → the DNS server that is responsible for it' },
   PTR: { name: '192.168.1.20', value: 'www.office.local', label: 'Name', what: 'IP address → name (reverse lookup)' },
+  SOA: { name: 'office.local', value: 'ns1.office.local admin.office.local 1 3600 600 86400 300', label: 'Server, mail address, serial, times', what: 'domain → its main DNS server, who is responsible, and how long answers may be remembered' },
   TXT: { name: 'office.local', value: 'v=spf1 mx -all', label: 'Text', what: 'domain → a text, for example for mail checks' },
 };
 
 function DnsRecords({ dev, bump }: { dev: Device; bump: () => void }) {
+  const topo = useSim((s) => s.topo);
+  const cache = (dev.runtime.dnsCache ?? []).filter((x) => x.until > netTime(topo));
   const recs = dev.services!.dns.records;
   const [r, setR] = useState<{ name: string; type: DnsType; value: string }>({ name: '', type: 'A', value: '' });
   const v = r.value.trim();
@@ -314,6 +405,19 @@ function DnsRecords({ dev, bump }: { dev: Device; bump: () => void }) {
       <p className="text-xs text-muted">
         {r.type}: {DNS[r.type].what}. Ask from a PC: <span className="font-mono">nslookup -type={r.type.toLowerCase()} {DNS[r.type].name}</span>
       </p>
+      {cache.length > 0 && (
+        <div className="text-xs">
+          <h4 className="font-semibold">Remembered answers of other DNS servers</h4>
+          {cache.map((x) => (
+            <p key={x.name} className="font-mono">
+              {x.name} {x.ip} ({Math.round((x.until - netTime(topo)) / 1000)} s)
+            </p>
+          ))}
+          <Button size="sm" onClick={() => (delete dev.runtime.dnsCache, bump())}>
+            Clear cache
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

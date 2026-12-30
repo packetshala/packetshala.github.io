@@ -957,9 +957,10 @@ export interface HostConfig {
   tftp?: string; // IP phone: call manager address from DHCP option 150
   vlan?: number; // IP phone: voice VLAN in which it got its address (0 = untagged)
   os?: 'windows' | 'linux' | 'macos'; // command prompt style (default Windows)
+  soft?: { on: boolean; tftp?: string }; // phone program (IP Communicator)
 }
 
-export type DnsType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'PTR' | 'TXT';
+export type DnsType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'PTR' | 'TXT' | 'SOA';
 export interface FileEntry {
   name: string;
   content: string;
@@ -1017,8 +1018,9 @@ export interface Ssid {
 export interface ServerServices {
   dhcp: { enabled: boolean; pools: { name: string; gateway: string; dns: string; start: string; mask: string; max: number; tftp?: string }[] };
   dns: { enabled: boolean; records: { name: string; type: DnsType; value: string }[] };
-  http: { enabled: boolean; https: boolean; page: string };
-  ftp: { enabled: boolean; users: { name: string; password: string }[]; files?: FileEntry[] };
+  dhcp6?: { enabled: boolean; pools: Dhcp6Pool[] }; // DHCPv6
+  http: { enabled: boolean; https: boolean; page: string; files?: FileEntry[] }; // files: more pages, and pictures as data URLs
+  ftp: { enabled: boolean; users: { name: string; password: string; perm?: string }[]; files?: FileEntry[] };
   tftp: { enabled: boolean; files: FileEntry[] };
   ntp: { enabled: boolean; offset?: number; key?: { id: number; pw: string } }; // offset: ms from the clock of this computer
   syslog: { enabled: boolean; logs: string[] };
@@ -1208,6 +1210,7 @@ export interface Runtime {
   netflow?: import('./netflow').FlowRecord[]; // flows that a collector has received
   capwap?: { wlc?: string; how?: string; since?: number; why?: string }; // the controller of a lightweight access point
   wlcLog?: string[];
+  dnsCache?: { name: string; ip: string; server: string; until: number }[]; // answers that a PC or DNS server remembers
   eap?: { k: string; ok: boolean; why?: string; t: number }; // Wi-Fi login with RADIUS
   sniff?: boolean; // the packet capture of a PC runs
   cap?: import('./sniff').Captured[];

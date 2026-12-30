@@ -7,9 +7,42 @@ import { answerCall, bootPhones, endCall, phoneRegs, placeCall, voiceIf } from '
 import type { Device } from '../../engine/types';
 import { loadsOf } from '../../engine/load';
 import { voiceQuality } from './TrafficTab';
-import { Badge, Button, Callout, cx } from '../ui';
+import { isIp } from '../../engine/ip';
+import { Badge, Button, Callout, Field, Input, cx } from '../ui';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+
+/** phone program of a PC */
+export function SoftPhone({ dev }: { dev: Device }) {
+  const mutate = useSim((s) => s.mutate);
+  const [ip, setIp] = useState(dev.host?.soft?.tftp ?? '');
+  const on = !!dev.host?.soft?.on;
+  const set = (v: { on: boolean; tftp?: string }) =>
+    mutate((t) => {
+      endCall(t, dev.id);
+      t.devices[dev.id].host!.soft = v;
+      t.rev++;
+      bootPhones(t);
+    });
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Call manager (TFTP server)" hint={dev.host?.tftp ? `Empty: ${dev.host.tftp} from DHCP option 150` : 'The address of the router with telephony-service'}>
+          <Input value={ip} onChange={(e) => setIp(e.target.value.trim())} placeholder={dev.host?.tftp ?? '192.168.1.1'} />
+        </Field>
+        <Button size="sm" variant="primary" disabled={!!ip && !isIp(ip)} onClick={() => set({ on: true, tftp: ip || undefined })}>
+          {on ? 'Register again' : 'Start'}
+        </Button>
+        {on && (
+          <Button size="sm" onClick={() => set({ on: false, tftp: ip || undefined })}>
+            Close program
+          </Button>
+        )}
+      </div>
+      {on && <PhoneTab dev={dev} />}
+    </div>
+  );
+}
 
 export function PhoneTab({ dev }: { dev: Device }) {
   const topo = useSim((s) => s.topo);
@@ -42,6 +75,10 @@ export function PhoneTab({ dev }: { dev: Device }) {
     mutate((t) => {
       endCall(t, dev.id);
       const d = t.devices[dev.id];
+      if (d.type !== 'ipphone') {
+        t.rev++;
+        return void bootPhones(t);
+      }
       Object.assign(voiceIf(d), { ip: undefined, mask: undefined });
       d.host!.tftp = undefined;
       t.rev++;
@@ -111,8 +148,8 @@ export function PhoneTab({ dev }: { dev: Device }) {
                 ['Status', reg?.registered ? <Badge tone="ok">registered</Badge> : <Badge tone="warn">not registered</Badge>],
                 ['Number', reg?.number ?? '—'],
                 ['IP address', v.ip ? `${v.ip} ${v.mask}` : 'none (DHCP)'],
-                ['VLAN', vlan ? `voice VLAN ${vlan} (tagged, learned from the switch with CDP)` : 'untagged (access VLAN of the port)'],
-                ['Call manager', dev.host?.tftp ? `${dev.host.tftp} (DHCP option 150)` : 'unknown'],
+                ['VLAN', dev.type !== 'ipphone' ? 'the data VLAN of the PC' : vlan ? `voice VLAN ${vlan} (tagged, learned from the switch with CDP)` : 'untagged (access VLAN of the port)'],
+                ['Call manager', dev.host?.soft?.tftp ? dev.host.soft.tftp : dev.host?.tftp ? `${dev.host.tftp} (DHCP option 150)` : 'unknown'],
                 ['MAC address', v.mac],
                 ...(load && sound ? [['Voice', <span key="q" data-testid="voice-quality"><Badge tone={sound.tone}>{sound.text}</Badge> loss {(load.loss * 100).toFixed(load.loss < 0.0005 ? 0 : 1)} %, delay {load.delay < 1 ? 'under 1' : Math.round(load.delay)} ms, jitter {load.jitter < 1 ? 'under 1' : Math.round(load.jitter)} ms</span>] as const] : []),
               ] as const

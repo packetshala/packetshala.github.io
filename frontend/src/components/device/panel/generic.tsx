@@ -1,7 +1,7 @@
 // End devices, wireless and WAN objects: an original illustration of the device on
 // the left and its connector panel (with every port and button) on the right.
 import type { ReactNode } from 'react';
-import type { Body } from '../../../engine/hardware';
+import { hardwarePorts, type Body } from '../../../engine/hardware';
 import { AUX_INFO, AuxShape, C, Hot, Label, MgmtPort, PortShape, PowerPart, portSize, type Drawing, type PanelCtx } from './kit';
 import { drawRouter, drawSwitch, plateInfo } from './network';
 
@@ -240,8 +240,8 @@ export function drawGeneric(ctx: PanelCtx): Drawing {
   const H = 150;
   const stripX = ill + 22;
   const items: { w: number; draw: (x: number) => ReactNode; key: string }[] = [];
-  const sim = model.ports.filter((p) => p.simulated !== false);
-  const dead = model.ports.filter((p) => p.simulated === false);
+  const sim = hardwarePorts(hw).filter((p) => p.simulated !== false);
+  const dead = hw.nics ? [] : model.ports.filter((p) => p.simulated === false);
   for (const p of [...sim, ...dead]) {
     const w = Math.max(portSize(p).w, 30);
     items.push({

@@ -1120,6 +1120,7 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
     if ((port === 80 || port === 443) && h.services.includes('http')) return { ok: true };
     return no(`${h.name} (${ip}) does not offer service on ${proto}/${port}`);
   }
+  if (d.host?.soft?.on && (port >= 16384 || port === 2000)) return { ok: true }; // phone program
   if (port === 162 && proto === 'udp' && isHostType(d.type)) return { ok: true }; // SNMP traps: every PC can show them
   if (proto === 'udp' && isHostType(d.type) && d.host && port === (d.host.flowPort ?? FLOW_PORT)) return { ok: true }; // NetFlow collector
   if (d.wlc && proto === 'udp' && (port === 5246 || port === 5247)) return ip === d.interfaces.find((i) => i.name === 'management')?.ip ? { ok: true } : no(`${d.name}: only the management address answers access points`);

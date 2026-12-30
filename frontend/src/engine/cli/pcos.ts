@@ -20,7 +20,7 @@ import { runAdhoc, runPlaybook } from '../ansible';
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
 const macU = (m: string) => macToWindows(m).toLowerCase().replace(/-/g, ':');
-const TYPES: DnsType[] = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'TXT'];
+const TYPES: DnsType[] = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'TXT', 'SOA'];
 
 export interface HostLink {
   up: boolean;
@@ -88,7 +88,10 @@ function nsText(q: DnsQuery, name: string, type: DnsType, srv: string): string[]
       L.push(`${r.name}\tMX preference = ${p}, mail exchanger = ${h}`);
     } else if (r.type === 'NS') L.push(`${r.name}\tnameserver = ${r.value}`);
     else if (r.type === 'CNAME') L.push(`${r.name}\tcanonical name = ${r.value}`);
-    else if (r.type === 'PTR') L.push(`${r.name}\tname = ${r.value}`);
+    else if (r.type === 'SOA') {
+      const [ns, who, ser, ref, ret, exp, min] = r.value.split(/\s+/);
+      L.push(r.name, `\tprimary name server = ${ns}`, `\tresponsible mail addr = ${who ?? '-'}`, `\tserial  = ${ser ?? 1}`, `\trefresh = ${ref ?? 3600}`, `\tretry   = ${ret ?? 600}`, `\texpire  = ${exp ?? 86400}`, `\tdefault TTL = ${min ?? 300}`);
+    } else if (r.type === 'PTR') L.push(`${r.name}\tname = ${r.value}`);
     else L.push(`${r.name}\ttext = "${r.value}"`);
   }
   return L;
@@ -307,6 +310,7 @@ export function runWinExtra(s: Session, args: string[], out: string[]): boolean 
       return true;
     }
     case 'del':
+    case 'delete':
     case 'erase': {
       const k = pcFiles(d).findIndex((x) => x.name === args[1]);
       if (k < 0) return !!out.push(`Could Not Find C:\\Users\\student\\${args[1] ?? ''}`);
