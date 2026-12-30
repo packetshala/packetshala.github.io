@@ -13,7 +13,7 @@ import { C, LED, Label, ZoomView, portSize, staticPortInfo, type Led, type Panel
 import { drawPanel } from './panel/generic';
 import { changeModel, insertModule, powerOff, powerOn, removeModule } from '../../engine/hwops';
 import { isModified } from '../../engine/cli/ios';
-import { useApp, useSim, getSession } from '../../lib/store';
+import { useApp, useSim, getSession, isLocked } from '../../lib/store';
 import { Badge, Button, Callout, Modal, Select } from '../ui';
 import { CABLES } from '../topology/Canvas';
 
@@ -152,7 +152,7 @@ export function PhysicalTab({ dev }: { dev: Device }) {
   const infos = useMemo(() => new Map(ports.map((p) => [p.name, portInfo(topo, st, dev, p)])), [topo, st, dev, ports]);
   if (!hw || !model) return <Callout>This device type has no physical model in PacketShala.</Callout>;
   const on = !hw.off;
-  const locked = mission?.kind === 'exam';
+  const locked = isLocked(mission, 'physical');
   const logical = model.power === 'none';
   const isIos = IOS_TYPES.has(dev.type);
   const simPorts = ports.filter((p) => p.simulated !== false);

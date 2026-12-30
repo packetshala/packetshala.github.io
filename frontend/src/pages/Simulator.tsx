@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
-import { fileTopo, useSim, useApp } from '../lib/store';
+import { fileTopo, isLocked, useLocked, useSim, useApp } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
 import { emptyTopology } from '../engine/devices';
@@ -58,7 +58,8 @@ function Simulator() {
   const showPorts = useSim((s) => s.showPorts);
   const pick = useSim((s) => s.pduPick);
   const flowType = useSim((s) => s.flowType);
-  const flowOpen = useSim((s) => s.flowOpen);
+  const noFlow = useLocked('flow');
+  const flowOpen = useSim((s) => s.flowOpen) && !noFlow;
   const setFlowOpen = (v: boolean) => set({ flowOpen: v, flowPlaying: false });
   const [flowW, setFlowW] = usePref('flow.width', 380);
   const [connect, setConnect] = useState<{ a: string; b: string; cable?: CableType } | null>(null);
@@ -345,7 +346,7 @@ function useCanvasKeys(onCycle: () => void) {
       }
       if (isTyping(e.target) || document.querySelector('[aria-modal="true"]')) return;
       const s = useSim.getState();
-      const locked = s.mission?.kind === 'exam';
+      const locked = isLocked(s.mission, 'devices');
       const ctrl = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (e.key === 'Escape') {
@@ -367,14 +368,14 @@ function useCanvasKeys(onCycle: () => void) {
         const n = s.copyDevices(selectedIds());
         if (n) toast(`Copied ${n} device${n > 1 ? 's' : ''}`, 'info');
       } else if (ctrl && k === 'v') {
-        if (locked) return toast('Paste is off during an exam', 'error');
+        if (locked) return toast('Paste is off in this lab or exam', 'error');
         if (!s.clipboard) return;
         e.preventDefault();
         const ids = s.pasteDevices();
         if (ids.length) toast(`Pasted ${ids.length} device${ids.length > 1 ? 's' : ''} (IP addresses cleared)`, 'ok');
       } else if (ctrl && k === 'd') {
         e.preventDefault();
-        if (locked) return toast('Duplicate is off during an exam', 'error');
+        if (locked) return toast('Duplicate is off in this lab or exam', 'error');
         const keep = s.clipboard;
         if (s.copyDevices(selectedIds())) s.pasteDevices();
         useSim.setState({ clipboard: keep });
@@ -439,7 +440,7 @@ const NARROW_PX = 1000;
 function DeviceButton({ t, small, onHover }: { t: DeviceType; small?: boolean; onHover?: (label: string | null) => void }) {
   const placing = useSim((s) => s.placing);
   const set = useSim((s) => s.set);
-  const locked = useSim((s) => s.mission?.kind === 'exam');
+  const locked = useLocked('devices');
   const tp = DEVICE_TEMPLATES.find((x) => x.type === t)!;
   return (
     <button
@@ -475,7 +476,7 @@ function TemplateButtons({ row }: { row?: boolean }) {
   const { list, save } = useTemplates();
   const placing = useSim((s) => s.placing);
   const set = useSim((s) => s.set);
-  const locked = useSim((s) => s.mission?.kind === 'exam');
+  const locked = useLocked('devices');
   if (!list.length) return row ? <p className="p-2 text-xs text-muted">No templates yet. Set a device up, then press "Save as template" in its Info tab.</p> : null;
   return (
     <div className={row ? 'flex gap-1' : 'mb-2'}>
@@ -845,6 +846,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
               nav('/labs/my');
               return;
             }
+            if (j.packetshalaResult) throw new Error('this is the result of a student. Open your lab (Labs → My labs → Edit) and import it there');
             const t = j.topology ?? j;
             if (!validateTopology(t)) throw new Error('not a PacketShala topology file');
             load(t, { projectId: null, projectName: j.name || f.name.replace(/\.json$/, ''), mission: null });

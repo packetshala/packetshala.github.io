@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, Lightbulb, BookOpen, RotateCcw, X, XCircle, Timer, KeyRound } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck, Lightbulb, BookOpen, RotateCcw, X, XCircle, Timer, KeyRound, Download } from 'lucide-react';
 import { useSim, useApp } from '../lib/store';
-import { missionInfo, restartMission } from '../lib/missions';
+import { missionInfo, restartMission, resultOf } from '../lib/missions';
+import { points, scoreOf } from '../engine/teacher';
 import { runChecks, type CheckResult } from '../engine/checks';
-import { api } from '../lib/api';
+import { api, download } from '../lib/api';
 import { saveSlot } from '../lib/ownlabs';
 import { useNavigate } from 'react-router-dom';
 import { Badge, Button, Md, Modal, Callout } from './ui';
@@ -80,7 +81,7 @@ function WorkBar() {
     if (mission?.kind === 'own' && Date.now() - mission.startedAt < 3000) setModal('brief');
   }, [mission?.id, mission?.kind, mission?.startedAt]);
   const checkRef = useRef<((final: boolean) => Promise<void>) | null>(null);
-  const expired = !!mission?.timeLimitSec && (now - mission.startedAt) / 1000 >= mission.timeLimitSec;
+  const expired = !!mission?.timeLimitSec && !mission.done && (now - mission.startedAt) / 1000 >= mission.timeLimitSec;
   useEffect(() => {
     if (expired && !timeUp) {
       setTimeUp(true);
@@ -94,6 +95,9 @@ function WorkBar() {
   const elapsed = (now - mission.startedAt) / 1000;
   const remaining = mission.timeLimitSec ? mission.timeLimitSec - elapsed : null;
   const isExam = mission.kind === 'exam';
+  const own = mission.kind === 'own' ? mission.own : undefined;
+  const isTest = !!own?.test;
+  const done = mission.done;
   const hintsUsed = mission.hintsUsed || 0;
 
   const finishExam = async (res: CheckResult[], reason: string) => {
@@ -104,7 +108,24 @@ function WorkBar() {
     toast(`${reason}: ${correct}/${res.length} checks passed`, correct === res.length ? 'ok' : 'info');
   };
 
+  const saveResult = () => {
+    const r = done ?? resultOf(mission);
+    const who = [r.roll, r.name].filter(Boolean).join('_') || 'result';
+    download(`${who}_${r.title}`.replace(/[^\p{L}\p{N}.-]+/gu, '_') + '.packetshala-result.json', JSON.stringify(r));
+    toast('Result file saved: send it to your teacher.', 'ok');
+  };
   const check = async (final = false) => {
+    if (done) return setModal('result');
+    if (own && (isTest || final)) {
+      if (!final && !confirm('Submit your work? You can do this only once.')) return;
+      const r = resultOf(mission, final);
+      setResults(r.checks);
+      setMission({ ...mission, done: r });
+      setModal('result');
+      await setLab(mission.id, r.score === r.max ? 'completed' : 'in_progress', info.title);
+      toast(final ? 'The time is up. Your work was submitted.' : 'Submitted. Now save the result file for your teacher.', 'info');
+      return;
+    }
     const res = runChecks(topo, info.checks);
     setResults(res);
     setModal('result');
@@ -117,7 +138,7 @@ function WorkBar() {
       }
       return;
     }
-    if (ok && !solved) {
+    if (ok && !solved && own?.feedback !== 'none') {
       setSolved(true);
       if (mission.kind === 'lab' || mission.kind === 'own') await setLab(mission.id, 'completed', info.title);
       else if (mission.kind === 'trouble') await setTrouble(mission.id, { solved: true, hints_used: hintsUsed });
@@ -127,6 +148,7 @@ function WorkBar() {
   };
 
   checkRef.current = check;
+  const shown: CheckResult[] | null = done?.checks ?? results;
 
   const hint = () => {
     setMission({ ...mission, hintsUsed: Math.min(hintsUsed + 1, info.hints.length) });
@@ -138,14 +160,15 @@ function WorkBar() {
       <ClipboardCheck size={16} className="shrink-0 text-accent max-md:hidden" />
       <span className="font-semibold max-md:min-w-0 max-md:flex-1 max-md:truncate max-md:text-xs">{info.title}</span>
       {solved && <Badge tone="ok">Completed</Badge>}
+      {done && <Badge tone="accent">Submitted{own?.feedback === 'none' ? '' : ` ${done.score}/${done.max}`}</Badge>}
       <span className="ml-2 flex items-center gap-1 font-mono text-xs text-muted" title={remaining !== null ? 'Time remaining' : 'Time spent'}>
-        <Timer size={13} /> {remaining !== null ? fmt(Math.max(0, remaining)) : fmt(elapsed)}
+        <Timer size={13} /> {done ? fmt((done.end - done.start) / 1000) : remaining !== null ? fmt(Math.max(0, remaining)) : fmt(elapsed)}
       </span>
       <div className="ml-auto flex flex-wrap gap-1.5 max-md:w-full">
         <Button size="sm" onClick={() => setModal('brief')} title="Instructions">
           <BookOpen size={14} /> <span className="max-md:hidden">Instructions</span>
         </Button>
-        {!isExam && info.hints.length > 0 && (
+        {!isExam && !done && info.hints.length > 0 && (
           <Button size="sm" onClick={hint}>
             <Lightbulb size={14} /> Hint {hintsUsed > 0 && `(${hintsUsed}/${info.hints.length})`}
           </Button>
@@ -155,13 +178,18 @@ function WorkBar() {
             <KeyRound size={14} /> <span className="max-md:hidden">Solution</span>
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={() => confirm('Restart from the starting network? Your changes will be lost.') && restartMission()} title="Restart from the starting network">
+        {own && (done || own.ask) && (
+          <Button size="sm" onClick={saveResult} title="A file for your teacher: your points and your network">
+            <Download size={14} /> Save result file
+          </Button>
+        )}
+        {!done && <Button size="sm" variant="ghost" onClick={() => confirm('Restart from the starting network? Your changes will be lost.') && restartMission()} title="Restart from the starting network">
           <RotateCcw size={14} /> <span className="max-md:hidden">Restart</span>
-        </Button>
+        </Button>}
         <Button size="sm" variant="primary" onClick={() => check(false)}>
-          <CheckCircle2 size={14} /> {isExam ? 'Submit exam' : 'Check my work'}
+          <CheckCircle2 size={14} /> {isExam ? 'Submit exam' : done ? 'My result' : isTest ? 'Submit' : 'Check my work'}
         </Button>
-        <Button size="sm" variant="ghost" title="Leave mission (keeps the network)" onClick={() => (!isExam || confirm('Abandon the exam? It will not be graded.')) && setMission(null)}>
+        <Button size="sm" variant="ghost" title="Leave mission (keeps the network)" onClick={() => (!isExam || confirm('Abandon the exam? It will not be graded.')) && (!isTest || !done || confirm('Have you saved the result file? It cannot be made again after you leave.')) && (!isTest || !!done || confirm('Leave the test without submitting?')) && setMission(null)}>
           <X size={14} />
         </Button>
       </div>
@@ -185,24 +213,41 @@ function WorkBar() {
           <Md text={info.solution || ''} />
         </div>
       </Modal>
-      <Modal open={modal === 'result'} onClose={() => setModal(null)} title={results?.every((r) => r.pass) ? 'All checks passed' : 'Check results'} wide>
-        {results && (
+      <Modal open={modal === 'result'} onClose={() => setModal(null)} title={done ? 'Submitted' : results?.every((r) => r.pass) && own?.feedback !== 'none' ? 'All checks passed' : 'Check results'} wide>
+        {shown && own?.feedback === 'none' && <p className="text-sm">{done ? 'Your work is submitted. Your teacher will tell you the result.' : 'Your teacher will check this lab.'}</p>}
+        {shown && own && own.feedback !== 'none' && (
+          <p className="mb-2 text-lg font-semibold" data-testid="score">
+            {scoreOf(own.checks, shown).score} of {scoreOf(own.checks, shown).max} points
+          </p>
+        )}
+        {done && (
+          <div className="my-3">
+            <Button variant="primary" onClick={saveResult}>
+              <Download size={14} /> Save result file
+            </Button>
+            <p className="mt-1 text-xs text-muted">The file holds your name, the time, your points and your network. Send it to your teacher.</p>
+          </div>
+        )}
+        {shown && !own?.feedback && (
           <>
             <p className="mb-2 text-sm text-muted">
-              {results.filter((r) => r.pass).length} of {results.length} checks passed. Checks run on a copy of your network, so nothing is changed.
+              {shown.filter((r) => r.pass).length} of {shown.length} checks passed. Checks run on a copy of your network, so nothing is changed.
             </p>
             <ul className="space-y-1.5">
-              {results.map((r, i) => (
+              {shown.map((r, i) => (
                 <li key={i} className="flex gap-2 text-sm">
                   {r.pass ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-bad" />}
                   <div>
-                    <div>{r.label}</div>
+                    <div>
+                      {r.label}
+                      {own?.checks[i] && points(own.checks[i]) !== 1 && <span className="text-muted"> ({points(own.checks[i])} points)</span>}
+                    </div>
                     {!r.pass && r.detail && <div className="text-xs text-muted">{r.detail}</div>}
                   </div>
                 </li>
               ))}
             </ul>
-            {results.every((r) => r.pass) && info.explain && (
+            {shown.every((r) => r.pass) && info.explain && (
               <div className="mt-4 border-t border-line pt-3">
                 <Md text={info.explain} />
               </div>

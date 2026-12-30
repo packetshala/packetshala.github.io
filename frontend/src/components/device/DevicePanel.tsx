@@ -6,7 +6,7 @@ import { hasHardware } from '../../engine/hardware';
 import { powerOn } from '../../engine/hwops';
 import { consoleTarget } from '../../engine/cables';
 import { PhysicalTab } from './PhysicalView';
-import { useSim, useApp, getSession } from '../../lib/store';
+import { useSim, useApp, useLocked, getSession } from '../../lib/store';
 import { template, hasMail, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
 import { httpGet } from '../../engine/services';
 import { getState } from '../../engine/compute';
@@ -72,17 +72,25 @@ export function DevicePanel({
   const topo = useSim((s) => s.topo);
   useSim((s) => s.version);
   const dev = topo.devices[deviceId];
-  const tabs = dev ? tabsFor(dev) : [];
+  const gui = useLocked('gui');
+  const closed = useSim((s) => s.mission?.kind === 'own' && !!s.mission.own?.closed?.includes(deviceId));
+  const tabs = dev ? tabsFor(dev).filter((t) => !gui || !isIosDevice(dev) || (t.id !== 'config' && t.id !== 'rules')) : [];
   const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? 'info');
   useEffect(() => {
-    if (dev && !tabsFor(dev).some((t) => t.id === tab)) setTab(tabsFor(dev)[0].id);
+    if (dev && !tabs.some((t) => t.id === tab)) setTab(tabs[0]?.id ?? 'info');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deviceId]);
+  }, [deviceId, gui]);
   if (!dev) return null;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Header dev={dev} onClose={onClose} compact={compact} headerProps={headerProps} actions={headerActions} />
-      {dev.remote ? (
+      {closed ? (
+        <div className={bodyHidden ? 'hidden' : 'p-3'}>
+          <Callout tone="info" title={`${dev.name} is closed`}>
+            Your teacher has closed this device. You can still reach it over the network, for example with ping.
+          </Callout>
+        </div>
+      ) : dev.remote ? (
         <div className={bodyHidden ? 'hidden' : 'min-h-0 flex-1 space-y-3 overflow-auto p-3'}>
           <Callout tone="info" title={`${dev.name} belongs to ${dev.remote}`}>
             Only {dev.remote} can open its windows. To change it from here, use Telnet or SSH from one of your devices, like in real life.

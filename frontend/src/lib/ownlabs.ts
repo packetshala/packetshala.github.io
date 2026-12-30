@@ -1,6 +1,7 @@
 // Labs made by the user: saved with the projects (kind "lab"), shared as a file.
 import { api, download } from './api';
-import { forStudents, newOwnLab, parseOwnLab, plainTopo, type OwnLab } from '../engine/ownlab';
+import { packText, unpackText } from './share';
+import { forStudents, newOwnLab, newUid, parseOwnLab, plainTopo, type OwnLab } from '../engine/ownlab';
 import { cloneTopology } from '../engine/scenario';
 import type { Topology } from '../engine/types';
 import { fileTopo, useSim } from './store';
@@ -16,6 +17,11 @@ export async function loadLab(id: number): Promise<OwnLab> {
   const p = await api.project(id);
   const l = parseOwnLab(p.data);
   if (!l) throw new Error('This is not a lab.');
+  // labs from before 2.16.0 have no number of their own
+  if (!l.uid) {
+    l.uid = newUid();
+    await updateLab(id, l);
+  }
   return l;
 }
 
@@ -52,8 +58,14 @@ export function buildSlot(id: number, l: OwnLab, slot: 'start' | 'finish') {
 
 const fileName = (l: OwnLab) => `${l.title.replace(/[^\w.-]+/g, '_') || 'lab'}.packetshala-lab.json`;
 
-export function exportLab(l: OwnLab, students: boolean) {
-  download(fileName(l), JSON.stringify(students ? forStudents(l) : l));
+/** with a password the checks are not readable text in the file (no real protection against an expert) */
+export async function labFile(l: OwnLab, students: boolean): Promise<string> {
+  const x = { ...(students ? forStudents(l) : l), results: undefined };
+  if (!students || !l.pass) return JSON.stringify(x);
+  return JSON.stringify({ ...x, checks: [], packed: await packText(JSON.stringify(x.checks)) });
+}
+export async function exportLab(l: OwnLab, students: boolean) {
+  download(fileName(l), await labFile(l, students));
 }
 
 /** a lab file that somebody else made: returns the number of the saved lab */
@@ -64,6 +76,8 @@ export async function importLab(text: string): Promise<{ id: number; lab: OwnLab
   } catch {
     throw new Error('This file is not a PacketShala lab.');
   }
+  const packed = (j as { packed?: unknown })?.packed;
+  if (typeof packed === 'string') (j as OwnLab).checks = JSON.parse(await unpackText(packed).catch(() => '[]'));
   const lab = parseOwnLab(j);
   if (!lab) throw new Error('This file is not a PacketShala lab.');
   return { id: await createLab(lab), lab };

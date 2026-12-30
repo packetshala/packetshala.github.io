@@ -1,4 +1,15 @@
-**What is new in 2.15.0: Multiuser**
+**What is new in 2.16.0: tools for teachers**
+
+Everything is in *Labs → My labs → Edit*:
+
+- **Points** for every check, a **time limit**, and a **test** mode with one submission and no solution. You choose what the student sees: every check, only the points, or nothing.
+- **Locks:** no new devices or cables, no Physical tab, only the command line, no Packet flow, no AI. Single devices can be closed.
+- **Own addresses for every student:** other networks in the lab, the task and the checks, made from name and roll number. A copied solution does not pass.
+- **Result file:** the student saves it and sends it to you. Import the files of the whole class together: table with points, minutes and hints, all checks, the network of each student, and a table for Excel. PacketShala checks every network again on your computer, so changed points in a file are found.
+- **Password of the teacher:** without it nobody opens the lab in the editor.
+- **Honest limits:** the password hides the checks from ordinary students, not from an expert who takes the program apart. PacketShala does not send results by itself: the student sends the file. The clock is the one of the student's computer.
+
+**Also in 2.15.0: Multiuser**
 
 - **Two computers, one network:** press *Multiuser*, send a friend the code, paste the answer. The other network appears as a violet cloud on your canvas; open it and connect a cable. Ping, routing protocols, web pages, e-mail, Telnet and SSH work across it, on both computers.
 - Everybody sets up the own devices. What you change on a device of the other side by Telnet or SSH reaches its owner.

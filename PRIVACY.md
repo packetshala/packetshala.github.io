@@ -11,6 +11,7 @@ PacketShala is a networking practice app. This policy covers all editions: the W
 - your projects, notes, lab and lesson progress, quiz results and practice time;
 - the name, goal and exam date, if you type them in Settings (they are optional);
 - your settings and the network you are working on;
+- if a lab of your teacher asks for it: your name and roll number. They are in the result file that you save and send yourself;
 - if you use the AI assistant: your chat with it and the API key you entered;
 - a small log file with start times and errors.
 

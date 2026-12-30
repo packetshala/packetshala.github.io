@@ -14,6 +14,8 @@ import { isIp6 } from '../engine/ip6';
 import type { Device, Topology } from '../engine/types';
 import { Badge, Button, Callout, Card, Empty, Field, Input, Modal, PageHeader, Select, Tabs, Textarea, cx } from '../components/ui';
 import { StatusIcon } from './Labs';
+import { asksName, isOpen, LabFacts, PasswordCard, ResultsCard, RulesCard, StartDialog } from './LabTeacher';
+import { newUid } from '../engine/ownlab';
 
 export function LabTabs({ value }: { value: 'all' | 'my' }) {
   const nav = useNavigate();
@@ -41,6 +43,7 @@ export function MyLabsPage() {
   const [list, setList] = useState<SavedLab[] | null>(null);
   const [err, setErr] = useState('');
   const [share, setShare] = useState<SavedLab | null>(null);
+  const [begin, setBegin] = useState<SavedLab | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const refresh = useCallback(() => {
     listLabs()
@@ -119,6 +122,7 @@ export function MyLabsPage() {
               <div className="text-xs text-muted">
                 {size(s.lab.start)}, {s.lab.checks.length} checks
               </div>
+              <LabFacts lab={s.lab} />
             </div>
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" onClick={() => nav(`/labs/make/${s.id}`)}>
@@ -127,13 +131,13 @@ export function MyLabsPage() {
               <Button size="sm" onClick={() => setShare(s)}>
                 <Download size={13} /> Share
               </Button>
-              <Button size="sm" title="Copy" aria-label="Copy the lab" onClick={() => createLab({ ...s.lab, title: `${s.lab.title} (copy)` }).then(refresh, say)}>
+              <Button size="sm" title="Copy" aria-label="Copy the lab" onClick={() => createLab({ ...s.lab, title: `${s.lab.title} (copy)`, uid: newUid(), results: undefined }).then(refresh, say)}>
                 <Copy size={13} />
               </Button>
               <Button size="sm" variant="danger" title="Delete" aria-label="Delete the lab" onClick={() => confirm(`Delete the lab "${s.lab.title}"?`) && api.deleteProject(s.id).then(refresh, say)}>
                 <Trash2 size={13} />
               </Button>
-              <Button size="sm" variant="primary" onClick={() => startOwnLab(s.id, s.lab) && nav('/simulator')}>
+              <Button size="sm" variant="primary" onClick={() => (asksName(s.lab) ? setBegin(s) : startOwnLab(s.id, s.lab) && nav('/simulator'))}>
                 <Play size={13} /> Start
               </Button>
             </div>
@@ -141,6 +145,7 @@ export function MyLabsPage() {
         ))}
       </div>
       <ShareDialog lab={share?.lab ?? null} onClose={() => setShare(null)} />
+      {begin && <StartDialog id={begin.id} lab={begin.lab} onClose={() => setBegin(null)} />}
     </div>
   );
 }
@@ -148,7 +153,7 @@ export function MyLabsPage() {
 function ShareDialog({ lab, onClose }: { lab: OwnLab | null; onClose: () => void }) {
   if (!lab) return null;
   const save = (students: boolean) => {
-    exportLab(lab, students);
+    void exportLab(lab, students);
     onClose();
   };
   return (
@@ -158,11 +163,11 @@ function ShareDialog({ lab, onClose }: { lab: OwnLab | null; onClose: () => void
         <Button variant="primary" onClick={() => save(true)}>
           <Download size={14} /> For students (no solution)
         </Button>
-        <Button onClick={() => save(false)}>
+        <Button onClick={() => save(false)} disabled={!isOpen(lab)} title={isOpen(lab) ? undefined : 'Open the lab with Edit first: it needs the password of the teacher'}>
           <Download size={14} /> Complete, with the solution
         </Button>
       </div>
-      <p className="mt-3 text-xs text-muted">The student file still holds the checks (PacketShala needs them), so somebody who opens the file with a text editor can read them.</p>
+      <p className="mt-3 text-xs text-muted">{lab.pass ? 'With your password the checks are not readable text in the student file.' : 'The student file still holds the checks (PacketShala needs them), so somebody who opens the file with a text editor can read them. A teacher password (rules of the lab) hides them.'}</p>
     </Modal>
   );
 }
@@ -180,6 +185,8 @@ export function LabMaker() {
   const [suggest, setSuggest] = useState<Suggestion[] | null>(null);
   const [test, setTest] = useState<LabTest | null>(null);
   const [share, setShare] = useState(false);
+  const [begin, setBegin] = useState(false);
+  const [, again] = useState(0);
   const latest = useRef<OwnLab | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -211,6 +218,15 @@ export function LabMaker() {
 
   if (err) return <div className="p-6">{err}</div>;
   if (!lab) return null;
+  if (!isOpen(lab))
+    return (
+      <div className="mx-auto max-w-xl p-6">
+        <Link to="/labs/my" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
+          <ArrowLeft size={14} /> My labs
+        </Link>
+        <PasswordCard lab={lab} onOpen={() => again((n) => n + 1)} />
+      </div>
+    );
   const go = async (slot: 'start' | 'finish') => {
     const s = useSim.getState();
     if (s.dirty && Object.keys(s.topo.devices).length && !confirm('The simulator has a network with changes that are not saved. Open the lab network anyway?')) return;
@@ -236,7 +252,7 @@ export function LabMaker() {
             <Button onClick={() => flush().then(() => setShare(true))}>
               <Download size={15} /> Share
             </Button>
-            <Button variant="primary" onClick={() => flush().then(() => startOwnLab(id, latest.current!) && nav('/simulator'))}>
+            <Button variant="primary" onClick={() => flush().then(() => (asksName(latest.current!) ? setBegin(true) : startOwnLab(id, latest.current!) && nav('/simulator')))}>
               <Play size={15} /> Try it as a student
             </Button>
           </>
@@ -279,7 +295,7 @@ export function LabMaker() {
         </div>
       </Card>
       <Card
-        title={`3. Checks (${lab.checks.length})`}
+        title={`3. Checks (${lab.checks.length}, ${lab.checks.reduce((n, c) => n + (c.pts ?? 1), 0)} points)`}
         className="mt-4"
         actions={
           <Button size="sm" variant="primary" onClick={find} disabled={!lab.finish} title={lab.finish ? 'Compare the two networks' : 'Solve the lab in the simulator first'}>
@@ -293,6 +309,17 @@ export function LabMaker() {
             <li key={i} className="flex items-center gap-2 py-1.5 text-sm">
               <CheckCircle2 size={15} className="shrink-0 text-muted" />
               <span className="min-w-0 flex-1 break-words">{checkLabel(lab.start, c)}</span>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                value={c.pts ?? 1}
+                onChange={(e) => change({ checks: lab.checks.map((x, k) => (k === i ? { ...x, pts: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) } : x)) })}
+                className="!w-16 !py-0.5 text-right"
+                aria-label="Points"
+                title="Points for this check"
+              />
+              <span className="text-xs text-muted">points</span>
               <Button size="sm" variant="ghost" aria-label="Remove the check" title="Remove" onClick={() => change({ checks: lab.checks.filter((_, k) => k !== i) })}>
                 <Trash2 size={13} />
               </Button>
@@ -322,12 +349,15 @@ export function LabMaker() {
           }}
         />
       )}
+      <RulesCard lab={lab} change={change} />
+      <ResultsCard lab={lab} change={change} />
       <ShareDialog lab={share ? lab : null} onClose={() => setShare(false)} />
+      {begin && <StartDialog id={id} lab={lab} onClose={() => setBegin(false)} />}
     </div>
   );
 }
 
-const same = (a: Check, b: Check) => JSON.stringify({ ...a, label: 0 }) === JSON.stringify({ ...b, label: 0 });
+const same = (a: Check, b: Check) => JSON.stringify({ ...a, label: 0, pts: 0 }) === JSON.stringify({ ...b, label: 0, pts: 0 });
 
 function Slot({ title, text, info, children }: { title: string; text: string; info: string; children: ReactNode }) {
   return (

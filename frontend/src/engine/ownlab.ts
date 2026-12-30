@@ -14,31 +14,38 @@ import { phoneRegs, bootPhones } from './telephony';
 import { runningConfig } from './cli/runconfig';
 import { isModified } from './cli/ios';
 import { cloneTopology } from './scenario';
+import { LOCKS, parseResult, type LabResult, type Lock, type OwnCheck, type Rules } from './teacher';
 import { CABLE_CHOICES } from './cables';
+import { ownPart } from './multi';
 
 export type LabLevel = 'Beginner' | 'Intermediate' | 'Advanced';
-export interface OwnLab {
+export interface OwnLab extends Rules {
   packetshalaLab: 1;
   title: string;
   level: LabLevel;
   objective: string;
   steps: string[];
   hints: string[];
-  checks: Check[];
+  checks: OwnCheck[];
   start: Topology;
   finish?: Topology;
   solution?: string;
+  uid?: string; // stays the same in every copy of the file: results belong to it
+  pass?: string; // password of the teacher (salt:hash)
+  results?: LabResult[]; // of the students, only on the teacher's computer
 }
 
 /** a network without the things that belong to a running session */
 export function plainTopo(t: Topology): Topology {
-  const c = cloneTopology(t);
+  const c = cloneTopology(ownPart(t));
   delete c.mission;
   return c;
 }
 
+export const newUid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
 export function newOwnLab(start: Topology, title = 'My lab'): OwnLab {
-  return { packetshalaLab: 1, title, level: 'Beginner', objective: '', steps: [], hints: [], checks: [], start: plainTopo(start) };
+  return { packetshalaLab: 1, title, level: 'Beginner', objective: '', steps: [], hints: [], checks: [], start: plainTopo(start), uid: newUid() };
 }
 
 const CHECK_KINDS: Record<Check['kind'], string[]> = {
@@ -97,15 +104,28 @@ export function parseOwnLab(j: unknown): OwnLab | null {
     objective: text(x.objective, 4000),
     steps: texts(x.steps),
     hints: texts(x.hints),
-    checks: checks.slice(0, 300),
+    checks: checks.slice(0, 300).map((c) => {
+      const { pts, ...rest } = c;
+      return (typeof pts === 'number' && pts >= 0 && pts <= 100 && pts !== 1 ? { ...rest, pts: Math.round(pts) } : rest) as OwnCheck;
+    }),
     start: x.start,
     finish: isTopo(x.finish) ? x.finish : undefined,
     solution: text(x.solution, 60000) || undefined,
+    uid: text(x.uid, 60) || undefined,
+    ...(typeof x.minutes === 'number' && x.minutes >= 1 && x.minutes <= 600 ? { minutes: Math.round(x.minutes) } : {}),
+    ...(x.test === true ? { test: true } : {}),
+    ...(x.feedback === 'score' || x.feedback === 'none' ? { feedback: x.feedback } : {}),
+    ...(x.ask === true ? { ask: true } : {}),
+    ...(Array.isArray(x.locks) && x.locks.length ? { locks: x.locks.filter((k): k is Lock => typeof k === 'string' && Object.hasOwn(LOCKS, k)) } : {}),
+    ...(texts(x.closed).length ? { closed: texts(x.closed) } : {}),
+    ...(texts(x.vary).length ? { vary: texts(x.vary).filter((n) => /^\d{1,3}(\.\d{1,3}){2}$/.test(n)) } : {}),
+    ...(typeof x.pass === 'string' && /^[0-9a-f]{32}:[0-9a-f]{64}$/.test(x.pass) ? { pass: x.pass } : {}),
+    ...(Array.isArray(x.results) ? { results: x.results.map(parseResult).filter((r): r is LabResult => !!r) } : {}),
   };
 }
 
 /** What the student gets: no finished network and no solution text. */
-export const forStudents = (l: OwnLab): OwnLab => ({ ...l, finish: undefined, solution: undefined });
+export const forStudents = (l: OwnLab): OwnLab => ({ ...l, finish: undefined, solution: undefined, results: undefined });
 
 const isConfigured = (d: Device) => !!d.ios;
 const rx = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
@@ -328,9 +348,10 @@ export interface LabTest {
 
 /** Does the lab work: the start must not pass, the finished network must pass everything. */
 export function testOwnLab(l: OwnLab): LabTest {
+  const closed = (l.closed ?? []).filter((d) => !l.start.devices[d]);
   const start = runChecks(l.start, l.checks);
   const finish = l.finish ? runChecks(l.finish, l.checks) : null;
-  const problems: string[] = [];
+  const problems: string[] = closed.length ? ['A closed device is not in the start network any more: look at the rules.'] : [];
   if (!Object.keys(l.start.devices).length) problems.push('The start network is empty.');
   if (!l.title.trim()) problems.push('The lab has no title.');
   if (!l.steps.length && !l.objective.trim()) problems.push('Write what the student has to do (objective or steps).');

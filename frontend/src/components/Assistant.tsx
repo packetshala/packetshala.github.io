@@ -5,7 +5,7 @@ import { Bot, ExternalLink, Flag, KeyRound, Paperclip, Plus, Send, Sparkles, Squ
 import { aiChat, api, type AiChatMsg, type AiStatus } from '../lib/api';
 import { buildNetworkContext } from '../lib/aiContext';
 import { PRIVACY_URL, reportUrl } from '../lib/links';
-import { useApp, useSim } from '../lib/store';
+import { useApp, useSim, isLocked } from '../lib/store';
 import { WEB } from '../lib/version';
 import { Button, Code, Field, Input, Md, Modal, Select } from './ui';
 
@@ -53,7 +53,7 @@ const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /** True while a practical exam runs: the assistant is switched off then. */
 export function examRunning(): boolean {
-  return useSim.getState().mission?.kind === 'exam';
+  return isLocked(useSim.getState().mission, 'ai');
 }
 
 export const useAssistant = create<AssistantState>((set, get) => ({
@@ -291,7 +291,7 @@ export function AssistantPanel() {
   const [report, setReport] = useState<ChatItem | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const exam = mission?.kind === 'exam';
+  const exam = isLocked(mission, 'ai');
 
   useEffect(() => {
     if (open) {

@@ -7,9 +7,12 @@ import { labById } from '../data/labs';
 import { troubleById, randomTrouble } from '../data/trouble';
 import { officeById } from '../data/office';
 import { PRACTICAL_EXAMS } from '../data/quiz';
-import { useSim, useApp, type Mission } from './store';
+import { fileTopo, useSim, useApp, type Mission } from './store';
 import { api } from './api';
 import { solutionText, type OwnLab } from '../engine/ownlab';
+import { scoreOf, seedOf, varyLab, points, type LabResult } from '../engine/teacher';
+import { runChecks } from '../engine/checks';
+import { emptyRuntime } from '../engine/devices';
 import { cloneTopology } from '../engine/scenario';
 
 export interface MissionInfo {
@@ -41,7 +44,7 @@ export function missionInfo(m: Mission): MissionInfo | null {
       brief: `${l.objective ? `**Objective:** ${l.objective}\n\n` : ''}${l.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`,
       checks: l.checks,
       hints: l.hints,
-      solution: l.solution,
+      solution: l.test ? undefined : l.solution,
     };
   }
   if (m.kind === 'trouble') {
@@ -134,11 +137,12 @@ export function startMission(kind: Mission['kind'], id: string, opts: { timeLimi
 }
 
 /** Start a lab that the user made (or got as a file). id = number of the saved lab. */
-export function startOwnLab(id: number | string, l: OwnLab): boolean {
-  const own: OwnLab = { ...l, solution: l.solution || (l.finish ? solutionText(l.start, l.finish) : undefined), finish: undefined };
+export function startOwnLab(id: number | string, lab: OwnLab, student?: { name: string; roll: string }): boolean {
+  const l = student ? varyLab(lab, seedOf(student.name, student.roll)) : lab;
+  const own: OwnLab = { ...l, results: undefined, solution: l.solution || (l.finish ? solutionText(l.start, l.finish) : undefined), finish: undefined };
   const topo = cloneTopology(l.start);
   topo.mission = true;
-  const m: Mission = { kind: 'own', id: `own-${id}`, title: l.title, startedAt: Date.now(), hintsUsed: 0, own };
+  const m: Mission = { kind: 'own', id: `own-${id}`, title: l.title, startedAt: Date.now(), hintsUsed: 0, own, ...(student ? { student } : {}), ...(l.minutes ? { timeLimitSec: l.minutes * 60 } : {}) };
   useSim.getState().load(topo, { projectId: null, projectName: l.title, mission: m });
   const app = useApp.getState();
   if (app.labs[m.id]?.status !== 'completed') void app.setLab(m.id, 'in_progress', l.title);
@@ -151,5 +155,28 @@ export function restartMission() {
   if (!m) return;
   const topo = startTopo(m);
   if (topo) topo.mission = true;
-  if (topo) useSim.getState().load(topo, { mission: { ...m, startedAt: m.kind === 'exam' ? m.startedAt : Date.now() } });
+  if (topo) useSim.getState().load(topo, { mission: { ...m, startedAt: m.kind === 'exam' || m.own?.test ? m.startedAt : Date.now() } });
+}
+
+/** the result of an own lab as it is now: for the file that the student sends to the teacher */
+export function resultOf(m: Mission, late = false): LabResult {
+  const own = m.own!;
+  const net = fileTopo(useSim.getState().topo);
+  delete net.pics;
+  const res = runChecks(net, own.checks);
+  for (const d of Object.values(net.devices)) d.runtime = { ...emptyRuntime(), leases: d.runtime.leases ?? [] };
+  return {
+    packetshalaResult: 1,
+    uid: own.uid ?? '',
+    title: own.title,
+    name: m.student?.name ?? '',
+    roll: m.student?.roll ?? '',
+    start: m.startedAt,
+    end: Date.now(),
+    hints: m.hintsUsed ?? 0,
+    ...(late ? { late } : {}),
+    ...scoreOf(own.checks, res),
+    checks: res.map((r, i) => ({ label: r.label, pass: r.pass, pts: points(own.checks[i]) })),
+    net,
+  };
 }

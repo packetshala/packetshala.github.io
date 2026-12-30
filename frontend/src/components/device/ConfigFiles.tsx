@@ -1,7 +1,7 @@
 // Config tab of a router, switch or firewall: configurations as .txt files, erase, factory reset.
 import { useRef, useState } from 'react';
 import { Download, RotateCcw, Upload } from 'lucide-react';
-import { getSession, useApp, useSim } from '../../lib/store';
+import { getSession, useApp, useLocked, useSim } from '../../lib/store';
 import { download } from '../../lib/api';
 import { runningConfig } from '../../engine/cli/runconfig';
 import { factoryReset, loadStartup, mergeConfig, startupText } from '../../engine/configfile';
@@ -13,7 +13,7 @@ export function ConfigFiles({ dev }: { dev: Device }) {
   const touch = useSim((s) => s.touch);
   const snapshot = useSim((s) => s.snapshot);
   const toast = useApp((s) => s.toast);
-  const locked = useSim((s) => s.mission?.kind === 'exam');
+  const locked = useLocked('physical');
   const file = useRef<HTMLInputElement>(null);
   const how = useRef<'running' | 'startup'>('running');
   const [errs, setErrs] = useState<string[]>([]);

@@ -14,6 +14,7 @@ import { fromTemplate, useTemplates } from './templates';
 import { tidyClusters } from '../engine/clusters';
 import { ownPart, withRemote } from '../engine/multi';
 import type { OwnLab } from '../engine/ownlab';
+import { LOCKS, type LabResult, type Lock } from '../engine/teacher';
 import { createDevice, emptyTopology, findIface, isIosDevice, newId, mkIface } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
 import { announce, watch } from '../engine/events';
@@ -167,7 +168,20 @@ export interface Mission {
   hintsUsed?: number;
   /** own labs carry their content along, so they survive a restart (and a deleted lab) */
   own?: OwnLab;
+  student?: { name: string; roll: string };
+  /** the work has been submitted (test) */
+  done?: LabResult;
   slot?: 'start' | 'finish';
+}
+
+/** has the teacher (or the exam) closed this? */
+export const isLocked = (m: Mission | null | undefined, k: Lock): boolean => (m?.kind === 'exam' ? k === 'devices' || k === 'physical' || k === 'ai' : m?.kind === 'own' && !!m.own?.locks?.includes(k));
+export const useLocked = (k: Lock) => useSim((s) => isLocked(s.mission, k));
+/** says so, too */
+function refuse(m: Mission | null, k: Lock): boolean {
+  if (m?.kind !== 'own' || !isLocked(m, k)) return false;
+  useApp.getState().toast(`Your teacher has switched this off: ${LOCKS[k].toLowerCase()}.`, 'info');
+  return true;
 }
 
 interface SimState {
@@ -480,6 +494,7 @@ export const useSim = create<SimState>((set, get) => ({
   select: (id) => set({ selected: id, selectedLink: null }),
   selectLink: (id) => set({ selectedLink: id, selected: null }),
   addDevice: (type, x, y, tpl) => {
+    if (refuse(get().mission, 'devices')) return '';
     get().snapshot();
     const t = get().topo;
     const own = tpl ? useTemplates.getState().list.find((k) => k.id === tpl) : undefined;
@@ -493,7 +508,7 @@ export const useSim = create<SimState>((set, get) => ({
     return d.id;
   },
   removeDevice: (id) => {
-    if (get().topo.devices[id]?.remote) return;
+    if (get().topo.devices[id]?.remote || refuse(get().mission, 'devices')) return;
     get().snapshot();
     const t = get().topo;
     delete t.devices[id];
@@ -508,7 +523,7 @@ export const useSim = create<SimState>((set, get) => ({
   duplicateDevice: (id) => {
     const t = get().topo;
     const src = t.devices[id];
-    if (!src || src.remote) return;
+    if (!src || src.remote || refuse(get().mission, 'devices')) return;
     get().snapshot();
     const copy = JSON.parse(JSON.stringify(src));
     const fresh = createDevice(t, src.type, { x: src.x + 60, y: src.y + 60 });
@@ -529,6 +544,7 @@ export const useSim = create<SimState>((set, get) => ({
   },
   connect: (a, ai, b, bi, cable) => {
     const t = get().topo;
+    if (isLocked(get().mission, 'cables')) return 'Your teacher has switched this off: add or remove cables.';
     const err = validateConnection(t, a, ai, b, bi, cable);
     if (err) return err;
     get().snapshot();
@@ -538,7 +554,7 @@ export const useSim = create<SimState>((set, get) => ({
     return null;
   },
   removeLink: (id) => {
-    if (id.startsWith('r:')) return; // a cable of the other user
+    if (id.startsWith('r:') || refuse(get().mission, 'cables')) return; // r: = a cable of the other user
     const t = get().topo;
     if (t.links.some((l) => l.id === id)) get().snapshot();
     t.links = t.links.filter((l) => l.id !== id);
@@ -578,7 +594,7 @@ export const useSim = create<SimState>((set, get) => ({
   },
   pasteDevices: (at) => {
     const clip = get().clipboard;
-    if (!clip) return [];
+    if (!clip || refuse(get().mission, 'devices')) return [];
     const { devices, links } = JSON.parse(clip) as { devices: Device[]; links: Link[] };
     if (!devices.length) return [];
     get().snapshot();
@@ -632,6 +648,7 @@ export const useSim = create<SimState>((set, get) => ({
     const nts = new Set(noteIds);
     const hits = dev.size + t.links.filter((l) => lnk.has(l.id)).length + (t.notes || []).filter((n) => nts.has(n.id)).length;
     if (!hits && !(t.shapes || []).some((x) => nts.has(x.id))) return;
+    if ((dev.size && refuse(get().mission, 'devices')) || (t.links.some((l) => lnk.has(l.id)) && refuse(get().mission, 'cables'))) return;
     get().snapshot();
     for (const i of dev) {
       delete t.devices[i];
@@ -680,6 +697,7 @@ export const useSim = create<SimState>((set, get) => ({
     return null;
   },
   setSim: (s, play = false) => {
+    if (isLocked(get().mission, 'flow')) return;
     const { simulation, simNo, flowOpen, flowAuto, topo, capture } = get();
     // in the simulation every packet joins the list of the whole network
     if (simulation && s) {
@@ -699,6 +717,7 @@ export const useSim = create<SimState>((set, get) => ({
     set({ flowTab: t, lastTest: keep, sim: show, simStep: t === 'net' ? Math.max(0, capture.steps.length - 1) : 0, simNo: simNo + 1, flowPlaying: false });
   },
   setSimulation: (on) => {
+    if (on && refuse(get().mission, 'flow')) return;
     set({ simulation: on, flowPlaying: false });
     if (on) {
       set({ flowOpen: true });
@@ -787,7 +806,10 @@ export const useSim = create<SimState>((set, get) => ({
     autosave(get());
   },
   // one tool at a time: placing a device or a cable ends "click two devices"
-  set: (p) => set(p.placing || p.pendingConnect ? { pduPick: null, ...p } : p),
+  set: (p) => {
+    if ((p.pduPick || p.flowOpen) && refuse(get().mission, 'flow')) return;
+    set(p.placing || p.pendingConnect ? { pduPick: null, ...p } : p);
+  },
 }));
 
 // ---------------------------------------------------------------------------
