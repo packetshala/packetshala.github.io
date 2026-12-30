@@ -449,3 +449,40 @@ E Crypto map Internet wale interface par nahi.
 E Group password aur user password mix ho gaye.
 E "acl 120" ke bina laptop ka sab kuch office jaata hai, aur wahan se Internet ka raasta chahiye.
 E Group mein address pool nahi: client ko address nahi milta.
+## lab-78
+O Teen routers par same lines chahiye: NTP server aur banner. Teen baar mat likho: PC par ek Python program banao jo SSH se har router par login kare.
+1 Pehle ek login haath se test karo. ADMIN, Command Prompt: {1}, password cisco, phir {2}.
+2 ADMIN > **Tools** > **Python**. Example "netmiko: show commands of several routers" chuno, list mein teeno address daalo, aur **Run** dabao.
+3 Naya program: ek list mein address, aur ek list mein lines {1} aur {2}.
+4 {1} loop mein: {2}, phir {3}, phir {4}.
+5 Run karo. Output padho: har line par uske router ka prompt dikhta hai.
+6 R2 par dekho: {1} mein dono lines hain. Program dobara chalao: kuch kharab nahi hota. Isliye program haath se likhne se behtar hai.
+E NetmikoTimeoutException: address galat hai, ya router par SSH on nahi.
+E NetmikoAuthenticationException: user name ya password galat hai.
+E IndentationError: loop ke andar ki lines se pehle chaar space chahiye.
+E Program router badalta hai par save nahi karta: restart ke baad sab gaya.
+## lab-79
+O Company ko poore network ke liye ek page chahiye. Controller CDP aur SSH se dono routers aur switch khud dhoondhe, sab par ek saath config lagao, aur REST API se list padho.
+1 R1 SSH ke liye taiyaar hai, R2 aur SW1 nahi. Dono par: {1}, {2} (1024), {3}, phir {4} mein {5} aur {6}.
+2 ADMIN, Web Browser: {1} kholo. Login admin / Cisco123.
+3 **Discovery**: CLI login admin / cisco jodo. Phir 192.168.1.1 se CDP type ki discovery shuru karo. R1, R2 aur SW1 milne chahiye.
+4 **Dashboard**, **Hosts** aur **Topology**: apne naksha se milao.
+5 **Provision**: sab devices chuno aur {1} bhejo.
+6 **Path Trace** 192.168.1.10 se 10.0.0.2 tak: packet kaunse ports se jaata hai?
+7 ADMIN > **Tools** > **REST client**: {1}, phir {2}. Ticket header {3} mein jaata hai.
+E Controller par default gateway nahi: woh R2 tak kabhi nahi pahunchta.
+E Jis switch ke Vlan1 interface par IP nahi, use sambhala nahi ja sakta.
+E HTTP 401: header X-Auth-Token nahi hai, ya ticket ek ghante se purana hai.
+E "transport input telnet": controller SSH use karta hai, isliye login fail hota hai.
+## lab-80
+O Chhota ghar smart banta hai: dhuan ho to siren baje aur khidki khule. Shaam ko lamp khud jale. Cheezein home gateway se jodo aur rules likho.
+1 SIREN aur LAMP mein Wi-Fi ka naam galat hai. Dono kholo, **Config**, network **HomeGateway** chuno aur **Connect** dabao. **Control** mein "Registered" likha aana chahiye.
+2 PHONE, **IoT Monitor**: server {1}, user admin, password admin. Paanch cheezein dikhengi. Lamp jalao.
+3 **Rules**, **New rule**: agar SMOKE Smoke > 15, to SIREN On = yes aur WINDOW Open = yes.
+4 Doosra rule wapas karta hai: agar SMOKE Smoke < 5, to SIREN On = no aur WINDOW Open = no.
+5 Teesra rule: agar LIGHT Light < 20, to LAMP Light = On.
+6 Test karo: canvas ke upar temperature wala button kamra kholta hai. Smoke ko 60 karo, phir Daylight ko 5.
+E Cheez registered nahi: Wi-Fi galat hai, ya DHCP se address nahi mila.
+E Sirf "on" ka ek rule: siren ko phir koi band nahi karta.
+E Condition mein "=" 15 hai: value 15 ke upar se nikal jaati hai aur rule kabhi nahi chalta.
+E Sab cheezein office network mein: smart cheezon ka apna VLAN ya Wi-Fi hona chahiye, kyunki kai cheezein aasani se hack hoti hain.

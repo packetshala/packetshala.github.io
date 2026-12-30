@@ -7,6 +7,7 @@ import { boardTick, readPins, sleepBoard, writePin } from '../board';
 import { runPython } from '../../py/run';
 import { pySsh } from '../pyssh';
 import { webRequest } from '../webapi';
+import { discover } from '../controller';
 import { Session } from '../cli/session';
 import { EXAMPLES } from '../../data/pyexamples';
 import type { DeviceType, Topology } from '../types';
@@ -161,10 +162,15 @@ describe('every example program runs', () => {
     add(t, 'switch', 'SW');
     add(t, 'pc', 'PC');
     add(t, 'server', 'S');
-    for (const x of ['R1', 'PC', 'S']) wire(t, 'SW', x);
+    const c = add(t, 'controller', 'C');
+    for (const x of ['R1', 'PC', 'S', 'C']) wire(t, 'SW', x);
+    Object.assign(c.interfaces[0], { ip: '192.168.1.50', mask: '255.255.255.0' });
+    c.ctl!.creds.push({ id: 1, user: 'admin', pw: 'cisco' });
     Object.assign(t.devices.PC.interfaces[0], { ip: '192.168.1.5', mask: '255.255.255.0' });
     Object.assign(t.devices.S.interfaces[0], { ip: '192.168.1.10', mask: '255.255.255.0' });
     cli(t, 'R1', ['configure terminal', 'hostname R1', 'interface g0/0', 'ip address 192.168.1.1 255.255.255.0', 'no shutdown', 'exit', 'ip domain-name lab.local', 'crypto key generate rsa', '1024', 'username admin privilege 15 secret cisco', 'ip ssh version 2', 'line vty 0 4', 'login local', 'transport input ssh', 'end']);
+    cli(t, 'SW', ['configure terminal', 'hostname SW', 'interface vlan 1', 'ip address 192.168.1.3 255.255.255.0', 'no shutdown', 'exit', 'ip domain-name lab.local', 'crypto key generate rsa', '1024', 'username admin privilege 15 secret cisco', 'line vty 0 4', 'login local', 'transport input ssh', 'end']);
+    discover(t, c, { name: 'x', type: 'CDP', from: '192.168.1.1', cred: 1 });
     return t;
   };
   const want: Record<string, RegExp> = {
@@ -172,6 +178,7 @@ describe('every example program runs', () => {
     'config_backup.py': /R1\(config\)#interface loopback 10[\s\S]*\[OK\][\s\S]*Loopback10 +10\.10\.10\.10/,
     'interfaces.py': /"name": "GigabitEthernet0\/0",\s+"ip": "192\.168\.1\.1",\s+"up": true[\s\S]*down: \['GigabitEthernet0\/1'/,
     'web_check.py': /192\.168\.1\.10 200 OK \d+ characters\nhttp:\/\/192\.168\.1\.99 no connection:/,
+    'controller.py': /R1 192\.168\.1\.1 Reachable\nSW 192\.168\.1\.3 Reachable\n[\s\S]*PC0 192\.168\.1\.5 on SW FastEthernet[\s\S]*health: \d+ %/,
     'thermostat.py': /^$/,
     'alarm.py': /FIRE! \d+ % smoke/,
     'blink.py': /^$/,

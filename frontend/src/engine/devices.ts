@@ -51,6 +51,7 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
   { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
   { type: 'wlc', label: 'Wireless LAN Controller', model: 'Cisco 3504 WLC', prefix: 'WLC', ios: false, description: 'Manages lightweight access points: networks, security, VLANs and channels in one place. Settings page in the web browser of a PC.' },
+  { type: 'controller', label: 'Network Controller', model: 'Network controller', prefix: 'Controller', ios: false, description: 'SDN controller: finds routers and switches with SSH, shows them on one page, traces paths, configures them, and has a REST API. Open its address in the web browser of a PC.' },
   { type: 'cloud', label: 'Cloud (WAN)', model: 'Carrier Ethernet Cloud', prefix: 'Cloud', ios: false, description: 'Network of a provider: Ethernet lines, Frame Relay, DSL, cable TV and phone lines.' },
   { type: 'dslmodem', label: 'DSL Modem', model: 'DSL modem', prefix: 'DSL', ios: false, description: 'Phone line to the provider (WAN cloud) on one side, Ethernet on the other side.' },
   { type: 'cablemodem', label: 'Cable Modem', model: 'Cable modem', prefix: 'CableModem', ios: false, description: 'TV cable (coaxial) to the provider (WAN cloud) on one side, Ethernet on the other side.' },
@@ -89,7 +90,7 @@ export function hasMail(t: DeviceType) {
   return t === 'pc' || t === 'laptop' || isMobile(t);
 }
 export function isHostType(t: DeviceType) {
-  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || t === 'homevoip' || t === 'thing' || t === 'sbc' || isMobile(t);
+  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || t === 'homevoip' || t === 'thing' || t === 'sbc' || t === 'controller' || isMobile(t);
 }
 /** boxes that pass every frame on without an address of their own: they only make the cable longer */
 export const passes = (t: DeviceType): boolean => t === 'hub' || t === 'repeater' || t === 'bridge' || t === 'sniffer' || t === 'splitter';
@@ -233,6 +234,9 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
     case 'homevoip':
       list.push(mkIface(topo, 'Ethernet0', 'eth', 100000), mkIface(topo, 'Phone0', 'modem', 8000));
       break;
+    case 'controller':
+      list.push(mkIface(topo, 'GigabitEthernet0', 'eth', 1000000));
+      break;
     case 'thing':
       list.push(mkIface(topo, 'Wireless0', 'wireless', 54000), mkIface(topo, 'FastEthernet0', 'eth', 100000), mkIface(topo, 'D0', 'pin', 0));
       break;
@@ -339,6 +343,7 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
     if (k.part) (d.interfaces = d.interfaces.filter((i) => i.kind === 'pin')), delete d.host;
     else (d.host!.dhcp = true), (d.wifi = { ssid: 'HomeGateway' }), (d.iotReg = { to: 'gateway' });
   }
+  if (type === 'controller') d.ctl = { admin: { user: 'admin', pw: 'Cisco123' }, creds: [], discoveries: [], devices: [], flows: [], next: 1 };
   if (type === 'mcu' || type === 'sbc') {
     d.board = {};
     d.flash = [{ name: 'main.py', content: BOARD_START }];

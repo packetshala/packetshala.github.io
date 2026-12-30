@@ -22,6 +22,7 @@ const C = {
   celltower: '#c2566f',
   internet: '#3e6fb0',
   hub: '#b0752a',
+  controller: '#1c7f86',
   homegateway: '#8e5bd0',
   thing: '#8e5bd0',
   mcu: '#1f7a8c',
@@ -75,6 +76,18 @@ export function DeviceIcon({ type, size = 44, pic, thing, on }: { type: DeviceTy
           <path d="M5 24L24 8l19 16h-5v15H10V24z" fill={c} />
           <path d="M17 27a10 10 0 0 1 14 0M20 31a5.500 5.500 0 0 1 8 0" stroke={W} strokeWidth="2.200" fill="none" strokeLinecap="round" />
           <circle cx="24" cy="34.500" r="1.800" fill={W} />
+        </svg>
+      );
+    case 'controller':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="13" y="5" width="22" height="20" rx="3" fill={c} />
+          <path d="M18 11h12M18 16h12" stroke={W} strokeWidth="2" strokeLinecap="round" />
+          <circle cx="19" cy="21" r="1.400" fill="#7dffa0" />
+          <path d="M24 25v7M24 32H9v5M24 32h15v5M24 32v5" stroke={c} strokeWidth="2.200" fill="none" />
+          <circle cx="9" cy="40" r="3.500" fill={c} />
+          <circle cx="24" cy="40" r="3.500" fill={c} />
+          <circle cx="39" cy="40" r="3.500" fill={c} />
         </svg>
       );
     case 'mcu':

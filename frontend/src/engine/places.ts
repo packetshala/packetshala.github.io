@@ -23,7 +23,7 @@ export function chain(t: Topology, id?: string): Place[] {
   return out;
 }
 
-const RACKED: DeviceType[] = ['router', 'switch', 'l3switch', 'firewall', 'wlc', 'server', 'hub', 'bridge', 'repeater'];
+const RACKED: DeviceType[] = ['router', 'switch', 'l3switch', 'firewall', 'wlc', 'controller', 'server', 'hub', 'bridge', 'repeater'];
 const OUTSIDE: DeviceType[] = ['cloud', 'internet'];
 export const outside = (d: Device): boolean => OUTSIDE.includes(d.type) || !!d.tower;
 /** height of a device in a rack */

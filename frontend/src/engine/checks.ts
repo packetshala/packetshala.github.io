@@ -17,6 +17,9 @@ import { runningConfig } from './cli/runconfig';
 import { Session } from './cli/session';
 import { cloneTopology } from './scenario';
 import { isModified } from './cli/ios';
+import { inventory } from './controller';
+import { envOf, measureThings, rulesTick, type EnvKey } from './things';
+import type { ThingVal } from './types';
 
 export type Check =
   | { kind: 'ping'; from: string; to: string; expect?: boolean; label?: string }
@@ -58,6 +61,10 @@ export type Check =
   | { kind: 'arp'; device: string; ip: string; label?: string }
   /** the output of a command (router: privileged mode; PC: command prompt) contains a text */
   | { kind: 'cmd'; device: string; run: string; regex: string; not?: boolean; label?: string }
+  /** a network controller knows this device and reaches it */
+  | { kind: 'managed'; device: string; known: string; label?: string }
+  /** with this value in the room, the rules of the smart home give a thing this state */
+  | { kind: 'rule'; when: Partial<Record<EnvKey, number>>; device: string; prop: string; val: ThingVal; label?: string }
   /** this password opens the privileged mode */
   | { kind: 'enable'; device: string; password: string; label?: string };
 
@@ -142,6 +149,10 @@ export function checkLabel(t: Topology, c: Check): string {
       return `${devName(t, c.device)} ARP table contains ${c.ip}`;
     case 'cmd':
       return `${devName(t, c.device)}: "${c.run}" ${c.not ? 'does not show' : 'shows'} ${c.regex}`;
+    case 'managed':
+      return `${devName(t, c.device)} manages ${devName(t, c.known)}`;
+    case 'rule':
+      return `${Object.entries(c.when).map(([k, v]) => `${k} ${v}`).join(', ')}: ${devName(t, c.device)} ${c.prop} = ${c.val}`;
     case 'enable':
       return `${devName(t, c.device)}: the password "${c.password}" opens the privileged mode`;
   }
@@ -344,6 +355,19 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
       s.quiet = true;
       const hit = new RegExp(c.regex, 'im').test(s.input(c.run).text);
       return { pass: c.not ? !hit : hit, detail: `look at "${c.run}"` };
+    }
+    case 'managed': {
+      const i = inventory(t, need(c.device)).find((x) => x.d.id === c.known);
+      return { pass: !!i?.up, detail: i ? i.why : 'the controller does not know this device (Discovery)' };
+    }
+    case 'rule': {
+      const x = cloneTopology(t);
+      need(c.device);
+      x.env = { ...envOf(x), ...c.when };
+      measureThings(x);
+      rulesTick(x);
+      const v = x.devices[c.device].thing?.v[c.prop];
+      return { pass: v === c.val, detail: `it is ${v}; look at the rules and at "Registered"` };
     }
     case 'enable': {
       const s = new Session(t, need(c.device).id);

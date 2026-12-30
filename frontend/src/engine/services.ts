@@ -1,5 +1,6 @@
 // Application-layer services: DNS, HTTP, TFTP, NTP and Syslog (DHCP: dhcp.ts).
 // All use the packet simulator for reachability.
+import { hooks } from './hooks';
 import { name, record } from './talk';
 import type { Device, DnsType, SimMsg, SimStep, Topology } from './types';
 import { isIp } from './ip';
@@ -192,6 +193,7 @@ export interface HttpResult {
   auth?: boolean; // the page asks for a login
   missing?: boolean; // 404
   page?: string; // file on the server
+  server?: string; // the controller that has answered (for its REST API)
   router?: string; // settings page of this home router or controller
 }
 
@@ -259,6 +261,11 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
     const h = (r.device.publicHosts || []).find((x) => x.ip === dns.ip);
     return { ok: true, body: `<h1>${h?.name ?? dns.ip}</h1><p>Simulated public website on the Internet. If you can see this page, your DNS, routing and NAT are working.</p>`, steps, ip: dns.ip };
   }
+  if (r.device.ctl && /^\/(api|dna)\//.test(page)) {
+    const a = hooks.api!(topo, r.device, { method: 'GET', path: page });
+    return { ok: true, server: r.device.id, body: `<p>${a.status} ${a.reason}</p><pre>${a.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`, steps, ip: dns.ip };
+  }
+  if (r.device.ctl) return { ok: true, server: r.device.id, router: r.device.id, body: `<h2>${r.device.name}</h2><p>Network controller. Open it in the Web Browser tab of a PC.</p>`, steps, ip: dns.ip };
   if (r.device.wrouter || r.device.wlc) return { ok: true, body: `<h2>${r.device.name}</h2><p>Settings page of the ${r.device.wlc ? 'wireless controller' : 'home router'}. Open it in the Web Browser tab of a PC.</p>`, router: r.device.id, steps, ip: dns.ip };
   if (r.device.ios && !r.device.services) return { ok: true, ...devicePage(r.device, login, page), steps, ip: dns.ip };
   return { ok: true, ...sitePage(r.device, page), steps, ip: dns.ip };

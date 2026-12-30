@@ -427,7 +427,7 @@ function Resizer({ width, setWidth }: { width: number; setWidth: (n: number) => 
 const HOME = THINGS.filter((k) => !k.part);
 const PARTS = THINGS.filter((k) => k.part);
 const GROUPS: { title: string; types: DeviceType[]; things?: ThingKind[] }[] = [
-  { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall', 'bridge', 'repeater', 'sniffer'] },
+  { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall', 'controller', 'bridge', 'repeater', 'sniffer'] },
   { title: 'Wireless', types: ['wrouter', 'ap', 'wlc'] },
   { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipphone', 'smartphone', 'tablet', 'ipcam', 'tv', 'analogphone', 'homevoip'] },
   { title: 'WAN', types: ['cloud', 'internet', 'dslmodem', 'cablemodem', 'splitter', 'celltower'] },

@@ -17,6 +17,7 @@ import { Terminal } from '../Terminal';
 import { DeviceIcon, iconOf } from '../DeviceIcon';
 import { IotMonitor, ThingTab } from './ThingTab';
 import { PythonTab } from './PythonTab';
+import { ControllerPage } from './ControllerPage';
 import { Badge, Button, Callout, Field, Input, Select, Tabs, cx } from '../ui';
 import { IosGui } from './IosGui';
 import { HostConfig } from './HostConfig';
@@ -33,7 +34,7 @@ import { WlcPage } from './WlcPage';
 import { CloudConfig } from './WanTabs';
 import { Session } from '../../engine/cli/session';
 
-type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'sniffer' | 'tv' | 'thing' | 'python' | 'iot' | 'info';
+type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'sniffer' | 'tv' | 'thing' | 'python' | 'iot' | 'controller' | 'info';
 
 export function tabsFor(d: Device): { id: Tab; label: string }[] {
   const t: { id: Tab; label: string }[] = [];
@@ -41,6 +42,7 @@ export function tabsFor(d: Device): { id: Tab; label: string }[] {
   const unix = d.host?.os === 'linux' || d.host?.os === 'macos';
   const phone = d.type === 'ipphone' || d.type === 'homevoip';
   if (d.thing) return [{ id: 'thing', label: 'Control' }, ...(d.host ? [{ id: 'config' as const, label: 'Config' }] : []), { id: 'physical', label: 'Physical' }, { id: 'info', label: 'Info' }];
+  if (d.ctl) return [{ id: 'controller', label: 'Controller' }, { id: 'config', label: 'Config' }, { id: 'desktop', label: 'Shell' }, { id: 'physical', label: 'Physical' }, { id: 'info', label: 'Info' }];
   if (d.board) t.push({ id: 'python', label: 'Program' });
   if (d.type === 'sniffer') t.push({ id: 'sniffer', label: 'Sniffer' });
   if (d.type === 'tv') t.push({ id: 'tv', label: 'Screen' });
@@ -124,6 +126,7 @@ export function DevicePanel({
         {tab === 'tools' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ToolsTab key={dev.id} dev={dev} />)}
         {tab === 'thing' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ThingTab key={dev.id} dev={dev} />)}
         {tab === 'python' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <PythonTab key={dev.id} dev={dev} />)}
+        {tab === 'controller' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ControllerPage key={dev.id} dev={dev} />)}
         {tab === 'iot' && <IotMonitor key={dev.id} dev={dev} />}
         {tab === 'sniffer' && <SnifferTab dev={dev} />}
         {tab === 'tv' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <TvTab dev={dev} />)}
@@ -275,8 +278,8 @@ function AuthLogin({ host, again, onLogin }: { host: string; again: boolean; onL
 function PageLogin({ dev, onOk }: { dev: Device; onOk: () => void }) {
   const [f, setF] = useState({ user: '', pw: '' });
   const [bad, setBad] = useState(false);
-  const want = dev.wlc ? dev.wlc.admin : { user: 'admin', pw: dev.wrouter?.adminPw ?? 'admin' };
-  const first = want.pw === (dev.wlc ? 'Cisco123' : 'admin');
+  const want = dev.wlc ? dev.wlc.admin : dev.ctl ? dev.ctl.admin : { user: 'admin', pw: dev.wrouter?.adminPw ?? 'admin' };
+  const first = want.pw === (dev.wlc || dev.ctl ? 'Cisco123' : 'admin');
   return (
     <form
       className="mx-auto mt-8 w-72 space-y-3 rounded-md border border-line bg-panel p-4 text-sm text-fg"
@@ -346,7 +349,7 @@ function Browser({ dev }: { dev: Device }) {
               {page.name} <span className="text-xs font-normal text-muted">{page.model}</span>
             </h2>
             {/* the page itself comes over the network: a wrong setting can cut the PC off */}
-            {page.wlc ? <WlcPage key={page.id} dev={page} onSaved={check} /> : <RouterPage key={page.id} dev={page} onSaved={check} />}
+            {page.ctl ? <ControllerPage key={page.id} dev={page} onSaved={check} /> : page.wlc ? <WlcPage key={page.id} dev={page} onSaved={check} /> : <RouterPage key={page.id} dev={page} onSaved={check} />}
           </div>
         )}
         {res?.ok && res.auth && <AuthLogin key={url} host={hostOf(url)} again={creds?.host === hostOf(url)} onLogin={(user, pw) => { const c = { host: hostOf(url), user, pw }; setCreds(c); go(url, c); }} />}

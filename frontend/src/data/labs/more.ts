@@ -1,4 +1,4 @@
-// Labs 64 to 77: security of the switch, management, WAN and remote access.
+// Labs 64 to 80: security of the switch, management, WAN, remote access, automation.
 import type { Lab } from '../types';
 import { at, renew } from './helpers';
 import { Session } from '../../engine/cli/session';
@@ -6,6 +6,8 @@ import { saveStartup } from '../../engine/cli/ios';
 import { cloudOf } from '../../engine/wan';
 import { dot1xTick } from '../../engine/security';
 import { getState } from '../../engine/compute';
+import { discover } from '../../engine/controller';
+import { bootThings } from '../../engine/things';
 import { vpnConnect } from '../../engine/vpnclient';
 import type { Topology } from '../../engine/types';
 
@@ -19,6 +21,8 @@ function type(t: Topology, id: string, lines: string[]) {
   for (const l of lines) s.input(l);
   t.rev++;
 }
+/** ready for SSH: admin / cisco */
+const SSH = 'ip domain-name office.local\ncrypto key generate rsa\nusername admin privilege 15 secret cisco\nline vty 0 4\n login local\n transport input ssh\nexit';
 const lan = (g: string, ip: string) => `interface ${g}\n ip address ${ip} ${M24}\n no shutdown`;
 
 export const moreLabs: Lab[] = [
@@ -716,6 +720,165 @@ Reply from 10.1.0.5: bytes=32 time<1ms TTL=127`,
       { kind: 'ping', from: 'LAP', to: '10.1.0.5', label: 'The laptop reaches the file server' },
       { kind: 'ping', from: 'LAP', to: '8.8.8.8', label: 'The Internet still works from home' },
       { kind: 'cmd', device: 'HQ', run: 'show running-config', regex: '^ acl 120', label: 'Split tunnel: only the office goes through the VPN' },
+    ],
+  },
+  {
+    id: 'lab-78',
+    num: 78,
+    title: 'Configure routers with Python and netmiko',
+    level: 'Intermediate',
+    topic: 'm6-python',
+    objective: 'Three routers need the same lines: an NTP server and a banner. Do not type them three times: write one Python program on the PC that logs in to every router with SSH.',
+    devices: ['3 x Router (SSH is ready: admin / cisco)', '1 x Switch', '1 x PC (ADMIN)'],
+    diagram: `[R1] .1 --\\
+[R2] .2 ----[SW1]---- ADMIN .10
+[R3] .3 --/        192.168.1.0/24`,
+    ipTable: [
+      { device: 'R1', iface: 'G0/0', ip: '192.168.1.1', mask: M24 },
+      { device: 'R2', iface: 'G0/0', ip: '192.168.1.2', mask: M24 },
+      { device: 'R3', iface: 'G0/0', ip: '192.168.1.3', mask: M24 },
+      { device: 'ADMIN', iface: 'Fa0', ip: '192.168.1.10', mask: M24 },
+    ],
+    steps: [
+      'Test one login by hand first. ADMIN, Command Prompt: `ssh -l admin 192.168.1.1`, password cisco, then `exit`.',
+      'ADMIN > **Tools** > **Python**. Choose the example "netmiko: show commands of several routers", put the three addresses into the list, and press **Run**.',
+      'New program: a list with the addresses, and a list with the lines `ntp server 192.168.1.10` and `banner motd #Only for the network team#`.',
+      'In a `for` loop: `ConnectHandler(...)`, then `send_config_set(lines)`, then `save_config()`.',
+      'Run it. Read the output: every line shows the prompt of its router.',
+      'Check on R2: `show running-config` has both lines. Run the program again: nothing gets worse. This is why one program is better than typing.',
+    ],
+    config: ['R1', 'R2', 'R3'].map((device) => ({ device, commands: 'ntp server 192.168.1.10\nbanner motd #Only for the network team#\ndo write memory' })),
+    verify: ['show running-config', 'show startup-config', 'show users'],
+    expected: `from netmiko import ConnectHandler
+
+lines = ["ntp server 192.168.1.10", "banner motd #Only for the network team#"]
+for ip in ["192.168.1.1", "192.168.1.2", "192.168.1.3"]:
+    with ConnectHandler(device_type="cisco_ios", host=ip, username="admin", password="cisco") as ssh:
+        print(ssh.send_config_set(lines))
+        ssh.save_config()`,
+    errors: ['NetmikoTimeoutException: wrong address, or SSH is not on at the router.', 'NetmikoAuthenticationException: wrong user name or password.', 'IndentationError: the lines inside a loop need four spaces.', 'The program changes the routers but does not save: after a restart everything is gone.'],
+    start: {
+      devices: [at('R1', 'router', 0.4, 0), at('R2', 'router', 0.4, 1), at('R3', 'router', 0.4, 2), at('SW1', 'switch', 2, 1), at('ADMIN', 'pc', 3.4, 1)],
+      links: [['R1', 'g0/0', 'SW1', 'f0/1'], ['R2', 'g0/0', 'SW1', 'f0/2'], ['R3', 'g0/0', 'SW1', 'f0/3'], ['ADMIN', 'fa0', 'SW1', 'f0/10']],
+      config: Object.fromEntries([1, 2, 3].map((n) => [`R${n}`, `hostname R${n}\n${lan('g0/0', `192.168.1.${n}`)}\nexit\n${SSH}`])),
+      hosts: { ADMIN: { ip: '192.168.1.10', mask: M24 } },
+    },
+    checks: ['R1', 'R2', 'R3'].flatMap((device) => [
+      { kind: 'config' as const, device, regex: '^ntp server 192\\.168\\.1\\.10', label: `${device} has the NTP server` },
+      { kind: 'config' as const, device, regex: '^banner motd .*[Nn]etwork team', label: `${device} has the banner` },
+      { kind: 'saved' as const, device },
+    ]),
+  },
+  {
+    id: 'lab-79',
+    num: 79,
+    title: 'Network controller: discovery, health and REST API',
+    level: 'Advanced',
+    topic: 'm6-controller',
+    objective: 'A company wants one page for the whole network. Let the controller find both routers and the switch with CDP and SSH, configure all of them at once, and read the inventory with the REST API.',
+    devices: ['2 x Router (R1, R2)', '1 x Switch (SW1)', '1 x Network Controller (NC)', '1 x PC (ADMIN)'],
+    diagram: `ADMIN .10 --\\
+NC .50 -----[SW1 .2]---- .1 [R1] ---10.0.0.0/30--- [R2]
+           192.168.1.0/24`,
+    ipTable: [
+      { device: 'R1', iface: 'G0/0', ip: '192.168.1.1', mask: M24 },
+      { device: 'R1', iface: 'G0/1', ip: '10.0.0.1', mask: M30 },
+      { device: 'R2', iface: 'G0/1', ip: '10.0.0.2', mask: M30 },
+      { device: 'SW1', iface: 'Vlan1', ip: '192.168.1.2', mask: M24 },
+      { device: 'NC', iface: 'Gi0', ip: '192.168.1.50', mask: M24, gw: '192.168.1.1' },
+    ],
+    steps: [
+      'R1 is ready for SSH, R2 and SW1 are not. On both: `ip domain-name office.local`, `crypto key generate rsa` (1024), `username admin privilege 15 secret cisco`, then `line vty 0 4` with `login local` and `transport input ssh`.',
+      'ADMIN, Web Browser: open `http://192.168.1.50`. Login admin / Cisco123.',
+      '**Discovery**: add the CLI login admin / cisco. Then start a discovery of the type CDP from 192.168.1.1. It must find R1, R2 and SW1.',
+      '**Dashboard**, **Hosts** and **Topology**: compare with your own drawing.',
+      '**Provision**: choose all devices and send `logging host 192.168.1.10`.',
+      '**Path Trace** from 192.168.1.10 to 10.0.0.2: which ports does the packet use?',
+      'ADMIN > **Tools** > **REST client**: `POST /api/v1/ticket`, then `GET /api/v1/network-device`. The ticket travels in the header `X-Auth-Token`.',
+    ],
+    config: ['R2', 'SW1', 'R1'].map((device) => ({ device, commands: `${device === 'R1' ? '' : `${SSH}\n`}logging host 192.168.1.10` })),
+    verify: ['show ip ssh', 'show cdp neighbors detail', 'show running-config'],
+    expected: `{
+    "response": [
+        {
+            "hostname": "R1",
+            "managementIpAddress": "192.168.1.1",
+            "reachabilityStatus": "Reachable", ...`,
+    errors: ['The controller has no default gateway: it never reaches R2.', 'A switch without an IP address on interface Vlan1 cannot be managed.', 'HTTP 401: the header X-Auth-Token is missing, or the ticket is older than one hour.', '"transport input telnet": the controller uses SSH, so the login fails.'],
+    start: {
+      devices: [at('ADMIN', 'pc', 0.4, 0.2), at('NC', 'controller', 0.4, 1.8), at('SW1', 'switch', 1.8, 1), at('R1', 'router', 3, 1), at('R2', 'router', 4.4, 1)],
+      links: [['ADMIN', 'fa0', 'SW1', 'f0/1'], ['NC', 'gi0', 'SW1', 'f0/2'], ['R1', 'g0/0', 'SW1', 'g0/1'], ['R1', 'g0/1', 'R2', 'g0/1', 'copper-cross']],
+      config: {
+        R1: `hostname R1\n${lan('g0/0', '192.168.1.1')}\ninterface g0/1\n ip address 10.0.0.1 ${M30}\n no shutdown\nexit\n${SSH}`,
+        R2: `hostname R2\ninterface g0/1\n ip address 10.0.0.2 ${M30}\n no shutdown\nexit\nip route 192.168.1.0 ${M24} 10.0.0.1`,
+        SW1: `hostname SW1\ninterface vlan 1\n ip address 192.168.1.2 ${M24}\n no shutdown\nexit\nip default-gateway 192.168.1.1`,
+      },
+      hosts: { ADMIN: { ip: '192.168.1.10', mask: M24, gw: '192.168.1.1' }, NC: { ip: '192.168.1.50', mask: M24, gw: '192.168.1.1' } },
+    },
+    solveHosts: (t) => {
+      const c = t.devices.NC;
+      c.ctl!.creds.push({ id: c.ctl!.next++, user: 'admin', pw: 'cisco' });
+      discover(t, c, { name: 'Office', type: 'CDP', from: '192.168.1.1', cred: c.ctl!.creds[0].id });
+    },
+    checks: [
+      { kind: 'managed', device: 'NC', known: 'R1' },
+      { kind: 'managed', device: 'NC', known: 'R2' },
+      { kind: 'managed', device: 'NC', known: 'SW1' },
+      { kind: 'config', device: 'R2', regex: '^logging (host )?192\\.168\\.1\\.10', label: 'R2 sends its log to ADMIN' },
+      { kind: 'config', device: 'SW1', regex: '^logging (host )?192\\.168\\.1\\.10', label: 'SW1 sends its log to ADMIN' },
+      { kind: 'ping', from: 'NC', to: '10.0.0.2' },
+    ],
+  },
+  {
+    id: 'lab-80',
+    num: 80,
+    title: 'Smart home: things, gateway and rules',
+    level: 'Beginner',
+    topic: 'm6-automation',
+    objective: 'A small home gets smart: smoke must switch on the siren and open the window. In the evening the lamp goes on by itself. Connect the things to the home gateway and write the rules.',
+    devices: ['1 x Home Gateway', '1 x Smartphone (PHONE)', 'Smoke detector, siren, window, light sensor, lamp'],
+    diagram: `PHONE  ))        (( SMOKE, SIREN, WINDOW
+        [Home Gateway]
+          192.168.25.1   (( LIGHT, LAMP`,
+    ipTable: [{ device: 'GW', iface: 'LAN', ip: '192.168.25.1', mask: M24, note: 'DHCP for all, Wi-Fi HomeGateway' }],
+    steps: [
+      'SIREN and LAMP use the wrong Wi-Fi name. Open each of them, **Config**, choose the network **HomeGateway** and press **Connect**. In **Control** it must say "Registered".',
+      'PHONE, **IoT Monitor**: server `192.168.25.1`, user admin, password admin. You see five things. Switch the lamp.',
+      '**Rules**, **New rule**: if SMOKE Smoke > 15, then SIREN On = yes and WINDOW Open = yes.',
+      'A second rule switches back: if SMOKE Smoke < 5, then SIREN On = no and WINDOW Open = no.',
+      'Third rule: if LIGHT Light < 20, then LAMP Light = On.',
+      'Test it: the button with the temperature above the canvas opens the room. Pull Smoke to 60, then Daylight to 5.',
+    ],
+    config: [],
+    verify: ['IoT Monitor (PHONE)', 'Room button above the canvas'],
+    expected: `Rule 1   active
+if SMOKE level > 15 then SIREN on = true, WINDOW on = true`,
+    errors: ['The thing is not registered: wrong Wi-Fi, or no address from DHCP.', 'Only one rule for "on": nothing ever switches the siren off again.', 'The condition says "=" 15: the value jumps over 15 and the rule never fires.', 'All things in the office network: smart things belong into a VLAN or Wi-Fi of their own, because many of them are easy to attack.'],
+    start: {
+      devices: [at('GW', 'homegateway', 2, 0.8), { ...at('PHONE', 'smartphone', 0.6, 0.2) }, ...(['SMOKE:smoke', 'SIREN:siren', 'WINDOW:window', 'LIGHT:lightsensor', 'LAMP:lamp'].map((x, i) => ({ ...at(x.split(':')[0], 'thing', 0.4 + i * 0.85, 2.2), model: `T-${x.split(':')[1]}` })))],
+      links: [],
+      hosts: { PHONE: { dhcp: true, ssid: 'HomeGateway' }, SIREN: { ssid: 'NeighbourWiFi' }, LAMP: { ssid: 'NeighbourWiFi' } },
+      prep: (t) => {
+        bootThings(t);
+        renew(t, 'PHONE');
+      },
+    },
+    solveHosts: (t) => {
+      for (const x of ['SIREN', 'LAMP']) t.devices[x].wifi = { ssid: 'HomeGateway' };
+      t.rev++;
+      bootThings(t);
+      const rule = (id: string, dev: string, prop: string, op: string, val: number, then: [string, string, string | boolean][]) => t.devices.GW.iot!.rules.push({ id, name: id, on: true, if: [{ dev, prop, op, val }], then: then.map(([d, p, v]) => ({ dev: d, prop: p, val: v })) });
+      rule('fire', 'SMOKE', 'level', '>', 15, [['SIREN', 'on', true], ['WINDOW', 'on', true]]);
+      rule('calm', 'SMOKE', 'level', '<', 5, [['SIREN', 'on', false], ['WINDOW', 'on', false]]);
+      rule('evening', 'LIGHT', 'light', '<', 20, [['LAMP', 'level', 'On']]);
+    },
+    checks: [
+      { kind: 'ping', from: 'SIREN', to: '192.168.25.1', label: 'SIREN is in the home network' },
+      { kind: 'ping', from: 'LAMP', to: '192.168.25.1', label: 'LAMP is in the home network' },
+      { kind: 'rule', when: { smoke: 60 }, device: 'SIREN', prop: 'on', val: true, label: 'Smoke 60 %: the siren is on' },
+      { kind: 'rule', when: { smoke: 60 }, device: 'WINDOW', prop: 'on', val: true, label: 'Smoke 60 %: the window opens' },
+      { kind: 'rule', when: { smoke: 0 }, device: 'SIREN', prop: 'on', val: false, label: 'No smoke: the siren is off' },
+      { kind: 'rule', when: { light: 5 }, device: 'LAMP', prop: 'level', val: 'On', label: 'Dark: the lamp is on' },
     ],
   },
 ];

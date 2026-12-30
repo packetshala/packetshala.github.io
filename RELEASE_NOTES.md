@@ -1,4 +1,12 @@
-**What is new in 2.20.0: Internet of Things and Python**
+**What is new in 2.21.0: network controller and REST API**
+
+- **Network Controller** (SDN): give it an SSH login and one address, and it finds your routers and switches from neighbour to neighbour (CDP) or in a range. Dashboard with health and issues, device and host lists, topology, path trace, and one configuration for many devices at once. It really logs in with SSH, so missing keys or wrong passwords stop it.
+- **REST API** of the controller: ticket, network devices, interfaces, hosts, topology, health, issues, discovery, path trace, and configuration. Also the login and addresses in the way of Cisco Catalyst Center.
+- **REST client** on PCs (Tools): method, address, header, body, and the JSON answer. Or use Python with requests: there is an example.
+- **3 new labs** (80 now): Python with netmiko, network controller with REST API, and a smart home with rules. In English and Hinglish.
+- **Honest limits:** the controller is PacketShala's own. It has the style of Cisco's controllers, but not every page and API resource.
+
+**Also in 2.20.0: Internet of Things and Python**
 
 - **Smart home:** 19 smart things (lamp, fan, air conditioner, heater, window, door, garage door, motion, smoke, temperature, humidity, light and water sensors, sprinkler, siren, webcam, coffee maker, fire for tests ...). They join the Wi-Fi of the new **Home Gateway** by themselves and register there, or at a server with the IoT service (user and password).
 - **IoT Monitor** on phones, tablets and PCs (Tools): see and switch everything, and make **rules** ("if smoke is over 15 %, siren on and window open").

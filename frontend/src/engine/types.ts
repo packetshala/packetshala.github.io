@@ -32,6 +32,7 @@ export type DeviceType =
   | 'analogphone'
   | 'homevoip'
   | 'homegateway'
+  | 'controller'
   | 'thing'
   | 'mcu'
   | 'sbc'
@@ -1414,6 +1415,7 @@ export interface Device {
   iotReg?: { to: 'gateway' | 'server'; ip?: string; user?: string; pw?: string };
   iot?: IotServer; // home gateway, or the IoT service of a server
   board?: Board;
+  ctl?: CtlCfg;
   tower?: boolean; // cell tower: works like a home router whose radio is the mobile network
   isp?: { pppoe?: { user: string; pw: string } }; // Internet: the provider asks for a PPPoE login
   ssids?: Ssid[]; // access point / wireless router SSIDs
@@ -1488,6 +1490,21 @@ export interface Env {
   water: number;
   out: { temp: number; humidity: number };
   t: number;
+}
+/** the network controller (SDN): it finds devices with SSH, shows them, configures them, and has a REST API */
+export interface CtlCfg {
+  admin: { user: string; pw: string };
+  creds: { id: number; user: string; pw: string; enable?: string; note?: string }[];
+  discoveries: { id: number; name: string; type: 'CDP' | 'Range'; from: string; to?: string; cred: number; status: 'Completed' | 'Failed'; found: string[]; notes: string[] }[];
+  devices: CtlDevice[];
+  flows: { id: string; src: string; dst: string; ok: boolean; reason?: string; path: { name: string; ip?: string; in?: string; out?: string; type: string }[] }[];
+  next: number;
+}
+export interface CtlDevice {
+  id: string; // id in the API
+  dev: string; // device of the topology
+  ip: string; // management address
+  cred: number;
 }
 /** a board with pins that runs a program */
 export interface Board {

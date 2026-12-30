@@ -85,6 +85,8 @@ const CHECK_KINDS: Record<Check['kind'], string[]> = {
   arp: ['device', 'ip'],
   cmd: ['device', 'run', 'regex'],
   enable: ['device', 'password'],
+  managed: ['device', 'known'],
+  rule: ['device', 'prop', 'val', 'when'],
 };
 
 const isTopo = (t: unknown): t is Topology => !!t && typeof t === 'object' && !!(t as Topology).devices && typeof (t as Topology).devices === 'object' && Array.isArray((t as Topology).links);

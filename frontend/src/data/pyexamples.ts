@@ -29,5 +29,30 @@ export const EXAMPLES: PyExample[] = [
     net: true,
     code: `import json, re\nfrom netmiko import ConnectHandler\n\nwith ConnectHandler(device_type="cisco_ios", host="192.168.1.1", username="admin", password="cisco") as ssh:\n    text = ssh.send_command("show ip interface brief")\n\nports = []\nfor line in text.split("\\n")[1:]:\n    part = re.split(r"\\s+", line.strip())\n    if len(part) >= 6:\n        ports.append({"name": part[0], "ip": part[1], "up": part[-1] == "up"})\nprint(json.dumps(ports, indent=2))\nprint("down:", [p["name"] for p in ports if not p["up"]])\n`,
   },
+  {
+    name: 'controller.py',
+    title: 'Controller: ticket, devices and health with the REST API',
+    net: true,
+    code: `import requests
+
+base = "http://192.168.1.50/api/v1"
+login = {"username": "admin", "password": "Cisco123"}
+
+r = requests.post(base + "/ticket", json=login, verify=False)
+r.raise_for_status()
+ticket = r.json()["response"]["serviceTicket"]
+headers = {"X-Auth-Token": ticket}
+
+devices = requests.get(base + "/network-device", headers=headers).json()["response"]
+for d in devices:
+    print(d["hostname"], d["managementIpAddress"], d["reachabilityStatus"])
+
+for h in requests.get(base + "/host", headers=headers).json()["response"]:
+    print(h["hostName"], h["hostIp"], "on", h["connectedNetworkDeviceName"], h["connectedInterfaceName"])
+
+health = requests.get(base + "/network-health", headers=headers).json()["response"]
+print("health:", health["healthScore"], "%")
+`,
+  },
   { name: 'web_check.py', title: 'requests: is the web server alive?', net: true, code: `import requests\n\nfor url in ["http://192.168.1.10", "http://192.168.1.99"]:\n    try:\n        r = requests.get(url, timeout=5)\n        print(url, r.status_code, r.reason, len(r.text), "characters")\n    except requests.exceptions.ConnectionError as e:\n        print(url, "no connection:", e)\n` },
 ];

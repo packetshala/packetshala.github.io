@@ -53,7 +53,7 @@ Underlay = physical network, overlay = uske upar virtual tunnels.`,
         { q: 'Which plane is responsible for building the routing table?', o: ['Data', 'Control', 'Management', 'Application'], a: 1, e: 'Routing protocols run in the control plane.' },
         { q: 'Which API sits between a controller and the network devices?', o: ['Northbound', 'Southbound', 'Eastbound', 'Westbound'], a: 1, e: 'Southbound interfaces program devices.' },
       ],
-      exercise: 'For OSPF, STP, ARP, SSH and frame forwarding, write which plane each belongs to.',
+      exercise: 'For OSPF, STP, ARP, SSH and frame forwarding, write which plane each belongs to. Then run a real controller in Lab 79.',
     },
     {
       id: 'm6-sdn',
@@ -122,14 +122,14 @@ Fun fact: the PacketShala Windows app itself has a REST API - its window uses GE
 Status codes: 200 OK, 201 Created, 400 galat request, 401 login nahi, 403 permission nahi, 404 nahi mila, 500 server error.
 
 PacketShala ka Windows app khud REST API use karta hai (/api/notes, /api/projects).`,
-      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.20.0", ...} - open it in your browser while the PacketShala Windows app runs (the browser version has no server).',
+      example: 'GET http://127.0.0.1:8000/api/health returns {"ok": true, "version": "2.21.0", ...} - open it in your browser while the PacketShala Windows app runs (the browser version has no server).',
       mistakes: ['Using GET to change data.', 'Confusing 401 (not authenticated) and 403 (not allowed).'],
       quiz: [
         { q: 'Which HTTP method creates a new resource?', o: ['GET', 'POST', 'DELETE', 'HEAD'], a: 1, e: 'POST = Create.' },
         { q: 'What does HTTP status 404 mean?', o: ['Unauthorized', 'Not Found', 'Server error', 'Created'], a: 1, e: '404 Not Found.' },
         { q: 'What does "stateless" mean for REST?', o: ['The server stores sessions', 'Each request carries all information needed', 'No authentication is used', 'Only GET is allowed'], a: 1, e: 'No client context is stored between requests.' },
       ],
-      exercise: 'With the PacketShala Windows app running, open http://127.0.0.1:8000/docs and try the GET /api/health endpoint. In the browser version, open https://api.github.com/repos/packetshala/packetshala.github.io instead: this is a real REST API that answers with JSON.',
+      exercise: 'Do Lab 79: ask the network controller with the REST client of a PC (ticket, then GET /api/v1/network-device). A real API too: with the PacketShala Windows app running, open http://127.0.0.1:8000/docs and try the GET /api/health endpoint. In the browser version, open https://api.github.com/repos/packetshala/packetshala.github.io instead: this is a real REST API that answers with JSON.',
     },
     {
       id: 'm6-json',
@@ -222,7 +222,7 @@ CCNA mein bas simple Python/JSON **padh ke samajhna** aana chahiye.`,
         { q: 'Which Python library is commonly used to send CLI commands over SSH to network devices?', o: ['requests', 'Netmiko', 'pandas', 'flask'], a: 1, e: 'Netmiko wraps SSH sessions to network devices.' },
         { q: 'In Python, what type is {"R1": "10.0.0.1"}?', o: ['List', 'Tuple', 'Dictionary', 'String'], a: 2, e: 'Curly braces with key: value = dictionary.' },
       ],
-      exercise: 'Read the backend file backend/app/main.py in the PacketShala folder and find one GET endpoint and what it returns.',
+      exercise: 'Do Lab 78: PC, Tools, Python. Log in to three routers with netmiko and configure all of them with one program.',
     },
   ],
 };

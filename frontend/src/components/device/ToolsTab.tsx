@@ -1,12 +1,13 @@
 // The tools of a PC or server for people who run a network.
 import { useState, type ReactNode } from 'react';
-import { Activity, Cable, Code2, Lightbulb, FileText, Lock, Phone, PhoneCall, ChartBarBig, ChevronLeft, Radar, Waypoints } from 'lucide-react';
+import { Activity, Braces, Cable, Code2, Lightbulb, FileText, Lock, Phone, PhoneCall, ChartBarBig, ChevronLeft, Radar, Waypoints } from 'lucide-react';
 import type { Device } from '../../engine/types';
 import { Button } from '../ui';
 import { EditorTab } from './EditorTab';
 import { FlowTab } from './FlowTab';
 import { SoftPhone } from './PhoneTab';
 import { PythonTab } from './PythonTab';
+import { RestClient } from './ControllerPage';
 import { IotMonitor } from './ThingTab';
 import { SnifferTab } from './SnifferTab';
 import { SnmpTab } from './SnmpTab';
@@ -23,6 +24,7 @@ interface Tool {
 const TOOLS: Tool[] = [
   { id: 'editor', label: 'Text editor', what: 'Write and change the files of this PC. Send them with ftp, scp or tftp.', icon: <FileText size={22} />, view: (d) => <EditorTab key={d.id} dev={d} /> },
   { id: 'python', label: 'Python', what: 'Write a program: SSH to routers with netmiko, REST APIs with requests, JSON.', icon: <Code2 size={22} />, view: (d) => <PythonTab key={d.id} dev={d} /> },
+  { id: 'rest', label: 'REST client', what: 'Send requests to an API and read the JSON, for example of the network controller.', icon: <Braces size={22} />, view: (d) => <RestClient key={d.id} dev={d} /> },
   { id: 'iot', label: 'IoT Monitor', what: 'See and switch the smart things of a home gateway or IoT server, and make rules.', icon: <Lightbulb size={22} />, view: (d) => <IotMonitor key={d.id} dev={d} /> },
   { id: 'phone', label: 'IP Communicator', what: 'A phone as a program: it gets a number from the router like a desk phone.', icon: <Phone size={22} />, view: (d) => <SoftPhone dev={d} /> },
   { id: 'vpn', label: 'VPN client', what: 'From home into the office network, encrypted, over the Internet.', icon: <Lock size={22} />, view: (d) => <VpnTab key={d.id} dev={d} /> },

@@ -5,7 +5,7 @@ import { Session } from './cli/session';
 const open = new Map<number, Session>();
 let n = 0;
 export type SshAsk = { do: 'open' | 'cmd' | 'enable' | 'close'; id?: number; host?: string; user?: string; pw?: string; line?: string | null; secret?: string };
-export type SshReply = { id?: number; text?: string; prompt?: string; error?: string; kind?: 'timeout' | 'auth' };
+export type SshReply = { id?: number; dev?: string; text?: string; prompt?: string; error?: string; kind?: 'timeout' | 'auth' };
 const busy = (s: Session) => (s.remote ?? s).pending.length > 0;
 
 export function pySsh(topo: Topology, from: string, q: SshAsk): SshReply {
@@ -19,7 +19,7 @@ export function pySsh(topo: Topology, from: string, q: SshAsk): SshReply {
     if (!s.remote) return { error: `Authentication to device failed. Common causes: invalid username and password. Device settings: cisco_ios ${q.host}:22`, kind: 'auth' };
     s.input('terminal length 0');
     open.set(++n, s);
-    return { id: n };
+    return { id: n, dev: s.remote.d.id };
   }
   const s = open.get(q.id!);
   if (!s?.remote) return { error: 'Socket is closed' };
