@@ -44,6 +44,7 @@ export async function unpackText(code: string): Promise<string> {
 /** the network without what the receiver does not need: logs, tables, and pictures if they are left out */
 export function lean(topo: Topology, pics: boolean): Topology {
   const t = fileTopo(topo);
+  delete t.diary;
   for (const d of Object.values(t.devices)) {
     d.runtime = { ...emptyRuntime(), leases: d.runtime.leases ?? [] };
     if (d.startup && d.ios && JSON.stringify(d.startup.ios) === JSON.stringify(d.ios) && JSON.stringify(d.startup.ifaces) === JSON.stringify(d.interfaces)) d.startup = { same: true } as never;

@@ -392,6 +392,7 @@ function registerGlobal(cmd: Reg) {
     c.out.push('! PacketShala: only the first address of a host name is used');
   });
   cmd('config', 'no ip host <word:h> <rest:x>', (c, a) => void delete ios(c).hosts[str(a, 'h').toLowerCase()]);
+  cmd('config', 'no ip host <word:h>', (c, a) => void delete ios(c).hosts[str(a, 'h').toLowerCase()]);
 
   cmd('config', 'arp <ip:ip> <mac:m> arpa [<if:if>]', (c, a) => {
     ios(c).arps = [...(ios(c).arps ?? []).filter((x) => x.ip !== str(a, 'ip')), { ip: str(a, 'ip'), mac: str(a, 'm').toLowerCase() }];

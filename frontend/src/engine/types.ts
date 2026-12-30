@@ -1555,6 +1555,16 @@ export interface Shape {
   up?: boolean; // line from the lower left to the upper right corner
 }
 
+/** the work diary (diary.ts): one device, up to 15 minutes of work; dev '' = devices and cables */
+export interface DiaryEntry {
+  dev: string;
+  name: string;
+  from: number; // real time, ms
+  at: number;
+  add: string[];
+  del: string[];
+}
+
 export interface Topology {
   devices: Record<string, Device>;
   links: Link[];
@@ -1563,6 +1573,7 @@ export interface Topology {
   pics?: Record<string, string>; // pictures as data URLs
   clusters?: Cluster[];
   env?: Env;
+  diary?: { log: DiaryEntry[]; next?: string };
   phys?: { places: Place[]; at: Record<string, { place: string; x: number; y: number }>; count?: boolean }; // count: cables are as long as the distance
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter

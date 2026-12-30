@@ -169,6 +169,7 @@ export function restartMission() {
 export function resultOf(m: Mission, late = false): LabResult {
   const own = m.own!;
   const net = fileTopo(useSim.getState().topo);
+  delete net.diary;
   delete net.pics;
   const res = runChecks(net, own.checks);
   for (const d of Object.values(net.devices)) d.runtime = { ...emptyRuntime(), leases: d.runtime.leases ?? [] };

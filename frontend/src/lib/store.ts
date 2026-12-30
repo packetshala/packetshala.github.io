@@ -12,6 +12,7 @@ import { readPref, savePref } from './prefs';
 import { addPic, tidyPics } from './pics';
 import { fromTemplate, useTemplates } from './templates';
 import { tidyClusters } from '../engine/clusters';
+import { cleanDiary, record as record_, snap, type Snap } from '../engine/diary';
 import { ownPart, withRemote } from '../engine/multi';
 import { measure } from '../engine/places';
 import type { OwnLab } from '../engine/ownlab';
@@ -264,6 +265,8 @@ interface SimState {
   touch: () => void;
   /** changes made by the user on this computer */
   touches: number;
+  /** when this network was opened */
+  opened: number;
   mutate: (fn: (t: Topology) => void) => void;
   /** in the simulation: packets that are sent because of f (syslog, new neighbours) join the list */
   during: <T>(f: () => T) => T;
@@ -320,12 +323,22 @@ function autosave(s: SimState) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
+      writeDiary(s);
       localStorage.setItem('netlab.workspace', JSON.stringify({ topo: fileTopo(s.topo), projectId: s.projectId, projectName: s.projectName, mission: s.mission }));
     } catch {
       /* storage full - ignore */
     }
   }, 500);
 }
+
+let diaryAt: { snap: Snap; touches: number } | undefined;
+/** compare with the last look and write the difference into the work diary */
+export function writeDiary(s: { topo: Topology; touches: number } = useSim.getState()): void {
+  if (diaryAt && diaryAt.touches === s.touches) return;
+  diaryAt = { snap: diaryAt ? record_(s.topo, diaryAt.snap) : snap(s.topo), touches: s.touches };
+}
+/** another network is open: its configuration now is the start */
+const startDiary = (t: Topology, touches: number) => (cleanDiary(t), (diaryAt = { snap: snap(t), touches }));
 
 /** from now on the time of this network runs; it starts with all ports and elections settled */
 function begin(t: Topology) {
@@ -346,11 +359,12 @@ export function fileTopo(t: Topology): Topology {
   return c;
 }
 /** undo steps hold the network without its pictures: those are big, and never change */
-const pack = (t: Topology) => JSON.stringify({ ...ownPart(t), pics: undefined });
-const unpack = (s: string, now: Topology): Topology => withRemote({ ...(JSON.parse(s) as Topology), ...(now.pics ? { pics: now.pics } : {}) }, now);
+const pack = (t: Topology) => JSON.stringify({ ...ownPart(t), pics: undefined, diary: undefined });
+const unpack = (s: string, now: Topology): Topology => withRemote({ ...(JSON.parse(s) as Topology), ...(now.pics ? { pics: now.pics } : {}), ...(now.diary ? { diary: now.diary } : {}) }, now);
 
 const initial = loadWorkspace();
 begin(initial.topo);
+startDiary(initial.topo, 0);
 const HISTORY = 60;
 const saved = (t: Topology): SavedTest[] => t.scenarios?.flatMap((s) => s.tests) ?? [];
 const EMPTY_CAPTURE: SimView = { title: 'Packets of the whole network', steps: [], ok: true };
@@ -365,6 +379,7 @@ function restore(t: Topology) {
   useSim.setState({
     topo: t,
     version: st.version + 1,
+    touches: st.touches + 1,
     selected: st.selected && t.devices[st.selected] ? st.selected : null,
     selectedLink: null,
     sim: null,
@@ -420,8 +435,10 @@ export const useSim = create<SimState>((set, get) => ({
   load: (t, meta = {}) => {
     resetSessions();
     begin(t);
+    startDiary(t, get().touches);
     set({
       topo: t,
+      opened: Date.now(),
       version: get().version + 1,
       selected: null,
       selectedLink: null,
@@ -442,6 +459,7 @@ export const useSim = create<SimState>((set, get) => ({
     });
     autosave(get());
   },
+  opened: Date.now(),
   touch: () => {
     const t = get().topo;
     if (t.phys?.count) measure(t);

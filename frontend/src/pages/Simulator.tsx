@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { Building2, ChevronDown, Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
-import { fileTopo, isLocked, useLocked, useSim, useApp } from '../lib/store';
+import { fileTopo, isLocked, useLocked, useSim, useApp, writeDiary } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
 import { emptyTopology } from '../engine/devices';
@@ -22,6 +22,7 @@ import { DeviceIcon } from '../components/DeviceIcon';
 import { MissionBar } from '../components/MissionBar';
 import { Button, Empty, Input, Modal, cx } from '../components/ui';
 import { getState } from '../engine/compute';
+import { DiaryButton } from '../components/topology/Diary';
 import { PlacesView } from '../components/topology/Places';
 import { LinkPanel } from '../components/topology/LinkPanel';
 import { PowerCycle, TimeBar } from '../components/topology/TimeBar';
@@ -186,6 +187,7 @@ function Simulator() {
             <ArrangeMenu />
             <PictureMenu />
             <EnvButton />
+            <DiaryButton />
             <FindDevice />
             <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)" className="max-md:hidden">
               <Keyboard size={13} />
@@ -779,6 +781,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
   const save = async (asNew: boolean, nm = projectName) => {
     if (!backendOk) return toast('Backend not running - use Export to save a file instead', 'error');
     try {
+      writeDiary();
       const data = fileTopo(topo);
       if (projectId && !asNew) {
         await api.updateProject(projectId, { name: nm, data });
@@ -838,7 +841,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
       <Button size="sm" onClick={() => (setName(projectName + ' copy'), setSaveAs(true))} title="Save as a new project">
         <SaveAll size={14} /> <span className="max-md:hidden">Save as</span>
       </Button>
-      <Button size="sm" onClick={() => download(`${projectName.replace(/[^\w-]+/g, '_')}.packetshala.json`, JSON.stringify({ app: 'PacketShala', type: 'topology', name: projectName, topology: fileTopo(topo) }, null, 1))} title="Export to a .json file">
+      <Button size="sm" onClick={() => (writeDiary(), download(`${projectName.replace(/[^\w-]+/g, '_')}.packetshala.json`, JSON.stringify({ app: 'PacketShala', type: 'topology', name: projectName, topology: fileTopo(topo) }, null, 1)))} title="Export to a .json file">
         <Download size={14} /> <span className="max-md:hidden">Export</span>
       </Button>
       <Button size="sm" onClick={() => fileRef.current?.click()} title="Import a PacketShala .json file (Packet Tracer .pkt files cannot be opened)">

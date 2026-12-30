@@ -1,4 +1,12 @@
-**What is new in 2.21.0: network controller and REST API**
+**What is new in 2.22.0: work diary**
+
+- **Work diary** (button above the canvas): the app writes down by itself what you configure, on which device, with day and time. It does not matter if you type commands, paste them, or use the forms. Also new devices, cables, and addresses of PCs.
+- **Where did I stop?** When you open a network again, a line shows your last change and your own note for the next time.
+- **Looks unfinished:** ports with an address that are shut down, router ports with a cable but no address, PCs without an address, configurations that are not saved. A click opens the device.
+- *Save to Notes* puts the whole diary into your Notes. Passwords are hidden, and the diary never goes into share links, lab files or results.
+- **Honest limits:** the diary starts now, older work has no date. "Unfinished" is only a guess, the program does not know your plan.
+
+**Also in 2.21.0: network controller and REST API**
 
 - **Network Controller** (SDN): give it an SSH login and one address, and it finds your routers and switches from neighbour to neighbour (CDP) or in a range. Dashboard with health and issues, device and host lists, topology, path trace, and one configuration for many devices at once. It really logs in with SSH, so missing keys or wrong passwords stop it.
 - **REST API** of the controller: ticket, network devices, interfaces, hosts, topology, health, issues, discovery, path trace, and configuration. Also the login and addresses in the way of Cisco Catalyst Center.

@@ -39,6 +39,7 @@ export interface OwnLab extends Rules {
 export function plainTopo(t: Topology): Topology {
   const c = cloneTopology(ownPart(t));
   delete c.mission;
+  delete c.diary; // it would tell the solution
   return c;
 }
 
