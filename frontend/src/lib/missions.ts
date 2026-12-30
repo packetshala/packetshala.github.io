@@ -7,6 +7,7 @@ import { labById } from '../data/labs';
 import { troubleById, randomTrouble } from '../data/trouble';
 import { officeById } from '../data/office';
 import { PRACTICAL_EXAMS } from '../data/quiz';
+import { labHi, ticketHi } from '../data/hi';
 import { fileTopo, useSim, useApp, type Mission } from './store';
 import { api } from './api';
 import { solutionText, type OwnLab } from '../engine/ownlab';
@@ -22,18 +23,22 @@ export interface MissionInfo {
   hints: string[];
   solution?: string; // markdown, shown on request (not in exams) or after solving
   explain?: string; // markdown shown after success
+  /** the same in Hinglish */
+  hi?: { brief?: string; hints?: string[]; solution?: string; explain?: string };
 }
 
 export function missionInfo(m: Mission): MissionInfo | null {
   if (m.kind === 'lab') {
     const l = labById(m.id);
     if (!l) return null;
+    const hi = labHi(l);
     return {
       title: `Lab ${l.num}: ${l.title}`,
       brief: `**Objective:** ${l.objective}\n\n${l.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\n**Verify with:** ${l.verify.map((v) => `\`${v}\``).join(', ')}`,
       checks: l.checks,
       hints: l.errors.map((e) => `Common error: ${e}`),
       solution: l.config.map((c) => `**${c.device}**\n\`\`\`\n${c.commands}\n\`\`\``).join('\n\n') + (l.solveHosts ? '\n\nAlso renew DHCP / set the host settings described in the steps.' : ''),
+      hi: hi && { brief: `**Lakshya:** ${hi.objective}\n\n${hi.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`, hints: hi.errors.map((e) => `Aam galti: ${e}`) },
     };
   }
   if (m.kind === 'own') {
@@ -50,6 +55,7 @@ export function missionInfo(m: Mission): MissionInfo | null {
   if (m.kind === 'trouble') {
     const p = troubleById(m.id);
     if (!p) return null;
+    const hi = ticketHi(p);
     return {
       title: `Troubleshooting: ${p.title}`,
       brief: `**Ticket:**\n\n${p.symptom}\n\n**Task:** ${p.task}`,
@@ -57,6 +63,7 @@ export function missionInfo(m: Mission): MissionInfo | null {
       hints: p.hints,
       solution: `**What was wrong:** ${p.wrong}\n\n**Fix:** ${p.fix}`,
       explain: `### What was wrong?\n${p.wrong}\n\n### Why did it happen?\n${p.why}\n\n### How did the fix work?\n${p.fix}\n\n### Verify with\n${p.verify.map((v) => `- \`${v}\``).join('\n')}`,
+      hi: hi && { brief: `**Ticket:**\n\n${hi.symptom}\n\n**Kaam:** ${hi.task}`, hints: hi.hints, solution: `**Kya galat tha:** ${hi.wrong}\n\n**Theek kaise hua:** ${hi.fix}`, explain: `### Kya galat tha?\n${hi.wrong}\n\n### Kyun hua?\n${hi.why}\n\n### Theek kaise hua?\n${hi.fix}` },
     };
   }
   if (m.kind === 'office') {
@@ -85,7 +92,7 @@ export function missionInfo(m: Mission): MissionInfo | null {
     if (!i) return null;
     const lab = px.source.kind === 'lab' ? labById(src) : undefined;
     const brief = lab ? `**Objective:** ${lab.objective}\n\n**IP plan:**\n${lab.ipTable.map((r) => `- ${r.device} ${r.iface}: ${r.ip} ${r.mask}${r.note ? ` (${r.note})` : ''}`).join('\n')}\n\nNo step-by-step help in exam mode. Use the CLI and show commands.` : i.brief;
-    return { title: `Practical exam: ${px.title}`, brief, checks: i.checks, hints: [], explain: i.explain };
+    return { title: `Practical exam: ${px.title}`, brief, checks: i.checks, hints: [], explain: i.explain, hi: lab ? undefined : { brief: i.hi?.brief, explain: i.hi?.explain } };
   }
   return null;
 }

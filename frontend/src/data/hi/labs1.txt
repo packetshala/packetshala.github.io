@@ -1,0 +1,426 @@
+## lab-01
+O Ek chhota star LAN banao: teen PC ko straight-through cable se ek switch se jodo, aur unhe ek hi subnet ke IP address do, taaki sab ek doosre ko ping kar sakein.
+1 **Connections** (left panel) mein **Copper straight-through** cable (seedhi kaali line) chuno, PC1 phir SW1 par click karo, aur PC1 ka **FastEthernet0** aur SW1 ka **FastEthernet0/1** chuno. (Bijli wala icon port aur cable khud chun leta hai.)
+2 PC2 -> Fa0/2 aur PC3 -> Fa0/3 ke liye yahi dohrao. Dono end up hone par dot green ho jaate hain (switch ke port shuru se on hote hain).
+3 PC1 > **Config** tab > **Static** chuno, IP 192.168.1.11, mask 255.255.255.0 likho, **Apply** dabao. PC2 aur PC3 mein bhi yahi karo.
+4 PC1 > **Command Prompt** kholo aur {1} aur {2} chalao.
+5 **Check my work** dabao.
+E Do PC par same IP (duplicate address ki warning aati hai).
+E Kisi ek PC par alag mask likh dena.
+E Switch ko IP dekar PC se ummeed rakhna: har PC ko apna IP chahiye.
+## lab-02
+O Do PC ko seedha (bina switch) crossover cable se jodo aur unki baat karwao.
+1 **Connections** mein **Copper crossover** (tooti line) chuno aur PC1 FastEthernet0 ko PC2 FastEthernet0 se jodo. Ek jaise devices ko crossover chahiye: pehle straight-through lagakar dekho, link down hi rahega (PC mein Auto-MDIX nahi hai).
+2 PC1 ko 10.0.0.1/24 aur PC2 ko 10.0.0.2/24 do (Config tab, Static).
+3 PC1 ke Command Prompt se: {1}.
+E Alag subnet (jaise 10.0.0.1/24 aur 10.0.1.2/24).
+E Doosre PC ka IP bhool jaana.
+## lab-03
+O 172.16.10.0/24 mein PCs aur server ke liye static IPv4 address plan karo aur sahi mask ke saath lagao.
+1 Sab cable lage hue hain. Dhyan do: 172.16.10.0/24 ek **private** range hai (172.16.0.0/12).
+2 Table ke hisaab se har device mein static IP aur mask daalo.
+3 Har PC par {1} se check karo.
+4 Har PC se server ko ping karo.
+E 172.16.10.0 (network) ya 172.16.10.255 (broadcast) ko host ka address bana dena.
+E Ek host par mask 255.255.0.0: local mein chal jaata hai, par plan se alag hai.
+## lab-04
+O Do LAN ek taiyaar router se jude hain, par PC doosre LAN tak nahi pahunchte. Har PC par sahi default gateway lagao.
+1 PC1 se {1} chalao: fail hoga. Packet Flow panel mein wajah padho ("no default gateway").
+2 PC1 Config tab: **Default gateway 192.168.1.1** likho, *Apply gateway & DNS* dabao.
+3 PC2: default gateway **192.168.2.1**.
+4 PC1 se PC2 ko phir ping karo aur {1} chalao.
+E Gateway PC ke subnet se bahar ka hona.
+E Gateway sirf ek PC par lagana (jawab wapas nahi aa sakta).
+E Doosre LAN wala router IP gateway mein likhna.
+## lab-05
+O Ek chalte network par ping aur traceroute sahi tareeke se seekho: khud ko, gateway ko, door ke host ko aur server ko test karo, aur packet flow padho.
+1 PC1 par: {1} (khud ko), phir {2} (gateway). Is order se pata chalta hai galti kahan hai: apna card -> local LAN -> gateway.
+2 PC1 par: {1} aur {2} (door ke host). Packet Flow panel dekho aur ek-ek step chalao.
+3 PC1 par: {1}, kitne hop hain gino.
+4 R1 (CLI): {1}, {2}. Pehli baar {3} aata hai (ARP ki wajah se), doosri baar {4}.
+5 Check karo: PacketShala ARP table dekh kar jaanta hai ki ping sach mein bheje gaye.
+E Router ke ping mein pehla "." dekh kar network kharab samajhna.
+E Beech ke hop chhod kar sirf aakhri address test karna.
+## lab-06
+O Cisco jaise switch ki basic setting karo: hostname, passwords, banner, management IP (SVI), default gateway, aur config save.
+1 Switch ka CLI kholo. {1}, {2}.
+2 Hostname **SW1** rakho aur {1}.
+3 Console: {1}, {2}, {3}, {4}.
+4 VTY: {1}, {2}, {3}, {4}.
+5 {1}.
+6 Management IP: {1}, {2}, {3}, {4}.
+7 {1}.
+8 {1} aur {2} (ya {3}).
+9 PC1 se switch (192.168.1.2) ko ping karo.
+E interface vlan 1 par "no shutdown" bhoolna (SVI shuru mein band hota hai).
+E Layer 2 switch par "ip default-gateway" ki jagah "ip route" likhna.
+E Save na karna: reload ke baad config gayab.
+## lab-07
+O Router ko naam do, privileged mode aur console par password lagao, banner lagao, saade passwords chhupao aur save karo.
+1 Router ka CLI kholo. Prompt {1} dekho.
+2 {1}, {2}, {3}: prompt turant badal jaata hai.
+3 {1} (hash hokar save hota hai).
+4 {1}, {2}, {3}, {4}, {5}.
+5 {1}, phir {2} chalao aur "password 7 ..." dekho.
+6 {1}.
+7 {1}: ab galat spelling ko router website ka naam nahi samjhega.
+8 {1}, {2}.
+9 Test: {1} se bahar jao aur passwords ke saath dobara login karo.
+E "enable secret" ki jagah "enable password".
+E Console line mein "login" bhoolna (password kabhi nahi poocha jaata).
+E Save na karna.
+## lab-08
+O Do router interfaces par IP address aur description lagao, unhe on karo, aur do LAN ke beech routing chalao.
+1 R1 par {1}: sab interfaces *administratively down* hain.
+2 {1}, {2}, {3}, {4}, {5}.
+3 {1}, {2}, {3}, {4}.
+4 {1}, {2} (up/up), {3} (C aur L routes).
+5 PC1 se PC2 ko ping karo.
+E "no shutdown" bhoolna.
+E Mask ko /24 likhna: IOS ko 255.255.255.0 chahiye.
+E IP galat interface par lagana (dekho cable kis port mein hai).
+## lab-09
+O Dekho switch MAC address kaise seekhta hai, har MAC ko PC aur port se milao, aur table saaf karo.
+1 SW1 par {1}, {2}: khaali hai, switch ne abhi koi frame nahi dekha.
+2 PC1 se PC2 (10.1.1.2) ko ping karo. Table phir dekho: do entries.
+3 PC3 se PC4 ko ping karo. Ab chaar entries. Har PC par {1} se MAC milao (Windows 00-11-22-... likhta hai, IOS 0011.22..).
+4 {1} chalao aur table phir dekho. Phir dobara ping karo, taaki check se pehle chaaron seekhe jaayein.
+E Traffic se pehle hi table mein MAC dhoondhna.
+E Yeh sochna ki switch destination address seekhta hai. Woh source seekhta hai.
+## lab-10
+O Dekho ARP local IP ka MAC kaise dhoondhta hai, aur door ke traffic mein gateway ka MAC kyun lagta hai.
+1 PC1 par {1} chalao: khaali.
+2 PC2 (192.168.1.11) ko ping karo. {1} chalao: PC2 apne MAC ke saath hai. Packet flow mein ARP ke steps dekho: switch sawaal (broadcast) PC2 **aur** R1 dono ko bhejta hai, par jawab sirf PC2 deta hai.
+3 PC3 (192.168.2.10, door) ko ping karo. {1} phir chalao: **192.168.1.1** (gateway) dikhega, PC3 NAHI. PC sirf local address ke liye ARP karta hai.
+4 R1 par {1}: router dono LAN ke hosts jaanta hai.
+5 PC1 par {1} chalao aur ping dohrao.
+E PC1 ki ARP table mein PC3 ka MAC dhoondhna.
+E Yeh sochna ki ARP router ke paar jaata hai.
+## lab-11
+O Switch par VLAN 10 (SALES), 20 (HR) aur 99 (MANAGEMENT) banao, naam do aur check karo.
+1 SW1 par {1}: sirf VLAN 1 aur default 1002-1005 hain.
+2 {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}.
+3 {1}: naye VLAN hain, par unme abhi koi port nahi (agla lab).
+E "name SALES" ko global config mein likhna (woh "vlan 10" ke andar hota hai).
+E Yeh sochna ki port khud naye VLAN mein chale jaayenge.
+## lab-12
+O Switch ke ports ko VLAN mein daalo, taaki SALES aur HR alag rahein.
+1 {1}, {2}, {3}.
+2 {1}, {2}, {3}.
+3 {1}, {2}.
+4 Ping PC1 -> PC2 (chalta hai) aur PC1 -> PC3 (fail: alag VLAN aur subnet, router nahi hai).
+E "interface range fa0/1-2" bina space ke (IOS "fa0/1 - 2" leta hai).
+E HR ke port ko VLAN 10 de dena.
+## lab-13
+O VLAN 10 aur 20 dono switches par hain, par ek hi VLAN ke PC alag switch par baat nahi kar paate. Switches ke beech 802.1Q trunk banao.
+1 Ping PC1 -> PC3: fail. SW1 par {1} khaali hai; {2} mein "dynamic auto" aur operational mode **static access** dikhta hai (auto + auto kabhi trunk nahi banata).
+2 SW1 par: {1}, {2}. SW2 par bhi yahi.
+3 {1}: allowed aur active VLAN 1,10,20.
+4 Ping PC1 -> PC3 aur PC2 -> PC4.
+E Dono taraf "dynamic auto" chhod dena.
+E Allowed VLAN ki list mein ek VLAN bhool jaana.
+## lab-14
+O Trunk ko mazboot banao: VLAN 99 (NATIVE) banao aur trunk ke dono end par native VLAN bana do, VLAN 10/20 ka traffic na toote.
+1 Dono switches par: {1}, {2}.
+2 SW1: {1}, {2}. {3} dekho: jab tak sirf ek taraf badla hai, native VLAN mismatch hai aur port inconsistent ho jaate hain.
+3 SW2: wahi command. {1} mein dono par Native vlan 99 hona chahiye.
+4 Ping PC1 -> PC3 aur PC2 -> PC4.
+E Sirf ek taraf badalna (native VLAN mismatch).
+E Pehle VLAN 99 na banana.
+## lab-15
+O Ek hi router interface par 802.1Q subinterface banakar VLAN 10 aur VLAN 20 ke beech routing karo.
+1 SW1: {1}, {2}.
+2 R1: {1}, {2} (subinterface tabhi chalte hain jab asli interface on ho).
+3 {1}, {2}, {3}.
+4 {1}, {2}, {3}.
+5 {1}: do connected networks. Ping PC1 -> PC3 karo aur Packet Flow mein packet ko trunk par upar aur neeche jaate dekho.
+E Switch ka R1 wala port access hi reh jaana.
+E Asli G0/0 abhi bhi shutdown.
+E "encapsulation dot1Q" mein galat VLAN.
+## lab-16
+O R1 ko LAN ka DHCP server banao, reserved address nikaal do, aur PCs ko apne aap IP lene do.
+1 PC1 par {1} chalao: fail hota hai aur PC APIPA (169.254.x.x) le leta hai.
+2 R1: {1}.
+3 {1}, {2}, {3}, {4}, {5}.
+4 PC1 aur PC2 par: {1} (ya Config tab > DHCP > Renew). Packet flow mein chaar messages: Discover, Offer, Request, Ack (DORA).
+5 R1: {1}.
+E default-router nahi: PC ko IP milta hai, par LAN se bahar nahi jaata.
+E Gateway aur printer ke address exclude na karna.
+E Pool ka network interface ke subnet se alag.
+## lab-17
+O Do routers ke peeche ke do LAN ko static routes se jodo, dono taraf se.
+1 Ping PC1 -> PC2: fail. R1 par {1} mein 192.168.2.0 ka route nahi hai.
+2 R1: {1}.
+3 Phir ping: abhi bhi fail! Packet Flow dikhata hai ki R2 ke paas 192.168.1.0 ka wapas ka route nahi hai.
+4 R2: {1}.
+5 PC1 se ping aur {1}.
+E Sirf ek taraf route lagana.
+E Next hop mein apna hi IP likhna.
+E Galat mask.
+## lab-18
+O Branch router (R1) ka bahar jaane ka ek hi raasta hai. Bahut saare routes ki jagah HQ (R2) ki taraf ek default route lagao.
+1 R2 ke paas branch ka wapas ka route pehle se hai. R1 apne networks ke aage kuch nahi jaanta.
+2 R1: {1}.
+3 {1}: "Gateway of last resort is 10.0.12.2" aur ek S* route.
+4 PC1 se 192.168.2.10, 10.10.10.1 aur 172.16.0.1 ko ping karo.
+E Default route ko branch ke LAN ki taraf lagana.
+E Router par "ip default-gateway" likhna.
+## lab-19
+O Teen routers par single-area OSPF chalao, taaki har LAN mile aur link tootne par raasta khud badal jaaye.
+1 R1: {1}, {2}, {3}, {4}, {5}, {6}.
+2 R2 aur R3: yahi, apne networks aur router ID 2.2.2.2 / 3.3.3.3 ke saath.
+3 Har router par {1}: 2 neighbours FULL state mein.
+4 R1 par {1}: 192.168.2.0 aur 192.168.3.0 (aur 10.0.23.0) ke routes.
+5 Ping PC1 -> PC3. Phir R1 ka G0/2 band karo aur dobara ping: OSPF ab R2 se bhejta hai.
+E "network" mein wildcard ki jagah subnet mask.
+E LAN ka network line bhoolna (LAN doosron ko nahi pata chalta).
+E Link ke do end par alag area number.
+## lab-20
+O Switches ke beech ke do link ko ek LACP Port-channel mein jodo aur use trunk banao.
+1 Pehle: SW2 par {1}: do mein se ek link STP ne block (BLK) kiya hai.
+2 SW1: {1}, {2}, phir {3}, {4}.
+3 SW2: {1}, {2}, {3}, {4}.
+4 {1}: Po1(SU) aur Gi0/1(P) Gi0/2(P). {2}: sirf Po1, forwarding.
+5 Ping PC1 -> PC2. Phir ek member band karo aur dobara ping.
+E Dono taraf passive.
+E Member ports par alag trunk/access setting.
+E Trunk sirf ek asli port par lagana.
+## lab-21
+O Spanning tree ko apne control mein lo: SW1 root bridge, SW2 backup root, aur PC ports par PortFast aur BPDU Guard.
+1 Sab switches par {1} chalao. SW3 root hai, kyunki kisi ne uski priority 28672 rakhi hai.
+2 SW1: {1} (abhi ke root se kam priority lagata hai).
+3 SW2: {1}.
+4 {1} phir dekho: SW1 par "This bridge is the root". Alternate (BLK) port dhoondho, woh badal gaya hai.
+5 SW2 aur SW3 ke PC ports (Fa0/1): {1} aur {2}.
+6 Ping PC2 -> PC3.
+E Aisi priority jo 4096 ka multiple nahi.
+E Switch se switch wale link par PortFast.
+## lab-22
+O R1 ko SSH version 2 aur local user se door se surakshit manage karo, aur Telnet band karo.
+1 PC1 se {1}: connection refused (SSH abhi set nahi hai).
+2 R1: {1}, {2}.
+3 {1}, {2}.
+4 {1}, {2}, {3}.
+5 PC1 se {1}, password Cisco123. Seedha privileged mode milta hai (privilege 15). Band karne ke liye {2}.
+6 {1} try karo: refused.
+E Domain name nahi (key nahi banti).
+E "login local" ki jagah "login".
+E User banana bhool jaana.
+## lab-23
+O Andar ke web server ko ek pakka public address do (static NAT 192.168.1.100 <-> 203.0.113.5), taaki woh Internet par hamesha ek hi address se jaaye.
+1 Server1 se 8.8.8.8 ko ping: fail. Internet private source address ko phenk deta hai (Packet Flow dekho).
+2 R1: {1}, {2}; {3}, {4}.
+3 {1}.
+4 Server1 se 8.8.8.8 ko phir ping karo. R1 par: {1}.
+E inside aur outside ulta.
+E Inside local address mein galti.
+## lab-24
+O PAT se office ke sab PC ko R1 G0/1 ke ek hi public IP se Internet do.
+1 R1: {1}.
+2 {1}.
+3 {1}, {2}; {3}, {4}.
+4 Har PC se 8.8.8.8 ko ping karo aur Web Browser mein http://www.example.com kholo.
+5 R1: {1}: sab 203.0.113.2 use karte hain, alag port ke saath.
+E "overload" bhoolna.
+E ACL mein wildcard ki jagah subnet mask (255.255.255.0).
+E NAT galat interface par.
+## lab-25
+O PC2 (192.168.1.20) ko server LAN tak jaane se roko, baaki sab allowed. Standard ACL ko destination ke paas lagao.
+1 R1: {1}, {2}.
+2 Destination ki taraf wale interface par, outbound: {1}, {2}.
+3 Test: PC1 -> Server1 chalta hai, PC2 -> Server1 "Destination host unreachable" (U) deta hai.
+4 {1}: ginti badhti hai.
+E "permit any" bhoolna: chhupa hua deny sabko rok deta hai.
+E Ise G0/0 par inbound lagana (PC2 ka sab band, Internet bhi).
+E Galat direction.
+## lab-26
+O LAN 1 se Server1 par sirf web (HTTP/HTTPS) allow karo, server ka ping band, aur baaki sab traffic chalta rahe. ACL ko source ke paas lagao.
+1 R1: {1}.
+2 {1}
+3 {1}
+4 {1}
+5 {1}, {2}.
+6 {1}, {2}.
+7 PC1 Web Browser: http://192.168.2.100 chalta hai; {1} fail; {2} (PC3) chalta hai.
+E Galat order: deny pehle, permit tcp eq 80 baad mein.
+E "eq 80" source ki taraf likhna.
+E G0/0 par outbound lagana.
+## lab-27
+O Chaar routers par OSPF chalao (ek slow serial link bhi hai), loopback ko router ID banao, reference bandwidth badlo, aur edge router se Internet ka default route baanto.
+1 Har router par: {1}, {2} (taaki 1G aur 10G link ki cost alag ho).
+2 {1} (sab transit links) aur LAN ko /24 wildcard ke saath daalo; LAN interface passive karo.
+3 Router ID: loopback pehle se hain, isliye OSPF khud 1.1.1.1 ... 4.4.4.4 le leta hai. {1} se dekho.
+4 R1: {1}. R1 ke paas ISP ka static default route aur PAT pehle se hai.
+5 R4 par {1}: R4 192.168.1.0 tak kaise jaata hai? Serial link se ya R3-R2 se? Cost milao.
+6 PC4 aur PC3 se 8.8.8.8 ko ping karo.
+E Reference bandwidth sirf kuch routers par (cost match nahi karti).
+E default-information originate bhoolna.
+E Clock rate serial link ke DCE ki jagah DTE end par likhna.
+## lab-28
+O Campus banao: ek Layer 3 core switch, jisme VLAN 10/20/30 ke SVI aur DHCP, server VLAN 50, aur trunk wale do access switch.
+1 MLS1: {1}; VLAN 10 STAFF, 20 SALES, 30 GUEST, 50 SERVERS banao.
+2 MLS1: G1/0/1-2 trunk ({1}, {2}); G1/0/10 access VLAN 50.
+3 MLS1: SVI {1} ... .1 wale address ke saath, aur {2}.
+4 MLS1: VLAN 10, 20, 30 ke liye DHCP excluded address aur pools (gateway = SVI, DNS 192.168.50.10).
+5 ASW1/ASW2: wahi VLAN, G0/1 trunk; ASW1 Fa0/1 VLAN 10, Fa0/2 VLAN 20; ASW2 Fa0/1 VLAN 10, Fa0/2 VLAN 30.
+6 Sab clients par DHCP renew karo, VLAN ke beech ping karo, aur Laptop4 se http://192.168.50.10 kholo.
+E L3 switch par "ip routing" bhoolna.
+E SVI down, kyunki VLAN nahi hai ya kisi port/trunk mein nahi hai.
+E DHCP pool ka gateway SVI ke address se alag.
+## lab-29
+O LAN ko do gateway do: R1 aur R2 HSRP se virtual IP 192.168.1.1 baantte hain. R1 active hai, R1 band ho to R2 sambhaal leta hai.
+1 PC pehle se 192.168.1.1 ko gateway maante hain, par yeh address kisi ke paas nahi: server ka ping fail.
+2 R1: {1}, {2}, {3}, {4}.
+3 R2: {1}, {2}, {3}.
+4 Dono par {1}. PC1 se server ko ping karo aur Packet Flow mein dekho kaunsa router aage bhejta hai.
+5 Test: R1 G0/0 band karo, phir ping (R2 Active ho jaata hai). {1}: R1 wapas Active ho jaata hai (preempt).
+E Alag group number ya alag VIP.
+E PC ka gateway VIP ki jagah 192.168.1.2.
+E preempt nahi: R1 wapas aakar bhi Standby rehta hai.
+## lab-30
+O Teeno routers par OSPF hai, par LAN 3 nahi milta aur kuch links use nahi hote. OSPF ki sab galtiyan dhoondh kar theek karo (teen hain).
+1 Har router par {1} se shuru karo: kaunse neighbours gayab hain?
+2 {1} aur {2} se area, timers aur networks milao. {3} woh problems batata hai jo simulator ne pakdi.
+3 R1 par {1} aur {2} dekho.
+4 Har galti theek karo, phir dekho ki har router ke 2 neighbours hain aur har LAN milta hai.
+E Hello timer sirf ek taraf theek karna.
+E Naya network line jodna, par galat area wala na hatana.
+## lab-31
+O Do switches par same VLAN ke PC baat nahi kar paate. Layer 1/2 ki sab galtiyan dhoondho (chaar hain).
+1 Canvas par link lights dekho (red = down) aur har switch par {1}.
+2 Dono switches par {1}. Kya dono end trunk hain? Kaunse VLAN allowed hain?
+3 {1}: kya har PC port table wale VLAN mein hai?
+4 Sab theek karo aur PC1 -> PC3, PC2 -> PC4 test karo.
+E Trunk mode theek karna, par allowed list chhod dena.
+E Sirf ek switch dekhna.
+## lab-32
+O Router aur switch ko surakshit karo: hash wala enable secret, chhupe passwords, sirf SSH aur sirf admin PC se, idle timeout, user ports par port security, aur khaali ports band.
+1 R1: {1}, {2}, {3}, {4}.
+2 R1 SSH: {1}, {2}, {3}, {4}.
+3 R1: {1}, phir {2}, {3}, {4}, {5}, {6}.
+4 R1 console: {1}, {2}, {3}.
+5 SW1 ke user ports: {1}, {2}, {3}, {4}, {5}, {6}.
+6 SW1 ke khaali ports: {1}, {2}.
+7 AdminPC se SSH test karo (chalta hai) aur UserPC se (access-class rok deta hai).
+E access-class mein galat ACL number: aap khud bahar ho jaoge.
+E Dynamic port par port security (switch mana karta hai).
+E Bina user banaye console par "login local": login hi nahi hoga.
+## lab-33
+O Bada lab: poora company network shuru se banao. VLAN, trunk, DHCP wala Layer 3 core, edge router tak OSPF wala routed uplink, Internet ke liye PAT, aur andar ka DNS/web.
+1 Access switches: VLAN 10, 20, 50; G0/1 trunk; user ports access + PortFast (ASW1 Fa0/1=10, Fa0/2=20; ASW2 Fa0/1=10, Fa0/2=20).
+2 CORE: {1}, VLANs, ASW1/ASW2 ke trunk, G1/0/10 access VLAN 50, SVIs, DHCP pools (DNS = 192.168.50.10).
+3 CORE uplink: {1}, {2}, {3}.
+4 EDGE: interfaces, {1}, G0/1 par 192.168.0.0/16 ka PAT.
+5 EDGE aur CORE par OSPF area 0; EDGE par {1}; CORE ke SVI passive.
+6 PCs par DHCP renew karo. Test: VLAN ke beech ping, 8.8.8.8 ko ping, http://www.corp.local aur http://www.example.com kholo.
+E Routed port bina "no switchport".
+E NAT ki ACL mein sab VLAN subnets nahi.
+E default-information originate bhoolna: CORE ke paas Internet ka raasta nahi.
+E Server mein DNS forwarder nahi (Internet ke naam nahi khulte).
+## lab-34
+O Do routers par IPv6 routing on karo, LANs aur beech ke link ko address do, PC1 ko SLAAC se address lene do, aur IPv6 static routes lagao taaki PC1 aur PC2 IPv6 par ping karein.
+1 R1 aur R2: {1} (iske bina router na IPv6 aage bhejta hai, na Router Advertisement).
+2 R1: {1}, {2}; {3}, {4}.
+3 R2: {1}, {2}; {3}, {4}.
+4 R1: {1}. R2: {2} (default route).
+5 PC1 pehle se IPv6 Automatic par hai: Command Prompt mein {1} chalao. Ab 2001:db8:1:0:... address aur RA se mila FE80:: gateway dikhta hai.
+6 Test: PC1 {1}. Packet flow kholo aur steps dekho: ARP ki jagah NDP (Neighbor Solicitation / Advertisement) hai.
+E "ipv6 unicast-routing" bhoolna: SLAAC ko prefix nahi milta aur router IPv6 packets phenk deta hai.
+E LAN par /48 ya /56: SLAAC ko /64 chahiye.
+E Link-local next hop wala static route bina exit interface ke.
+## lab-35
+O Teen routers par EIGRP AS 100 chalao taaki dono LAN milein, LAN interfaces passive karo, aur topology table padho (successor, feasible distance).
+1 Sab routers: {1} (AS number sab par same hona chahiye), {2}.
+2 R1: {1}, {2}, {3}.
+3 R2: {1}, {2}.
+4 R3: {1}, {2}, {3}.
+5 R2 par {1}: 2 neighbours. {2} mein D routes, AD 90.
+6 {1}: successor aur feasible distance (FD). Metric = 256 x (10^7/sabse kam BW kbps mein + kul delay/10).
+7 Test PC1 -> PC2.
+E Alag AS number: neighbour nahi bante (PacketShala "AS number mismatch" dikhata hai).
+E Galat wildcard (/30 ke liye 0.0.0.255 chal jaata hai, 255.255.255.0 nahi).
+E Router se router wale link ko passive karna: neighbour gayab.
+## lab-36
+O Teen routers par RIP version 2 chalao taaki dono LAN milein, auto-summary band karo, LAN interfaces passive karo, aur R routes padho (AD 120, metric = hops).
+1 Sab routers: {1}, {2}, {3}.
+2 R1: {1}, {2}, {3}. RIP sirf classful network leta hai, mask nahi.
+3 R2: {1} (isme uske dono links aa jaate hain).
+4 R3: {1}, {2}, {3}.
+5 R1 par {1}: 192.168.30.0/24 [120/2] ke saath: AD 120, 2 hops (R2 aur R3).
+6 {1}: version 2, networks aur passive interface. {2}: jo kuch RIP jaanta hai.
+7 Test PC1 -> PC2. Phir sirf R3 par router rip ke andar {1} likho aur dekho kaunse routes kis router se gayab hote hain.
+E "network" ke baad mask ya wildcard: RIP sirf classful network leta hai.
+E "version 2" sirf ek router par: woh doosron ke version 1 updates nahi sunta.
+E Router se router wale link ko passive karna: updates bahar nahi jaate.
+## lab-37
+O Teen routers par IPv6 address pehle se hain. Area 0 mein OSPFv3 chalao taaki PC1 aur PC3 milein, aur LAN ports passive karo.
+1 Sab routers: {1}. Iske bina OSPFv3 shuru nahi hota aur PC1 ko address nahi milta.
+2 Sab routers: {1}, phir R1 par {2}, R2 par {3} aur R3 par {4}. Router ID IPv4 address jaisa dikhta hai, aur in routers par koi IPv4 address nahi hai jahan se woh le sakein.
+3 OSPFv3 mein {1} command nahi hoti. Har port par on karo: {2}, {3}, aur baaki ports par bhi yahi.
+4 R1 aur R3: {1}, {2}. LAN phir bhi baanta jaata hai, par PCs ko Hello nahi jaata.
+5 R2 par {1}: 2 neighbours. Dhyan do: neighbour apne router ID se dikhta hai, aur routes uske FE80:: address ki taraf jaate hain.
+6 R1 par {1}: O routes, AD 110. Phir PC1 se 2001:DB8:3::10 ko ping karo.
+E Router ID nahi: "%OSPFv3-4-NORTRID" tab aata hai jab router par na IPv4 address hai na router-id.
+E "network" command dhoondhna. OSPFv3 interface ke andar on hota hai.
+E Ek port bhoolna: us port ka LAN doosre routers mein nahi aata.
+E Routers ke beech ka link passive karna.
+## lab-38
+O PCs ko aisa gateway do jo ek router kharab hone par bhi chale: VRRP group 1, virtual address 192.168.1.1. R1 master hai, par uska uplink toote to use master nahi rehna chahiye.
+1 R1: {1}. Object 1 uplink par nazar rakhta hai.
+2 R1: {1}, {2}, {3}, {4}.
+3 R2: {1}, {2}. Priority 100 hi rehti hai. VRRP mein preempt shuru se on hai (HSRP mein off).
+4 Dono par {1}: R1 Master, priority 120; R2 Backup. PC1 se server ko ping karo.
+5 Test: R1 par {1}, {2}. Priority 90 ho jaati hai aur R2 Master ban jaata hai. PC1 ko server phir bhi milta hai.
+6 {1} se R1 G0/1 wapas lao. R1 phir master ban jaata hai.
+7 PC1 par {1} dekho: gateway ka MAC virtual hai, 0000.5e00.0101 (01 = group number).
+E decrement bahut chhota: 120 - 10 = 110, phir bhi 100 se zyada, to R1 bina uplink ke master rehta hai.
+E Do routers par alag virtual address ya group number: dono master ban jaate hain.
+E PC ka gateway R1 ka asli address: tab backup router kaam nahi aata.
+## lab-39
+O Admin R1 mein AAA server (RADIUS) wale account se login karein. Local user admin tabhi chale jab server jawab na de.
+1 AAA-Server → Services → AAA: network client R1 jodo, address 192.168.1.1, key {1}, type RADIUS. Server anjaan router ko jawab nahi deta.
+2 R1: {1}. Ab har login ka faisla AAA karta hai.
+3 R1: {1}, {2}, {3}.
+4 R1: {1}. Pehle RADIUS. Local users tabhi, jab koi server jawab na de.
+5 Logout se pehle: {1}. Yeh kehna chahiye ki user authenticated hai.
+6 AdminPC se: {1}. Phir {2}: refused, kyunki server jawab deta hai aur admin ko nahi jaanta.
+7 AAA service band karo aur admin se phir try karo: ab chalta hai. Service phir on karo.
+E R1 aur server par alag key: request ignore hoti hai, R1 samajhta hai server band hai.
+E Server par client ka address woh nahi jisse R1 bhejta hai.
+E "group radius" bina "local" ke: server band ho to koi login nahi kar sakta.
+E Yeh sochna ki server ke "no" ke baad local user chalega. Reject final hota hai.
+## lab-40
+O Kisi mehmaan ne SW1 Fa0/10 mein router laga diya. Woh router advertisement bhejta hai, isliye PCs ko galat IPv6 address bhi mila. RA guard se roko, aur PC ports par broadcast storm ki limit lagao.
+1 PC1: {1}. Kaunsa IPv6 prefix aur gateway mila? 2001:DB8:BAD is network ka nahi hai.
+2 SW1: {1}, {2}. Phir {3}, {4}.
+3 Sab access ports: {1}, {2}. Ab wahan se aane wale router advertisement phenk diye jaate hain.
+4 Asli router wala port: {1}, {2}.
+5 PC ports: {1}, {2}, {3}. 20 % se zyada broadcast par port band ho jaata hai.
+6 PC1 phir dekho: sirf prefix 2001:DB8:1 bacha hai.
+E Asli router ke port par host policy: phir kisi PC ko IPv6 address nahi milta.
+E RA guard sirf mehmaan wale port par. Agla mehmaan doosre port mein lagayega.
+E Storm control ki limit bahut kam: saadharan ARP aur DHCP bhi use chala dete hain.
+## lab-41
+O R1 ki config SSH (SCP) se file server par copy karo, aur R1 ko bhi SCP server banao taaki admin usse files le sake.
+1 R1: pehle {1} se save karo.
+2 R1: {1}. Remote host 192.168.1.20, user backup, file r1-backup.cfg, password Backup123.
+3 FileServer → Services → SFTP: file kholo aur dekho.
+4 Ab ulti taraf. SCP SSH par chalta hai, isliye R1 ko SSH chahiye: {1}, {2} (2048).
+5 R1: {1}, {2}, {3}, {4}, aur {5}.
+6 AdminPC: {1}, password Admin123. Phir {2}.
+7 Wapas laana try karo: R1 ka hostname badlo, phir server se {1}. Purana naam wapas aa jaata hai.
+E Router ke SCP user ka privilege 15 nahi: copy mana ho jaati hai.
+E vty lines par sirf Telnet: SCP ko SSH chahiye.
+E Internet par iske liye TFTP: na password, na encryption.
+## lab-42
+O DNS server par zone office.local bharo aur PC1 se nslookup ke saath har record test karo.
+1 DNS-Server → Services → DNS. **A** records jodo: web.office.local → 192.168.1.30, mail.office.local → 192.168.1.40, ns1.office.local → 192.168.1.20.
+2 **AAAA**: web.office.local → 2001:db8:1::30.
+3 **CNAME** (doosra naam): www.office.local → web.office.local.
+4 **MX** (domain ka mail server): office.local → 10 mail.office.local. **NS**: office.local → ns1.office.local.
+5 **PTR** (address se naam): 192.168.1.30 → web.office.local.
+6 PC1: {1}, {2}, {3}, {4}, {5}.
+7 PC1 → Web Browser: http://www.office.local kholo.
+E MX record jo IP address ki taraf hai. Use naam chahiye, aur us naam ka A record.
+E Aise naam ka CNAME jiska A record bhi hai.
+E PTR record bhoolna, phir sochna ki ulta lookup kyun khaali hai.

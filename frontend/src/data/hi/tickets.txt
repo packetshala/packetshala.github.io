@@ -1,0 +1,199 @@
+## tr-wrong-ip
+S PC3 wala HR user: "Aaj subah IT ne mera PC naya kiya, tab se kuch nahi khulta. Server bhi nahi."
+H User se shuru karo: PC3 par {1} chalao aur IP plan se milao.
+H VLAN 20 ka subnet kaunsa hai? Kya PC3 ka address usme hai?
+H PC3 ko 192.168.20.10 hona chahiye.
+W PC3 par 192.168.21.10 laga hai, jo VLAN 20 ke subnet 192.168.20.0/24 ke bahar hai.
+Y Host sirf apne subnet se seedhi baat karta hai. 192.168.21.10/24 ke saath PC3 samajhta hai ki uska gateway 192.168.20.1 doosre network mein hai, isliye woh gateway ke liye ARP bhi nahi kar pata.
+F PC3 ko wapas **192.168.20.10 / 255.255.255.0**, gateway 192.168.20.1 do (Config tab ya {1}). Ab address aur gateway ek hi subnet mein hain aur ARP chal jaata hai.
+## tr-wrong-mask
+S PC3 (HR) ko server, Internet, yahan tak ki gateway 192.168.20.1 bhi nahi milta. IP address sahi dikhta hai.
+H PC3 par {1} dhyan se dekho: chaaron line, sirf IP nahi.
+H 192.168.20.10 aur mask 255.255.255.248 ka subnet nikaalo (Subnetting Calculator). Kya 192.168.20.1 usme hai?
+W PC3 ka mask 255.255.255.0 (/24) ki jagah 255.255.255.248 (/29) hai.
+Y /29 ke saath PC3 samajhta hai ki uska subnet 192.168.20.8 - 192.168.20.15 hai. Gateway 192.168.20.1 iske bahar hai, to PC apne chhote subnet se bahar kuch nahi bhej sakta. (Mazedaar baat: bahut BADA mask, jaise /16, aksar phir bhi "chal" jaata hai, kyunki Cisco router proxy ARP se jawab deta hai. Isse galti chhup jaati hai.)
+F Mask **255.255.255.0** karo. Ab gateway 192.168.20.1 PC3 ke subnet mein hai, ARP chalta hai aur door ka traffic bhi jaata hai.
+## tr-wrong-gateway
+S PC3 VLAN 20 ke doosre devices ko ping kar leta hai, par doosre subnet mein kuch nahi milta.
+H Local chalta hai, door ka nahi: host door ke network ke liye kiska use karta hai?
+H PC3 ka gateway R1 ke VLAN 20 sub-interface se milao (R1 par {1}).
+W PC3 ka default gateway 192.168.20.254 hai. Yeh address kisi device ka nahi.
+Y Door ke address ke liye PC gateway ka ARP karta hai. .254 ke liye koi jawab nahi deta, isliye har packet PC par hi ruk jaata hai.
+F Gateway **192.168.20.1** karo (R1 G0/0.20).
+## tr-shutdown
+S Kisi ko server nahi milta, www.branch.local bhi nahi khulta, par Internet chalta hai.
+H Canvas par R2 ke paas wali link lights dekho.
+H R2 par {1} chalao. "administratively down" ka kya matlab hai?
+W R2 GigabitEthernet0/0 (server LAN) kisi ne shutdown kar diya tha.
+Y {1} port band kar deta hai. Connected route 192.168.50.0/24 R2 aur OSPF se gayab ho jaata hai, isliye server subnet kisi ko nahi milta.
+F R2 par {1} → {2}.
+## tr-vlan-mismatch
+S Cable badalne ke baad PC3 (HR) apne gateway 192.168.20.1 ko bhi ping nahi kar pata. PC ki IP settings sahi hain.
+H PC ki settings sahi hain, to switch ka port dekho.
+H SW1 par {1}: Fa0/3 kis VLAN mein hai?
+W SW1 Fa0/3 (PC3) VLAN 20 ki jagah VLAN 10 mein hai.
+Y Access VLAN tay karta hai ki PC kis broadcast domain mein hai. VLAN 10 mein 192.168.20.1 ka ARP R1 ke VLAN 10 sub-interface tak jaata hai. Woh address uska nahi, isliye jawab nahi aata.
+F SW1 par {1} → {2}.
+## tr-trunk-error
+S Switch badalne ke baad sab users ka network gaya. PCs par 169.254.x.x dikhta hai.
+H 169.254.x.x matlab DHCP fail. DHCP server kahan hai aur request wahan kaise jaati hai?
+H SW1 par {1}.
+W SW1 G0/1 (R1 wala uplink) {1} kar diya gaya, isliye usme sirf VLAN 1 bina tag ke jaata hai.
+Y Router-on-a-stick ko 802.1Q tag chahiye: R1 tag 10 ya 20 wale frame maangta hai. VLAN 10/20 ka traffic SW1 se nikalta hi nahi, isliye DHCP aur routing dono fail.
+F SW1 par {1} → {2}, phir PC1 aur PC2 par DHCP renew ({3}).
+## tr-static-route
+S Andar ke applications chalte hain, par Internet kisi ka nahi.
+H PC se 8.8.8.8 ka trace karo: kahan rukta hai?
+H R2 par {1}: "Gateway of last resort" hai kya?
+W R2 ka ISP (203.0.113.1) wala static default route hata diya gaya.
+Y R2 ke paas Internet ka route nahi, isliye packet phenk deta hai. {1} sirf wahi default route baantta hai jo maujood ho, to R1 ka O*E2 route bhi gaya.
+F R2 par {1}.
+## tr-ospf-error
+S Branch ke PCs VLAN ke beech ping karte hain, par HQ (server) aur Internet kuch nahi.
+H R1 aur R2 par {1}.
+H R1 par {1}: passive interfaces dekho.
+W R1 par OSPF mein G0/1 (R2 wala link) passive kar diya gaya.
+Y Passive interface apna network baantta hai, par Hello na bhejta hai na leta hai, isliye R2 se neighbour nahi banta. Neighbour nahi to R1 ko na 192.168.50.0/24 ka route milta hai na default route.
+F R1 par {1} → {2}. Passive sirf LAN wale interface hone chahiye.
+## tr-dhcp-failure
+S Sales PCs (VLAN 10) ko 169.254.x.x milta hai. HR (VLAN 20) theek hai.
+H Sirf VLAN 10 fail hai: dono DHCP pools milao: {1}.
+H Router woh pool chunta hai jiska network us interface se match kare jahan request aayi.
+W SALES pool ka network 192.168.11.0/24 kar diya gaya, jo R1 G0/0.10 (192.168.10.1/24) se match nahi karta.
+Y Discover G0/0.10 par aata hai to R1 192.168.10.0/24 ka pool dhoondhta hai. Nahi milta, request chhod deta hai, aur PC APIPA le lete hain.
+F R1 par {1} → {2}, phir PC1 aur PC2 par {3}.
+## tr-dns-failure
+S Sales users: "Intranet aur Internet ki sites nahi khulti, par {1} chalta hai!" HR (static PC3) theek hai.
+H IP se ping chalta hai, naam se nahi: naam ko IP mein kaun badalta hai?
+H PC1 par {1}: DHCP se kaunsa DNS server mila?
+W SALES DHCP pool DNS server 192.168.50.10 ki jagah 192.168.50.100 deta hai.
+Y PC apna DNS sawaal aise server ko bhejte hain jo hai hi nahi, isliye har naam ka lookup time out. IP ka raasta bilkul theek hai.
+F R1 par {1} → {2}, phir Sales PCs par DHCP renew karo taaki naya DNS server mile.
+## tr-acl-blocking
+S Server ko sab ping kar lete hain, par intranet ki website nahi khulti.
+H Ping chalta hai, HTTP nahi: khaas protocol ya port ko kaun rok sakta hai?
+H R2 par {1} aur {2} (hits ki ginti dekho).
+W R2 G0/0 (outbound) ki extended ACL 110 server ke TCP port 80 ko deny karti hai.
+Y ACL upar se neeche padhi jaati hai; pehli line 192.168.50.10 ke web traffic se match karti hai aur use rok deti hai. ICMP {1} se match karta hai, isliye ping chalta hai.
+F Filter hatao: {1} → {2} (chaho to {3} bhi). ACL kisi aur wajah se chahiye ho, to deny se pehle www (port 80) ko permit karo.
+## tr-nat-misconfig
+S Branch users ko Internet nahi milta, par HQ ke server ko milta hai.
+H 8.8.8.8 ka traceroute R2 tak pahunchta hai, yaani routing theek hai. ISP tak jaane se pehle private address ke saath kya hona chahiye?
+H R2 par {1} aur {2}: kaunse interface inside/outside hain?
+W R2 G0/1 (branch ki taraf) se {1} hat gaya.
+Y PAT sirf un packets ko badalta hai jo inside interface se aayein aur outside se jaayein. Branch ka traffic G0/1 par aata hai, isliye private address ke saath hi nikal jaata hai aur ISP use phenk deta hai. Server ka traffic G0/0 (ab bhi inside) se aata hai, isliye chalta hai.
+F R2 par {1} → {2}.
+## tr-duplex-mismatch
+S Sab khulta hai, par slow. "Kuch ping kho jaate hain aur bade downloads ruk jaate hain." SW1 par port settings "behtar" karne ke baad shuru hua.
+H Kuch down nahi hai, to errors dhoondho: PC1 par {1}, kitne jawab gayab hain gino.
+H SW1: {1}. R1: {2}. Dono taraf ka duplex milao, CRC aur collision counters padho.
+H Autonegotiation wala port kya karta hai jab doosri taraf negotiate na kare?
+W SW1 G0/1 par fixed value hai ({1}, {2}), aur R1 G0/0 auto par. Yeh duplex mismatch hai: SW1 full duplex, R1 half duplex.
+Y Fixed speed aur duplex wala port negotiate karna band kar deta hai. Auto side speed to naap leti hai, par duplex nahi, isliye half duplex leti hai. Full side jab chahe bhejti hai, half side ko collision dikhta hai: R1 par late collisions, SW1 par CRC errors, aur frames kho jaate hain. Link up hi rehta hai.
+F SW1 G0/1 ko wapas auto karo: {1} → {2} → {3}. (Dono taraf same fixed value bhi chalti hai, par auto behtar hai.)
+## tr-speed-mismatch
+S Kal raat ke kaam ke baad branch server aur Internet se kat gaya. VLAN 10 aur VLAN 20 aapas mein baat karte hain.
+H R1 par {1}: G0/1 ki state kya hai? Kisi ne shutdown nahi likha.
+H Dono routers par {1}.
+W R1 G0/1 par 100 Mb/s aur R2 G0/1 par 1000 Mb/s fixed hai.
+Y Alag speed wale do ports ek doosre ka signal nahi samajhte, isliye link dono taraf down rehta hai (down/down). Duplex mismatch se yeh alag hai: wahan link up hota hai par errors aate hain.
+F Dono routers ke G0/1 par {1}.
+## tr-broken-cable
+S Rack hatane ke baad se server kisi ko nahi milta. Internet chalta hai.
+H R2 par {1}: G0/0 "administratively down" hai ya "down"? Farak kya hai?
+H SW2: {1}, phir {2}.
+W R2 G0/0 aur SW2 G0/1 ke beech ki cable tooti hai.
+Y "administratively down" = kisi ne shutdown likha. Bina shutdown ke "down / down" = signal nahi: cable tooti ya nahi lagi, ya doosri taraf band. TDR test batata hai taar kahan khatam hota hai.
+F Canvas par R2 aur SW2 ke beech ki cable par click karo aur **Replace with a new cable** dabao.
+## tr-long-cable
+S PC3 ko building ke doosre kone ke kamre mein le gaye. Tab se connection thodi der ke liye toot-ta hai aur files slow aati hain. Baaki PCs theek hain.
+H PC3 par {1}. Kitne jawab gayab hain?
+H SW1: {1} aur {2}. Kya duplex dono taraf same hai?
+H {1} (pehle test chalao) lambai dikhata hai.
+W PC3 se SW1 ki copper cable 135 m lambi hai.
+Y Copper Ethernet 100 m ke liye bana hai. Usse lambi cable par signal kamzor hota hai, kuch frames kharab pahunchte hain. Switch ko galat FCS (CRC error) dikhta hai aur woh frame phenk deta hai. Speed aur duplex sahi hain, problem sirf counters mein dikhti hai.
+F Chhota raasta lo: cable par click karke **Replace with a new cable** dabao. Asli building mein beech mein switch rakho, ya lambe hisse ke liye fibre lo.
+## tr-dns-record
+S "Intranet www.branch.local nahi khulta, par baaki sab websites chalti hain." Sab PCs par yahi haal.
+H Internet ke naam chalte hain, yaani DNS server jawab deta hai. Intranet ke liye kya jawab deta hai? {1}.
+H Us address ko {1} aur IP plan se milao.
+W Server1 par www.branch.local ka A record 192.168.50.110 ki taraf hai. Web server 192.168.50.10 hai.
+Y DNS chalta hai, par galat jawab deta hai. Browser aise address se connection kholta hai jo kisi ka nahi, isliye time out.
+F Server1 → Services → DNS: galat record hatao aur **A** www.branch.local → 192.168.50.10 jodo. Asli PC purana jawab kuch der yaad rakhta hai: {1} use saaf karta hai.
+## tr-dhcp-exhausted
+S Address plan "saaf" karne ke baad se Sales PCs ko 169.254.x.x milta hai. HR theek hai.
+H Is baar pool aur uska network sahi hai. R1 par {1}: har line padho.
+H Sab excluded ranges hatane ke baad 192.168.10.0/24 ke kitne address bachte hain?
+W R1 192.168.10.1 - .9 aur 192.168.10.10 - .254, dono exclude karta hai. Dene ko kuch nahi bacha.
+Y Excluded range kabhi client ko nahi milti. Dono ranges milkar poora subnet hai, isliye R1 ko Discover milta hai par dene ko address nahi.
+F R1 par {1}, phir Sales PCs par {2}.
+## tr-ospf-timers
+S "OSPF tuning" ke baad branch ka server aur Internet gaya. R1 ab bhi 10.0.12.2 ko ping karta hai.
+H R1 10.0.12.2 tak pahunchta hai, yaani link par layer 1 se 3 theek hai. {1}?
+H R1 aur R2 par {1}: area, network type, Hello aur Dead milao.
+W R1 G0/1 har 5 second mein Hello bhejta hai, R2 har 10 second mein.
+Y Do OSPF routers tabhi neighbour bante hain jab area, subnet, Hello aur Dead timers, aur authentication same ho. Alag timers par har router doosre ka Hello chhod deta hai. Neighbour nahi, route nahi.
+F R1 par {1} → {2} (wapas 10 second).
+## tr-ospf-auth
+S Kal raat R1 aur R2 par OSPF ko password se bachaya gaya. Tab se branch ke paas na server hai na Internet.
+H R1 par {1} khaali hai, par R1 10.0.12.2 ko ping kar leta hai.
+H Dono routers par {1}: dono message digest use karte hain. {2} mein key ek-ek akshar milao.
+W R1 ki key **Branch77** hai, R2 ki **branch77**.
+Y Key mein chhote-bade akshar ka farak hota hai. Har router apni key se checksum nikaalta hai. Doosri taraf ka checksum match nahi karta, isliye Hello phenk diye jaate hain aur neighbour nahi banta.
+F Dono routers par same key, jaise R2 par: {1} → {2}.
+## tr-v6-routing-off
+S PC1 ke paas sirf FE80 se shuru hone wala address hai. PC2 ko bhi LAN 1 nahi milta.
+H Kaunsa message PC ko uske LAN ka prefix batata hai, aur kaunsa device use bhejta hai?
+H R1 aur R2 par {1}: kiske paas kaunsi line nahi hai?
+W R1 par {1} nahi hai.
+Y Is command ke bina router apne IPv6 address to rakhta hai, par IPv6 packets aage nahi bhejta aur router advertisement nahi bhejta. PC1 sirf link-local address (FE80::/10) banata hai, jo sirf apne LAN mein chalta hai.
+F R1 par global config mode mein {1}.
+## tr-v6-prefix-length
+S R1 ke paas LAN 1 ka address hai aur IPv6 routing on hai. PC1 ko phir bhi global address nahi milta.
+H R1 par {1} address dikhata hai, par sab kuch nahi. {2} dekho: subnet kya hai?
+H SLAAC router se prefix leta hai aur apne 64 bits jodta hai. To prefix kitna lamba ho sakta hai?
+W R1 G0/0 par 2001:DB8:1::1/64 ki jagah /80 hai.
+Y SLAAC mein PC aakhri 64 bits khud banata hai (EUI-64 ya random). 80 + 64 bits 128 se zyada hai, isliye /80 prefix kaam nahi aata aur PC bina global address ke rehta hai.
+F R1 par {1} → {2} → {3}.
+## tr-v6-next-hop
+S Har PC apne gateway tak jaata hai, par PC1 aur PC2 ek doosre tak nahi. R1 ke paas LAN 2 ka sahi route hai.
+H Request ko jaane ka raasta chahiye, jawab ko wapas ka. Dono routers ke routes dekho.
+H R2 par {1} aur {2}.
+W R2 ka static route 2001:DB8:12::11 ki taraf hai. R1 2001:DB8:12::1 hai.
+Y PC1 ka echo request PC2 tak pahunchta hai. Jawab R2 tak aata hai, jo neighbour 2001:DB8:12::11 dhoondhta hai. Neighbour solicitation ka jawab koi nahi deta, to R2 jawab phenk deta hai. Ping ko dono taraf ka raasta chahiye.
+F R2: {1}, phir {2}.
+## tr-v6-wrong-address
+S PC2 par address haath se likha gaya. Woh apne gateway tak bhi nahi pahunchta.
+H PC2 aur R2 G0/0 ka address bina chhota kiye, group by group likho.
+H Ek LAN mein kaunse chaar groups same hone chahiye?
+W PC2 par 2001:DB8:**20**::10/64 hai. LAN 2001:DB8:**2**::/64 hai.
+Y 2001:DB8:2::/64 = 2001:0DB8:0002:0000, aur 2001:DB8:20::/64 = 2001:0DB8:0020:0000. Zero sirf group ke shuru se hatate hain, aakhir se kabhi nahi. Isliye yeh do alag networks hain.
+F PC2 → Config → IPv6 Static: **2001:DB8:2::10/64**, gateway 2001:DB8:2::1.
+## tr-voice-option150
+S DHCP server badalne ke baad kisi phone par number nahi. PCs chalte hain, aur phones ke paas IP address hai.
+H Phones ke paas power, sahi VLAN aur address hai. Phone ko aage kya pata hona chahiye? Phone par click karke display padho.
+H Do pools milao: R1 par {1}. Kaunsi line phone ko batati hai ki call manager kahan hai?
+W R1 ke pool VOICE mein {1} nahi hai.
+Y DHCP option 150 se phone ko call manager ka address milta hai. Iske bina phone ke paas address aur gateway hai, par pata nahi file kahan se le aur register kahan ho. PCs ko yeh option nahi chahiye, isliye woh chalte hain.
+F R1: {1} → {2}.
+## tr-voice-vlan
+S Asha ka naya phone number 101 ke saath chalta hai. Agle port par Ravi ke phone par number nahi, par uske peeche ka PC chalta hai.
+H Ek phone chalta hai, yaani call manager aur pool theek hain. Do switch ports mein farak kya hai?
+H SW1 par {1} aur {2}. Phone ka address kya hai? (R1 par {3})
+W SW1 Fa0/2 par {1} nahi hai.
+Y Switch phone ko uska voice VLAN CDP se batata hai. Is line ke bina phone bina tag ke bhejta hai, data VLAN 10 mein pahunchta hai aur pool DATA se address leta hai. Us pool mein option 150 nahi. PC waise bhi VLAN 10 use karta hai, isliye chalta hai.
+F SW1: {1} → {2}.
+## tr-mail-mx
+S Asha aur Ravi ek doosre ko likh sakte hain. sam@partner.local ko har e-mail error 550 ke saath wapas aata hai. Partner-Server ping ka jawab deta hai.
+H PC1 ke e-mail program mein poora error padho: kaunsa server mail mana karta hai?
+H Mail server doosre domain ka server kaise dhoondhta hai? PC1 par {1} aur {2}.
+W partner.local ka MX record {1} ki taraf hai, yaani apne hi server ki taraf.
+Y MX record batata hai ki domain ka mail kaunsa server leta hai. Mail-Server partner.local ka MX poochta hai, apna hi naam milta hai aur mail khud ko de deta hai. Woh sirf shop.local ke users jaanta hai aur 550 ke saath mana karta hai. Ping se yeh nahi dikhta, kyunki network theek hai.
+F Mail-Server → Services → DNS: galat MX record hatao aur **MX** partner.local → {1} jodo.
+## tr-hub-duplex
+S PC3 aur PC4 purane hub se jude hain. Ping chalta hai, par file copy karne mein bahut der lagti hai. Baaki sab PCs fast hain.
+H Ping chhota hota hai aur ek-ek packet bhejta hai, isliye yeh galti chhup jaati hai. Counters dekho: SW1 par {1}.
+H Hub full duplex nahi kar sakta. Switch ka port kya use karta hai? ({1}: "a-" ke bina "full" haath se lagaya gaya)
+W SW1 Fa0/3 par {1} hai, par hub sirf half duplex karta hai.
+Y Switch jab chahe bhejta hai, kyunki full duplex mein collision nahi hote. Hub ki taraf collision hote hain, isliye frames kharab hote hain: ek taraf CRC errors, doosri taraf late collisions. TCP sab kuch dobara bhejta hai, aur badi files bahut slow ho jaati hain.
+F SW1: {1} → {2}, {3}. Behtar: hub ki jagah switch lagao.

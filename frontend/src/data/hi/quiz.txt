@@ -1,0 +1,448 @@
+lejd8s|Beech ka device (intermediary) kaunsa hai?|Switch, router, firewall aur AP end devices ke beech data le jaate hain.
+hjwz5j|Aam taur par ek building ka, organization ka apna network kya kehlata hai?|LAN = local network, ek hi control mein.
+o95bv8|Router kis OSI layer par tay karta hai ki packet kahan jaaye?|Router destination IP address dekhta hai (Layer 3).
+2gormb|Cisco router ka interface shuru mein kis state mein hota hai?|"no shutdown" likhne tak router ke interface band (shutdown) rehte hain.
+1jw43bu|IP wala interface up hote hi kaunsa route khud ban jaata hai?|Up interface "C" (connected) aur "L" (local) route jodta hai.
+1dmuch0|Destination MAC table mein nahi hai: switch us frame ka kya karta hai?|Unknown unicast frame sab ports par bheja jaata hai (flood).
+dqsltz|MAC table banane ke liye switch kaunsa address seekhta hai?|Aane wale frame ka source MAC.
+jbu4ia|Aath PC ek hub se jude hain. Collision domain kitne?|Hub har signal dohrata hai, to sab ports ek hi collision domain hain. Switch par aath hote.
+1bylt4z|Firewall "stateful" kis wajah se hota hai?|Woh connection table rakhta hai.
+azb4kq|NGFW mein kya hota hai jo saadhe packet filter mein nahi?|NGFW application pehchaanta hai aur intrusion prevention deta hai.
+1trgwkr|Lightweight AP ko kaun sambhalta hai?|WLC, CAPWAP ke zariye.
+j75gmd|AP par SSID "Staff" VLAN 10 mein aur "Guest" VLAN 30 mein hai. AP wala switch port kaisa ho?|Ek link par kai VLAN = 802.1Q trunk.
+oja0q1|DNS ka sawaal aam taur par kis protocol aur port par jaata hai?|UDP 53 (bade jawab aur zone transfer ke liye TCP 53).
+14smhcm|Bina login ke router config backup ke liye kaunsi service?|TFTP: simple, UDP 69, login nahi.
+ihwf9k|Two-tier campus mein kaunsi layers ek ho jaati hain?|Collapsed core = distribution aur core ek saath.
+1e0544r|Spine-leaf mein har leaf switch kisse juda hota hai?|Har leaf har spine se.
+1q9sd67|Transport layer ka PDU kya hai?|TCP/UDP segment banate hain (UDP: datagram).
+1vw7vw5|MAC address kaunsi layer use karti hai?|Data Link layer (Ethernet).
+1kbvj3x|OSPF kis layer par chalta hai?|OSPF Layer 3 ka routing protocol hai, seedha IP mein jaata hai (protocol 89).
+gf4pyp|OSI Layer 3 TCP/IP ki kis layer ke barabar hai?|Internet layer = OSI Network layer.
+zkqt0a|TCP/IP Transport layer mein kaunse protocols hain? (Do chuno)|TCP aur UDP.
+1x3i4hn|Ethernet frame mein FCS field kis kaam ka hai?|Frame Check Sequence ek CRC hai, jisse kharab frame pakda jaata hai.
+1zyl15|64 bytes se chhote Ethernet frame ko kya kehte hain?|Runt.
+1karirj|MAC address mein kitne bits hote hain?|48 bits.
+158rd7u|PC1 (192.168.1.10) gateway se hokar 10.1.1.10 ko packet bhejta hai. Destination MAC kiska hota hai?|Door ke address ke liye frame gateway ke MAC par jaata hai.
+1tg4coj|Kaunsa address private hai?|172.16.0.0/12 mein 172.16.0.0 se 172.31.255.255 aate hain.
+1wy3hm0|/26 mein kitne host address use ho sakte hain?|2^6 - 2 = 62.
+m7w804|Windows PC par 169.254.33.10 hai. Sabse sambhav wajah?|DHCP fail ho to APIPA lagta hai.
+10usip7|2001:0db8:0000:0000:0000:0000:0000:0001 ka sahi chhota roop kaunsa hai?|Shuru ke zero hatao, aur zero ki ek line ko :: se badlo.
+5s0e9y|IPv6 link-local address ka prefix kaunsa hai?|FE80::/10.
+4jdvl9|Three-way handshake kaunsa protocol karta hai?|TCP: SYN, SYN-ACK, ACK.
+14ntwkn|Kaunse applications aam taur par UDP use karte hain? (Do chuno)|DHCP (67/68) aur TFTP (69).
+1gs6m9r|SSH ka port kaunsa hai?|TCP 22.
+161w4d9|ARP request ka destination MAC kya hota hai?|ARP request broadcast hota hai.
+w96b7u|Router ka pehla ping aksar ".!!!!" kyun dikhata hai?|Jis packet se ARP shuru hua, IOS use phenk deta hai.
+3wwy27|Traceroute kis ICMP message par chalta hai?|TTL khatam hone par har hop ICMP Time Exceeded bhejta hai.
+15c6t6u|Cisco ping mein "U" ka kya matlab hai?|ICMP unreachable mila.
+12sxduw|Bina Auto-MDIX ke do switches ke beech kaunsi cable lagti hai?|Ek jaise devices ke liye crossover.
+qy3rcc|UTP Ethernet cable zyada se zyada kitni lambi?|100 metre.
+kpf9ed|Sabse lambi doori ke liye kaunsa fibre?|Laser wala single-mode fibre kai kilometre jaata hai.
+1opn6fz|Switch port auto par hai, PC par 100/full fixed. Switch port kya lega?|Speed pata chal jaati hai, duplex nahi, isliye 10/100 par half duplex.
+rvtzs5|Duplex mismatch ka nishaan kaunsa hai?|Half duplex wali taraf late collisions.
+1opntj3|2.4 GHz ke kaunse channels aapas mein nahi takraate?|Zyada tar jagah 1, 6 aur 11.
+q7y1gt|802.11 network kaunsa access method use karta hai?|Wireless mein collision avoidance (CSMA/CA).
+wzxmox|Kaunsa hypervisor seedha server hardware par chalta hai?|Type 1 = bare metal (ESXi, Hyper-V, KVM).
+1ipwy31|Container host ke saath kya share karta hai?|Host ka kernel. VM ka apna OS hota hai.
+v1xjq0|VRF router ko kya deta hai?|Har VRF ki apni routing table; alag VRF mein same subnet bhi ho sakta hai.
+1fd4c6d|Ek host ke VM asli network se kaise judte hain?|vNIC -> vSwitch -> asli NIC (aksar trunk).
+zzrpmu|Har VLAN kya banata hai?|Apna alag broadcast domain.
+19f1y13|Ek hi switch par do PC VLAN 10 aur VLAN 20 mein hain. Baat karne ke liye kya chahiye?|VLAN ke beech traffic ko routing chahiye.
+1kkfoka|Access port end device ko kaise frames bhejta hai?|Bina tag ke (untagged).
+1xa3a3j|Fa0/3 ka operational mode aur access VLAN kaunsa command dikhata hai?|"show interfaces x switchport" dono dikhata hai.
+w3tpnc|Dono switch ports "dynamic auto" par hain. Nateeja?|Auto sirf intezaar karta hai; do intezaar karne wale trunk nahi banate.
+1mxbui7|Purane allowed VLAN hataye bina VLAN 40 kaise jodein?|"add" list mein jodta hai.
+1uo238r|Trunk par frames ko tag karne ka standard?|IEEE 802.1Q, 4 byte ka tag.
+153enu3|802.1Q tag mein VLAN ID ke kitne bits hain?|12 bits = 4096 values.
+146wpwt|802.1Q trunk par kaunse frames bina tag ke jaate hain?|Native VLAN ke (default VLAN 1).
+j0lwp8|802.1Q trunk par bina tag wala frame aaye to kya hota hai?|Bina tag = native VLAN.
+lmoke2|Native VLAN ko khaali VLAN kyun banate hain?|Isse double-tagging attack ka khatra kam hota hai.
+1vg4b8y|Router-on-a-stick mein router wala switch port kaisa ho?|Trunk: router ko har VLAN ke tag wale frames milte hain.
+189fgtl|Multilayer switch par SVI ke beech routing ke liye kaunsa command zaroori hai?|Kai L3 switch par routing shuru mein band hoti hai ("ip routing").
+9sr7va|CDP kis layer par chalta hai?|Seedha Layer 2 par.
+1ts430u|CDP neighbour ka IP address kaunsa command dikhata hai?|"detail" wala option.
+vcc7in|LLDP kaunse standard mein hai?|IEEE 802.1AB.
+1hxpy52|LLDP ka default holdtime?|120 s (CDP ka 180 s).
+15vx12f|LACP ke kaunse modes se EtherChannel banta hai?|Kam se kam ek taraf active.
+1g8ccpu|EtherChannel ka STP mein bada fayda?|STP poore Port-channel ko ek interface maanta hai.
+kl8tmo|LACP EtherChannel mein kitne active links ho sakte hain?|Aath active (baaki standby).
+xe3wco|STP root bridge kaise chuna jaata hai?|Sabse chhota Bridge ID jeet-ta hai.
+1kzb457|1 Gbps link ka default STP cost (short method)?|1 Gbps = 4, 100 Mbps = 19, 10 Gbps = 2.
+1bylxe3|PortFast port par BPDU aaye to kaunsa feature use err-disabled karta hai?|BPDU guard.
+qz8714|RSTP mein root tak ka backup raasta kaunsa port role hai?|Alternate port, jo root port ki jagah turant le leta hai.
+i3uhmr|802.1D ke blocking aur listening ki jagah RSTP mein kaunsi state hai?|Discarding.
+4sz0rm|Lightweight AP WLC se kis protocol par baat karta hai?|CAPWAP: UDP 5246 (control) aur 5247 (data).
+tmi6bk|WLC na mile tab bhi branch mein AP ka kaunsa mode client traffic chalata rehta hai?|FlexConnect (local switching).
+1ief4ol|Har user ka alag login RADIUS se: kaunsa security mode?|Enterprise = 802.1X/EAP aur RADIUS.
+iy84y9|OSPF ka default administrative distance?|110.
+19hlepw|Seedhe jude network ka route code?|C = connected; L = apna host route.
+1j2actj|"[110/20]" mein 20 kya hai?|Doosra number metric hai.
+sk7p4v|R1 par LAN2 ka static route hai, phir bhi LAN1 se LAN2 ka ping fail. R2 par koi route nahi. Kya kami hai?|Jawab ko wapas ka route chahiye.
+1qpy97e|Static route ka default AD?|1.
+1b9mvrx|Default route kaunsa hai?|Prefix length 0 sabse match karta hai.
+9quudf|Layer 2 switch ko door ke management PC tak kaunsa command pahunchata hai?|L2 switch: ip default-gateway.
+jo9zkf|Router 10.0.0.0/8 OSPF se seekhta hai. Floating backup kaunsa static route hai?|AD 110 se bada hona chahiye.
+gy19vk|OSPF kis type ka routing protocol hai?|Link-state, SPF ke saath.
+1ys44yj|/30 network 10.0.12.0 ka sahi wildcard mask?|/30 = 255.255.255.252 -> wildcard 0.0.0.3.
+38x0sf|Na router-id hai na loopback. OSPF router ID kaise chunta hai?|Up interface ka sabse bada IP.
+1ba4915|OSPF neighbour banne ke liye kya same hona chahiye? (Do chuno)|Area aur timers same; process ID sirf local; router ID alag hona chahiye.
+nghzat|Interface ki OSPF priority 0 hai. Matlab?|Woh DR/BDR nahi ban sakta.
+mkdi48|Ek LAN par do DROTHER ke beech aakhri normal state?|DROTHER sirf DR/BDR ke saath FULL banata hai.
+ucakid|RIP ka metric kya hai?|Hops, zyada se zyada 15.
+sn7zep|RIP mein kitne hops ka matlab "unreachable" hai?|16.
+1ftexh5|RIPv2 mein kya hai jo RIPv1 mein nahi? (Do chuno)|Dono hop count aur AD 120 use karte hain; v2 classless hai aur multicast bhejta hai.
+1y25078|RIP ka AD?|EIGRP 90, OSPF 110, RIP 120.
+1rd625v|Router rip mein "network 10.1.1.0" likha. Router kya save karta hai?|RIP classful leta hai; 10.x class A hai (10.0.0.0).
+uwxg51|Internal EIGRP route ka AD?|Internal 90, external 170.
+a0t6st|EIGRP neighbour banne ke liye kya match hona chahiye? (Do chuno)|AS number aur K values; router ID alag hona chahiye.
+1lmmf8k|Raasta feasible successor kab hota hai?|Jab uska reported distance FD se chhota ho (feasibility condition).
+11iiss9|EIGRP ka default metric kin values se banta hai?|K1 aur K3: bandwidth aur delay.
+1j59exy|RIP se aaya redistributed route OSPF mein kaise dikhta hai?|Default: external type 2 (O E2).
+11ll9w5|External EIGRP route ka AD?|D EX = 170.
+usbbid|RIP mein redistribute karte waqt metric kyun dete hain?|RIP ko doosre protocol ke routes ke liye hop count chahiye.
+1nr8cai|Kaunsa FHRP open standard hai?|VRRP (IETF).
+1xn7nga|HSRP ki default priority?|100; badi jeet-ti hai.
+1nl1tv4|HSRP group mein hosts ka default gateway kya ho?|Virtual IP (VIP).
+37r41y|Routes: 172.16.0.0/16 via A, 172.16.32.0/20 via B, 172.16.40.0/24 via C. 172.16.40.9 kahan jaayega?|/24 sabse lamba match hai.
+1p3q4su|Wahi table: 172.16.47.200 kahan jaayega?|172.16.32.0/20 mein 32.0 se 47.255 aata hai; 40.0/24 mein .47 nahi.
+uxyblz|DHCP messages ka sahi order?|DORA.
+akqkw9|"ip helper-address" kahan lagta hai?|Clients wale gateway interface par.
+14rjcqs|DHCP server kis UDP port par sunta hai?|Server 67, client 68.
+1velldq|Naam ko IPv4 address se kaunsa DNS record jodta hai?|A = IPv4, AAAA = IPv6.
+qm4fze|User 8.8.8.8 ko ping karta hai, www.example.com ko nahi. Sabse sambhav wajah?|IP chalta hai, naam ka lookup fail hai.
+wreapc|NAT mein andar ke host ka private address kya kehlata hai?|Inside local.
+vhnjeh|Andar ka web server Internet se ek pakke public IP par khule: kaunsa NAT?|Static NAT, ek ka ek.
+s7lixa|PAT kaunse shabd se on hota hai?|"overload".
+1lzwop|PAT mein kai hosts ek public IP kaise baantte hain?|Router port number se yaad rakhta hai.
+rn8f0e|NTP ka port?|UDP 123.
+w0nxft|Chhota stratum number kya batata hai?|Asli ghadi ke kitne paas hai.
+h0dp7f|Kaunsa SNMP version login aur encryption deta hai?|SNMPv3 (authPriv).
+1oulxws|Agent bina pooche manager ko kaunsa message bhejta hai?|Trap (aur Inform).
+oyeo3i|Syslog mein "Warning" ka level?|4.
+110x02i|"logging trap 3" se kaunse levels jaate hain?|Woh level aur usse zyada serious sab (0 se 3).
+x5zr29|Voice ke liye kaunsi DSCP value?|EF (Expedited Forwarding) = 46.
+1hr6pjy|Kaunsa QoS tool extra traffic ko phenkne ki jagah rok kar rakhta hai?|Shaping.
+11a0knh|"crypto key generate rsa" se pehle kaunsa command chahiye?|Key ka naam hostname.domain hota hai, isliye domain name.
+1mzcvax|SSH user ko local users se check karne ka line command?|"login local".
+1kvkzah|TFTP kaunsa transport aur port use karta hai?|UDP 69.
+1mf2qgd|User login kis protocol mein hai?|FTP mein; TFTP mein nahi.
+1hoojhg|Troubleshooting mein NTP kyun zaroori hai?|Sahi time se alag devices ke messages milaye ja sakte hain.
+zertuy|CIA triad mein "I" kya hai?|Integrity: data badla nahi gaya.
+tfxud4|Bank ke naam se e-mail password maangta hai. Kaunsa attack?|Phishing.
+1qd3v63|Kaunsa AAA protocol TCP use karta hai aur poora message encrypt karta hai?|TACACS+ (TCP 49).
+1pf63m2|Admin ne kaunse commands likhe, iska record kya kehlata hai?|Accounting.
+1brmv8b|802.1X mein authenticator kaun hai?|Switch ya AP, jo EAP ko server tak pahunchata hai.
+1lthhs7|MFA ka udaharan kaunsa hai?|Jo pata hai + jo paas hai.
+8gp5zh|Privileged EXEC mode ka default level?|15 = sab kuch allowed.
+15y4g17|"User ne kya kiya?" kaunsa A batata hai?|Accounting.
+1uttpw|Packet ACL ki kisi line se match nahi karta. Kya hota hai?|Har ACL ke aakhir mein chhupa hua deny hota hai.
+1m7xuem|172.16.16.0/20 ka wildcard mask?|/20 = 255.255.240.0 -> 0.0.15.255.
+1kxk6n7|Standard ACL kahan lagani chahiye?|Woh sirf source dekhti hai, isliye destination ke paas.
+1iq5tkg|Standard IPv4 ACL ke numbers?|1-99 aur 1300-1999.
+pur3u5|vty lines par ACL kaise lagti hai?|line vty ke andar: access-class <acl> in.
+gy6o0w|Kahin se bhi 10.1.1.10 par sirf HTTPS allow: kaunsi line?|Protocol tcp, destination host, destination port 443.
+1m88zzd|Extended ACL aam taur par kahan?|Source ke paas, taaki galat traffic jaldi ruke.
+1ml8n1l|Port security ka default violation mode?|Shutdown -> err-disabled.
+12jua5d|Kaunsa mode frame phenkta hai aur ginta hai, par port up rakhta hai?|Restrict.
+12w64yp|DHCP snooping on hai. Untrusted port par DHCP Offer aaye to?|Phenk diya jaata hai: server messages sirf trusted port se.
+1r9rv9m|DAI ARP ko kis table se milata hai?|DHCP snooping ki binding table.
+i8mgbr|"enable password" ki jagah "enable secret" kyun?|enable secret hash hai; enable password saada ya type 7.
+11lht69|10 minute khaali rehne par session band: kaunsa line command?|exec-timeout minutes seconds.
+1kqwkoh|Kis VPN mein user ke device par program chahiye?|Remote-access VPN.
+7aa71h|Site-to-site VPN mein encryption kaunsa protocol suite deta hai?|IPsec.
+16ellnf|WPA3-Personal kaunsa login tareeka use karta hai?|SAE (Simultaneous Authentication of Equals).
+ov3rzy|WPA2 ki encryption?|AES-CCMP.
+8n8tzk|Kaunsa Cisco password type aasani se khul jaata hai?|Type 7.
+zyfuaw|Network automation ka bada fayda?|Sab jagah ek jaisa, aur kam galtiyan.
+12dvpys|Routing table kaunsa plane banata hai?|Control plane.
+6wfny|Controller aur devices ke beech kaunsa API?|Southbound.
+1agpqs5|SDN mein poore network ki tasveer kahan hoti hai?|Controller mein.
+uouf78|SSH (port 830) par XML kaunsa protocol use karta hai?|NETCONF.
+1oaoxbw|YANG kya hai?|Config aur state data ka model likhne ki bhasha.
+so6hf7|Nayi cheez banane ka HTTP method?|POST = Create.
+1lvx5g7|HTTP status 404 ka matlab?|Not Found: mila nahi.
+4bd4lf|REST mein "stateless" ka matlab?|Server do requests ke beech client ke baare mein kuch yaad nahi rakhta.
+1dpuubp|Sahi JSON kaunsa hai?|Double quotes, chhota true, aakhir mein comma nahi.
+egswtg|JSON mein [ ] kya hai?|Array (list).
+rub818|Bina agent wala, YAML playbook wala tool?|Ansible, SSH/NETCONF se.
+1eaw542|Configuration drift kya hai?|Haath se kiye badlav se device standard se alag ho jaata hai.
+1a55jv9|SSH par device ko CLI commands bhejne ki aam Python library?|Netmiko.
+vjky22|Python mein {"R1": "10.0.0.1"} kis type ka hai?|Dictionary (key: value).
+2iecx|CCNA 200-301 v2.0 exam kis din se hai?|v1.1 ka aakhri din 2 February 2027, v2.0 ka pehla din 3 February 2027.
+1ol42dl|v2.0 mein kaunse do topics naye hain? (Do chuno.)|OSPFv3 aur RA guard. QoS aur JSON v1.1 mein the.
+11voac7|Interface up/up hai, late collision counter badhta hai. Sabse sambhav wajah?|Duplex mismatch ki half-duplex wali taraf.
+1r514kl|Fibre port par aane wali roshni ka level kaunsa command dikhata hai?|TDR copper ke liye hai. Transceiver command Tx aur Rx dBm mein dikhata hai.
+16uqb4a|Do ports par 100 Mb/s aur 1000 Mb/s fixed hai. Link ki state?|Alag speed ka signal samajh nahi aata, link down.
+td0i1k|Sabse kamzor received level kaunsa?|0 se jitna neeche, utni kamzor roshni.
+m3ijz0|802.3at (PoE+) port kitni power deta hai?|802.3af 15.4 W, 802.3at 30 W.
+1gsdf6q|Nayi camera band hai, "show power inline" mein power-deny. Wajah?|Switch ne device dekha, par power bachi nahi.
+f5r0v3|Linux PC par default gateway kaunsa command dikhata hai?|ip route mein "default via 192.168.1.1".
+x2iehc|PC 8.8.8.8 ko ping karta hai, www.example.com nahi milta. Aage kya dekho?|Network theek hai, sirf naam ka lookup fail.
+o9oel3|Mac par address, mask aur router kaunsa command deta hai?|networksetup -getinfo Wi-Fi ya Ethernet.
+f7muf7|VLAN 20 ke clients ko VLAN 99 ka DHCP server chahiye. "ip helper-address" kahan?|Relay ko broadcast sunna hai, isliye jahan clients hain.
+8of0em|Router interface ko DHCP se address lene ko kaunsa command kehta hai?|ip address dhcp.
+oiix42|Relay se aayi request ke liye server ko pool kaise pata chalta hai?|Relay client wale interface ka address giaddr mein likhta hai.
+1a54uz3|PC ke paas sirf FE80::2A1:33FF:FEF6:4D01 hai. Kya kami hai?|Link-local khud bana liya, par router se prefix nahi mila.
+97sodc|MAC 0011.2233.4455 ka EUI-64 interface ID?|Beech mein FFFE, aur pehle byte ka 7th bit ulta: 00 → 02.
+cmvmtw|2001:0DB8:0000:0020:0000:0000:0000:0001 ka sahi chhota roop?|0020 = 20, aur :: sirf ek baar.
+1sgv64f|Interface ko OSPFv3 area 0 mein kaise daalte hain?|network command nahi hoti, interface ke andar on karte hain.
+89btn5|OSPFv3 route ka next hop kaunsa address hota hai?|Neighbour ka FE80:: address.
+1vxedh0|Router par sirf IPv6 hai. OSPFv3 shuru karne se pehle kya chahiye?|32-bit router ID, jo haath se likhna hoga.
+1l4mtzr|Preemption ke baare mein sahi kya hai?|VRRP khud role wapas leta hai, HSRP ko "standby 1 preempt" chahiye.
+16ycnii|VRRP group 10 ka virtual MAC?|0000.5e00.01 + group number hex mein (10 = 0a).
+1kt0vwx|Group ke dono routers "Active" kehte hain. Wajah?|Dono ek doosre ko sun nahi rahe.
+srvfum|R1 se ping chalta hai, par uske peeche ke PC server tak nahi jaate. Agla sahi test?|Isse LAN tak wapas ka raasta test hota hai, sirf bahar wale interface tak nahi.
+vmfrhu|Capture mein PC se TCP SYN aur server se TCP RST. Matlab?|RST host ka jawab hai: port band hai.
+1ubco4k|IOS ping mein "M" ka matlab?|Fragment nahi ho saka: raaste mein chhota MTU hai.
+1we9zz8|List "group radius local" hai. RADIUS server kehta hai password galat. Kya hota hai?|Agla method tabhi, jab koi jawab hi na aaye.
+17fyl1n|TCP 49 aur poora message chhupa: kaunsa protocol?|TACACS+. RADIUS UDP hai aur sirf password chhupata hai.
+zqznho|Router aur RADIUS server ki key alag hai. Router ko kya dikhta hai?|Server request chhod deta hai, router ko timeout.
+wtn833|SCP kis par chalta hai?|SCP aur SFTP dono SSH ke andar, TCP 22.
+1jjnpp7|"copy scp: running-config" kya karta hai?|File ki lines jud jaati hain. Badalne ke liye "configure replace".
+1oom0x8|Router ko SCP server banne ke liye kaunsi do cheezein? (Do chuno.)|SSH login, aur user ko poore rights (privilege 15).
+19wzcvg|192.168.1.30 ka naam kaunsa record deta hai?|PTR, ulta lookup.
+y8f6rk|MX records "10 mail1" aur "20 mail2". Pehle kaunsa server?|Chhota number pehle.
+erto0h|www.office.local sirf web.office.local ka doosra naam ho. Kaunsa record?|CNAME (alias).
+10wtaqa|RA guard kya rokta hai?|Host ports par aane wale router advertisement.
+1is7jnx|"storm-control broadcast level 30 15" kya karta hai?|Pehla number upar ki limit, doosra neeche ki, bandwidth ke per cent mein.
+1mp8c3t|Campus controller ek ghanta band hai. Users ke traffic ka kya?|Traffic devices par chalta rehta hai. Sirf central badlav aur overview nahi milta.
+1caxcu5|Bina IT staff wali 300 chhoti branches ke liye kaunsa tareeka behtar?|Cloud: device lagao, woh cloud se judkar config le leta hai.
+16lql1k|Tool har branch ka normal traffic seekhta hai aur ajeeb badlav batata hai. Kaunsi AI?|Data se baseline seekh kar farak dhoondhti hai (machine learning).
+16s0zdi|running-config AI chat ko dene se pehle kya karna chahiye?|Config gupt data hai: passwords, keys aur naam hatao.
+oarhct|AI ne ACL likhi. Sahi agla step?|AI galat ho sakti hai. Test karo.
+1xltxdf|Agentic AI ki pehchaan?|Goal, plan, tools, check. Chat ke jawab se yahi farak hai.
+k94289|Agent sirf switches se jaankari le. Kaunsa account do?|Kam se kam rights, aur logs mein apna naam.
+4rf73q|"Human in the loop" ka matlab?|Agent taiyaari karta hai, faisla insaan karta hai.
+a35q3h|Sabse kaam ka jawab kaunsa prompt dega?|Jisme persona, saaf kaam, values aur output format ho.
+ocgnpi|"Table mein jawab do: device, port, status" prompt ka kaunsa hissa hai?|Output format.
+1k9vg47|Public AI tool se customer config mein madad chahiye. Sahi kya hai?|Sawaal se pehle data ki classification.
+1xh52rc|Ansible ke liye Cisco router par kya install karna padta hai?|Kuch nahi: agentless, SSH se.
+1pn3fmo|Playbook doosri baar chala, changed=0. Matlab?|Kuch badalne ki zaroorat nahi thi.
+1qce8nc|Devices ke address aur groups kis file mein likhte hain?|Inventory.
+64fhxs|Routing table mein O IA ka matlab?|IA = inter area. Route ABR se aaya.
+19jwpwg|Area 5 ke networks ka summary doosre areas ke liye kaun bana sakta hai?|area 5 range sirf us area ke ABR par chalta hai.
+1is6gtu|Summary ke liye ABR Null0 ka route kyun jodta hai?|Warna packet default route se wapas jaakar ghoomta reh sakta hai (loop).
+dquesv|Totally stubby area ke router par kaunse routes bachte hain?|External aur inter-area ki jagah O*IA 0.0.0.0/0.
+1405y0y|"area 1 virtual-link ..." ke baad kya likhte hain?|Doosre ABR ka router ID.
+k2g8ua|Chhota office stub area hai, par partner ka apna link aur static routes hain jo OSPF seekhe. Kya sahi hai?|NSSA: aisa stub area jisme ASBR allowed hai (type 7 LSA).
+jq4he3|R1 par key 1 "abc", R2 par key 2 "abc". Neighbour banenge?|Key number packet mein jaata hai aur match hona chahiye.
+n9i74u|Kaunsa OSPF authentication password ko cable par padhne layak bhejta hai?|Type 1: har OSPF packet mein password.
+1aklgvn|PCs wale LAN port par anjaan router ko aur kya rokta hai?|Passive interface na Hello bhejta hai na leta hai.
+xdqrfz|"redistribute eigrp 100" hai, par 10.0.23.0/30 doosre routers par nahi. Kyun?|"subnets" ke bina sirf classful networks jaate hain.
+5ltrwa|External EIGRP route (D EX) ka administrative distance?|Internal 90, external 170.
+r1wdm6|"ip prefix-list X permit 10.0.0.0/8 le 24" kisse match karta hai?|le 24 = mask ki lambai 24 ya usse kam.
+14auzcq|"show ip bgp summary" ke aakhri column mein "Active" ka matlab?|Session bana ho to wahan mile hue prefixes ki ginti hoti hai; Active = abhi nahi bana.
+1f7u3z0|Do raaston ka weight aur local preference same. BGP mein kaun jeet-ta hai?|Phir AS path ki lambai: chhota jeet-ta hai.
+1c016bc|R1 ki routing table mein 172.16.0.0/16 hai, BGP mein "network 172.16.0.0 mask 255.255.255.0". Kya baanta jaata hai?|Kuch nahi: network aur mask bilkul match hone chahiye.
+1ixje21|GRE kya nahi karta?|GRE sirf pack karta hai. Encryption IPsec karta hai.
+yvxvwa|Log: "%TUN-5-RECURDOWN: Tunnel0 temporarily disabled due to recursive routing". Wajah?|Tunnel ke destination ka raasta tunnel ke andar se ja raha hai. Public network routing protocol se hatao ya static route lagao.
+1h51244|GRE ka IP protocol number?|47 = GRE, 50 = ESP, 6 = TCP, 17 = UDP.
+ndllxv|show crypto ipsec sa: 20 packets encapsulated, 0 decapsulated. Matlab?|Hum bhejte hain, wapas kuch nahi aata. Doosri taraf dekho: route, access list, crypto map, ya ESP rokne wala provider.
+bm2v0a|NAT ki access list mein LAN se LAN ke liye deny kyun chahiye?|Ise NAT exemption kehte hain: warna packet VPN list se match nahi karta.
+ycxfhf|Dono routers par kaunsi do cheezein same honi chahiye? (Do chuno.)|Naam aur number local hain. Key aur settings match honi chahiye.
+18auuqh|ip nat inside source static tcp 192.168.1.30 80 interface g0/0 8080: bahar wala kaunsa address likhega?|Aakhri number bahar ka port hai.
+17fijuo|Ek public address, do web servers, dono port 80 par. Kya karoge?|Bahar ke ports alag, andar ke same ho sakte hain.
+hhq5jp|Router ke WAN par 100.72.5.4 hai. Port forwarding kyun nahi chalta?|100.64.0.0/10 provider ka NAT (CGNAT) hai.
+93o5s|IPv6 access list port par kaunse command se lagti hai?|ipv6 traffic-filter.
+1fs7uqa|List ke aakhir mein "deny ipv6 any any log" joda, aur hosts ka gateway gaya. Kyun?|Aapki line nd-na aur nd-ns ke chhupe permit se pehle aa gayi.
+1vxoooe|IPv6 list mein 2001:db8:30:: (64 bits) kaise likhte hain?|Prefix length se, wildcard mask nahi.
+1ujabfh|Stateful DHCPv6 mein PC ko default gateway kahan se milta hai?|Router advertisement se. DHCPv6 mein gateway option hai hi nahi.
+anwacf|Address SLAAC se, DNS server DHCPv6 se. Kaunsa flag?|ipv6 nd other-config-flag = stateless DHCPv6.
+1smucnv|ip helper-address ka IPv6 wala command?|ipv6 dhcp relay destination: request doosre network ke server ko bhejta hai.
+iphxit|Kaunsa feature port ko sirf behtar BPDU aane tak block rakhta hai, phir khud khol deta hai?|Root guard. BPDU guard ko shutdown / no shutdown ya errdisable recovery chahiye.
+1lfao9y|Blocked port par BPDU aana band, jabki doosra switch wahin hai. Loop kaunsa feature rokta hai?|Loop guard: port loop inconsistent ho jaata hai, forwarding nahi.
+1ng2dmj|Root guard kahan lagate hain?|Un ports par jahan root kabhi na ho. Asli root ki taraf lagane se uplink block hota hai.
+1bfzrfo|Kis VTP mode mein switch sirf apne liye VLAN banata hai?|Transparent: apni list, VTP messages sirf aage.
+17tuz3p|Purana switch joda aur sab VLAN gayab. Wajah?|Sabse bada revision number jeet-ta hai, client se bhi.
+tf2stg|VTP kya copy nahi karta?|Port settings har switch ki apni rehti hain.
+28c0k|DHCP option 150 IP phone ko kya batata hai?|Call manager (TFTP) ka address. Voice VLAN switch se CDP par aata hai.
+j4uc0c|Phone ko voice VLAN kaise pata chalta hai?|Switch "switchport voice vlan" ko CDP/LLDP mein batata hai.
+1cc52ol|Do offices ke phone bajte hain, par branch ko awaaz nahi aati. Sabse sambhav wajah?|Call routers ke beech banti hai, par RTP seedha phones ke beech jaata hai aur dono taraf route chahiye.
+uoc6vf|"destination-pattern 2.." kin numbers se match karta hai?|Dot = ek digit: 2 aur do digit aur.
+uhhnob|Ek server se doosre server e-mail kaunsa protocol bhejta hai?|SMTP (TCP 25). POP3 aur IMAP sirf padhne ke liye.
+aapcgt|Records "MX 10 mail1" aur "MX 20 mail2". Pehle kaunsa?|Chhota number pehle.
+qa0ixa|Phone aur PC par same mailbox chahiye. Kaunsa protocol?|IMAP: mail server par rehta hai.
+g3170l|Cisco serial interface ka default protocol?|Cisco HDLC. Doosri company ke router ke liye PPP.
+10v20vz|R1 ka hostname R1, doosre ka BRANCH. CHAP ke liye R1 par kaunsa user?|Doosre router ke hostname wala.
+cn1f0y|CHAP line par kya bhejta hai?|Hash. Password khud kabhi nahi jaata.
+9vr660|Serial interface "up/down" hai. Sambhav wajah?|Signal hai (up), par dono end ek doosre ko samajhte nahi (down).
+1y13ifm|Kaunsa register router ko startup-config chhodne ko kehta hai?|0x2142. Normal 0x2102.
+rp8v3b|"confreg 0x2142" ke baad khaali router mein ho. Aage kya likhoge?|Purani config ko running mein lao. Ulta kiya to purani config gayi.
+1js9rtg|Catalyst 2960 ka boot loader kaise khulta hai?|Start ke waqt saamne ka Mode button. Prompt "switch:".
+1ahsxr9|DLCI kya pehchaanta hai?|Sirf apni line par ek virtual circuit, router aur provider ke beech.
+138tzxz|"show frame-relay pvc" mein DELETED ka matlab?|Provider (LMI) yeh number nahi jaanta. INACTIVE = doosra end band.
+1xaemt5|Hub-and-spoke mein point-to-point sub-interface distance-vector protocols ki madad kaise karta hai?|Ek sub-interface se aaya update doosre se bahar ja sakta hai.
+1wwsa1d|Zone-based firewall ka kaunsa action jawab ko khud wapas aane deta hai?|"inspect" connection ki entry banata hai.
+1oqcegq|ASA: inside (100), dmz (50), outside (0). Bina access list kaunsa traffic allowed?|Sirf bade level se chhote level.
+jantyz|Ek port kisi zone mein nahi, doosra INSIDE mein. Unke beech traffic ka kya?|Zone aur bina-zone wale port ke beech kuch nahi jaata.
+101qapk|Router kis OSI layer par tay karta hai ki packet kahan jaaye?|Destination IP address se, yaani Layer 3 (Network).
+14c8cdy|Transport layer ka PDU kaunsa hai?|Transport = segment (TCP) / datagram (UDP); Network = packet; Data link = frame; Physical = bits.
+r8xu8r|Private (RFC 1918) address kaunsa hai?|10.0.0.0/8, 172.16.0.0/12 (172.16-172.31) aur 192.168.0.0/16. 172.20.5.4 beech wale mein hai.
+1nuxu80|/27 mein kitne usable hosts?|5 host bits: 32 - 2 = 30.
+1u4hnim|10.1.1.70/26 ka broadcast address?|/26 ke block 64 ke: 0, 64, 128... 10.1.1.70 block 10.1.1.64 mein hai, broadcast 10.1.1.127.
+nw3r1m|/21 ka mask kaunsa hai?|8+8+5 bits; teesra octet 11111000 = 248.
+snb4ft|2001:0DB8:0000:0000:0000:0000:0000:0001 ka sahi chhota roop?|Har group ke shuru ke zero hatao, aur zero groups ki EK line ko "::" karo.
+1m6tdp6|IPv6 link-local ka prefix?|FE80::/10 = link-local; FC00::/7 = unique local; 2000::/3 = global; FF00::/8 = multicast.
+1rvgrfc|Kaunsi do applications UDP use karti hain? (Do chuno.)|DNS queries (53) aur TFTP (69). HTTP aur SSH TCP hain.
+19s7k4u|TCP three-way handshake mein kya hota hai?|Client SYN → server SYN-ACK → client ACK, phir data.
+1iyz91f|PC1 DOOSRE subnet ke host ko bhejna chahta hai. ARP kiske MAC ke liye karta hai?|Gateway ke liye. Destination IP door ka host hi rehta hai.
+1n5dgt6|Destination MAC table mein nahi: switch kya karta hai?|VLAN ke andar flood.
+2y8x8l|Bina auto-MDIX ke router ke Ethernet port aur PC ke beech kaunsi cable?|Router aur PC "ek jaise" hain (same pins par bhejte hain), isliye crossover.
+11xjwvf|Ek taraf full duplex, doosri taraf half. Aam nishaan?|Link up rehta hai par collisions (half side par late collisions) aur slow.
+1c6zd6s|2.4 GHz ke kaunse channels nahi takraate?|1, 6 aur 11.
+h47qjh|VLAN kya banata hai?|Apna broadcast domain; VLAN ke beech routing chahiye.
+sbov3n|Trunk par kaunse VLAN allowed aur active hain, kaunsa command batata hai?|show interfaces trunk: ports, native VLAN, allowed VLAN aur forwarding VLAN.
+toxp4s|802.1Q trunk par native VLAN ke frames kaise jaate hain?|Bina tag ke; native VLAN mismatch do VLAN ko mila deta hai aur CDP batata hai.
+l2cmmq|Router-on-a-stick: G0/0.20 ko VLAN 20 se kaunsa command jodta hai?|Sub-interface ke andar encapsulation dot1Q 20, phir gateway wala IP.
+faqaun|Layer 3 switch par SVI hain, phir bhi VLAN aapas mein nahi milte. Kaunsa command nahi likha?|ip routing.
+x0598c|LACP ke kaunse do modes EtherChannel banate hain?|active+active ya active+passive. passive+passive kabhi nahi. "on" dono taraf hona chahiye.
+2cnb5n|STP root bridge kaise chuna jaata hai?|Sabse chhota bridge ID: pehle priority (32768 + VLAN), phir sabse chhota MAC.
+19yzvpe|PortFast port par BPDU aaye to bpduguard kya karta hai?|Port err-disabled: koi switch laga de to bhi network bachta hai.
+13i31wv|RSTP mein root port ka backup kaunsa role?|Alternate port: pehle se taiyaar raasta.
+e4ioe4|Cisco neighbours, unka IP aur platform kaunsa command dikhata hai?|show cdp neighbors detail.
+7kxtn9|Split-MAC mein beacon jaisa real-time kaam kaun karta hai?|AP real-time frames (beacon, ACK); WLC management (security, roaming, radio).
+1pm0kh6|Sabse chhota default administrative distance kiska?|Connected 0, static 1, eBGP 20, EIGRP 90, OSPF 110, RIP 120.
+h7plh5|Routes: 10.0.0.0/8, 10.1.0.0/16, 10.1.1.0/24. 10.1.1.50 ke liye kaunsa?|Sabse lamba match: /24.
+18upg7y|Routes: 172.16.0.0/16 via R2, 0.0.0.0/0 via R3. 172.17.1.1 kahan jaayega?|Woh 172.16.0.0/16 mein nahi, isliye default route.
+glcxeq|Floating static route ka AD main route se bada kyun?|Chhota AD jeet-ta hai; floating route peeche intezaar karta hai.
+15xgp6f|OSPF adjacency ke liye kaunsi do cheezein match honi chahiye? (Do chuno.)|Hello/dead timers, area, subnet/mask, authentication, stub flag. Router ID ALAG hona chahiye; process ID local hai.
+7cb7ji|Router ID set nahi hai. OSPF kaise chunta hai?|router-id command → sabse bada loopback IP → up interface ka sabse bada IP.
+o0htjk|Default reference bandwidth par 100 Mbps link ka OSPF cost?|100/100 = 1. 1 Gbps aur 10 Gbps ka bhi 1, isliye auto-cost reference-bandwidth.
+k2bpnn|router ospf mein passive-interface g0/0 kya karta hai?|Network baanta jaata hai, par Hello nahi jaata. Bina router wale LAN ke liye.
+1dbodn1|HSRP mein hosts ka default gateway kya hota hai?|Virtual IP (aur virtual MAC), isliye router badalne ka unhe pata nahi chalta.
+id0njw|DHCP messages ka sahi order?|DORA: Discover → Offer → Request → Acknowledge.
+1npry96|DHCP broadcast ko doosre subnet ke server tak kaunsa interface command bhejta hai?|ip helper-address, us interface par jahan clients ka broadcast aata hai.
+3w6nyf|8.8.8.8 ka ping chalta hai, www.example.com ka nahi. Sabse sambhav wajah?|Naam ka lookup: DNS server ki setting ya service.
+77qs4e|NAT mein "inside global" address kya hai?|Inside local = private; inside global = badla hua public address, jo Internet dekhta hai.
+1w9gz58|PAT mein kai hosts ek public IP kaise baantte hain?|Har connection ko badle hue source port se yaad rakhta hai.
+15j9o9f|Stratum 1 server se seedha time lene wale device ka stratum?|Har hop par ek zyada: 2. Stratum 16 = time nahi mila.
+1olduzv|Sabse GAMBHIR syslog level kaunsa?|0 Emergency, 1 Alert, 2 Critical, 3 Error, 4 Warning, 5 Notice, 6 Informational, 7 Debugging.
+1otptwr|Agent bina pooche kaunsa SNMP message bhejta hai?|Trap (aur inform).
+gb6d50|Delay aur jitter se sabse zyada kis traffic ko nuksan?|Voice: delay <150 ms, jitter <30 ms, loss <1%.
+94l0e9|crypto key generate rsa se pehle kya chahiye?|Hostname aur domain name: key ka naam inhi se banta hai.
+izes2f|TFTP ke baare mein sahi kya hai?|Simple UDP (69), login nahi; IOS image aur config backup ke liye aam.
+1d9sgcg|Har ACL ke aakhir mein kya hota hai?|Chhupa hua "deny any": sirf deny lines wali ACL sab rok deti hai.
+146tqof|Standard ACL aam taur par kahan lagani chahiye?|Destination ke paas, kyunki woh sirf source dekhti hai.
+16rwk88|192.168.1.0 - 192.168.1.63 ka wildcard mask?|64 address (/26): 255.255.255.255 - 255.255.255.192 = 0.0.0.63.
+k804dh|10.1.1.0/24 se kahin bhi Telnet rokne wali line?|Telnet = TCP 23; pehle source, phir destination, phir port.
+19dwcbm|Kaunsa port-security mode frame phenkta hai, ginta hai, par port up rakhta hai?|restrict. protect chupchaap phenkta hai. shutdown (default) = err-disable.
+m3v3yw|DHCP snooping mein kaunsa port trusted ho?|Sirf asli DHCP server ki taraf wala.
+16bpgvz|Dynamic ARP Inspection ARP ko kis database se milata hai?|DHCP snooping bindings (IP/MAC jodi).
+v9qsdj|Kaunsa protocol poora payload encrypt karta hai aur teeno A alag rakhta hai?|TACACS+ (TCP 49). RADIUS (UDP) sirf password encrypt karta hai.
+17tybmv|Ghar ya chhote office ke Wi-Fi ke liye sabse safe?|WEP aur TKIP toot chuke hain. WPA2-AES ya behtar WPA3 (SAE).
+1ixvvj0|service password-encryption kya karta hai?|Sirf dekhne walon se chhupata hai (type 7 khul jaata hai). Asli hash ke liye enable secret aur username ... secret.
+10lp3mh|Do office networks ko hamesha jodne wala VPN?|Site-to-site (IPsec). Remote-access ek-ek user ke liye.
+1861rm7|Sahi JSON kaunsa hai?|Key aur string double quotes mein; beech mein colon.
+qxcjg0|REST API se data LENE ka HTTP method?|Create=POST, Read=GET, Update=PUT/PATCH, Delete=DELETE.
+wogtnr|API HTTP 401 deta hai. Matlab?|2xx theek, 401 login nahi, 403 mana, 404 nahi mila, 5xx server ki galti.
+19hpgut|Traffic kahan jaaye, yeh faisla kaunsa plane karta hai?|Control plane tables banata hai (routing, STP); data plane unse packets bhejta hai.
+1lxxtvd|Bina agent, SSH par YAML playbook: kaunsa tool?|Ansible. Puppet aur Chef aam taur par agent use karte hain.
+17c6seh|Controller upar ki applications se kis interface par baat karta hai?|Northbound (aksar REST). Southbound (NETCONF, OpenFlow) devices ki taraf.
+1bwssy0|Port par CRC errors, speed aur duplex dono taraf same. Pehle kya dekho?|Cable, ganda fibre connector ya interference.
+1f86347|1 Gb/s par Cat 5e/6 copper cable zyada se zyada kitni lambi?|100 metre, patch cables milakar.
+1evedai|Router par tooti ya nikli cable kaunsi interface state dikhati hai?|down / down. "administratively down" = shutdown likha gaya.
+4hyis4|Poori PoE power dene se pehle switch kya karta hai?|Device pehchaanta hai (signature), isliye normal PC surakshit.
+1as6pqi|Linux par "ip addr" mein eth0 par 169.254.8.3/16. Kya hua?|DHCP fail hua, PC ne khud link-local address liya.
+mt8aqz|"ip address dhcp" se mile default route ka administrative distance?|254, isliye koi bhi doosra default route pehle.
+111b234|SLAAC se global IPv6 address na milne ki do wajah? (Do chuno.)|/64 prefix chahiye, aur router tabhi advertisement bhejta hai jab ipv6 unicast-routing ho.
+2tz22d|Sab OSPFv3 routers kaunsa multicast address sunte hain?|FF02::5 = sab OSPF routers, FF02::6 = DR aur BDR.
+1d6ue1q|R1 VRRP master, priority 110, uplink par decrement 5. R2 ki 100. R1 ka uplink toota. Master kaun?|110 - 5 = 105, phir bhi R1. decrement se R1 100 se neeche aana chahiye.
+1ofiaiw|Server is router ke peeche ke LAN tak pahunch sakta hai ya nahi: kaunsa command test karta hai?|Jawab LAN port ke address par jaata hai, isliye LAN tak ka wapas raasta test hota hai.
+nog1gy|RADIUS ke do ports? (Do chuno.)|UDP 1812 authentication, UDP 1813 accounting. TCP 49 TACACS+ hai.
+h2t7m0|Bina restart router ko bilkul flash:good.cfg wali config par kaunsa command laata hai?|copy sirf merge karta hai. configure replace woh lines bhi hatata hai jo file mein nahi.
+zzlx69|Domain ka mail kahan dena hai, kaunsa record batata hai?|MX = mail exchanger.
+1gbgfd8|Access port par galat router se IPv6 hosts ko kaun bachata hai?|RA guard.
+1c7xns1|Storm control "action shutdown" ke saath, limit paar. Kya hota hai?|Port err-disabled, jab tak koi (ya errdisable recovery) wapas na laaye.
+1o62a7k|Chahi hui config Git mein text file ki tarah: kaunsa tareeka?|Infrastructure as code: files network batati hain, Ansible jaisa tool lagata hai.
+1tge4uf|AI ne aisa command diya jo switch mein hai hi nahi. Ise kya kehte hain?|Hallucination: sunne mein sahi, par galat.
+jbv6le|Prompt injection kya hai?|Bahar ke text mein chhupa hukm. Agent use data maane, hukm nahi.
+1sth0g7|"You are a senior network engineer" prompt ka kaunsa hissa hai?|Persona: AI kiski nazar se jawab de.
+9gvbt5|Bina kuch badle dikhao playbook kya badlega: kaunsa option?|--check (dry run).
+dhk5ap|PLAY RECAP mein ek switch par unreachable=1. Matlab?|SSH connection ya login nahi hua. Galat command hota to failed=1.
+f53ryq|PC1 paas ke PCs tak jaata hai, bahar kuch nahi. Kyun?|/26: PC 192.168.10.64 se .127 mein hai. Gateway .1 pehle block (.0 se .63) mein hai, isliye PC us tak nahi jaata.
+1jzq66p|Yeh output kya batata hai?|169.254.0.0/16 = APIPA: DHCP server ka jawab nahi aaya to Windows khud le leta hai.
+1fsg8m5|0011.2222.cccc ka frame Fa0/1 par VLAN 10 mein aata hai. SW1 kya karega?|Table har VLAN ki alag hai. VLAN 10 mein yeh address nahi pata, isliye sirf VLAN 10 mein flood. Bina router VLAN 20 mein kabhi nahi jaata.
+1xdxfau|10.1.1.30 ke baare mein kya pata hai?|"Incomplete": ARP request gaya, jawab nahi aaya. Age mein "-" = router ka apna address.
+1j67qop|Users kehte hain yeh link slow hai. Sabse sambhav wajah?|Half-duplex end par late collisions = duplex mismatch.
+d2v61q|Kaunsa port switch ne khud kisi niyam se band kiya?|err-disabled: switch ne band kiya (port security, BPDU guard). "disabled" = admin ka shutdown. "notconnect" = signal nahi.
+1fy39c8|Kaunsi do baatein sahi hain? (Do chuno.)|"administratively down" = shutdown command. "up/down" = signal hai, par layer 2 ka protocol nahi chalta.
+51mrby|Fa0/24 ki nayi camera band hai. Kyun?|"power-deny" aur Remaining 0.4 W: switch ka power budget khatam.
+19pziis|Is Linux PC ke subnet mein kaunsa address hai?|/22 = teesre octet mein 4 ke block: 10.20.28.0 se 10.20.31.255.
+fhwwtj|Port Gi0/1 chalta hai, par list mein nahi. Kyun?|show vlan brief sirf access ports dikhata hai. Trunk "show interfaces trunk" mein.
+k790qn|SW1 ke VLAN 20 hosts SW2 ke VLAN 20 tak nahi jaate. SW1 par kya galat hai?|VLAN 20 allowed hai par "active" nahi: is switch par banaya nahi gaya (ya shutdown hai).
+1f8zo74|SW1 par kaunsa command yeh problem hatata hai?|SW1 VLAN 1, SW2 VLAN 99. Trunk ke dono end par same native VLAN chahiye.
+8nkep0|Sahi kya hai?|P = bundled, s = suspended. Sab member ports par speed, duplex, mode aur VLAN same hone chahiye.
+pvodeu|Channel kaise theek hoga?|Do passive end dono intezaar karte hain. Ek active ho.
+yr9jta|Kaunsi baat sahi hai?|Root port Gi0/1, alternate Gi0/2 (blocked). Root ki priority 24586 = 24576 + VLAN 10.
+rspixr|VLAN 10 ka root bridge kaun banega?|Pehle sabse chhoti priority. MAC sirf barabari par.
+xej0s7|Shayad kya hua?|BPDU sirf switch bhejta hai. Woh switch hatao, phir port par "shutdown" aur "no shutdown".
+lhqehj|R2 ka kaunsa port R1 se juda hai?|"Port ID" = neighbour ka port, "Local Intrfce" = apna.
+13gyuf3|Fa0/8 ka PC kisi tak nahi jaata. Kya karoge?|"Inactive": port VLAN 30 mein hai, par woh VLAN switch par nahi hai (ya shutdown).
+1qwsmh8|R1 10.1.6.20 ka packet kahan bhejta hai?|Sabse lamba match: 10.1.0.0/16. 10.1.5.0/24 mein 10.1.6.20 nahi.
+1ytm8bu|[110/65] ke do numbers kya hain?|Pehle administrative distance (110 = OSPF), phir metric.
+1y7vafm|192.168.5.100 ke liye kaunsa next hop?|192.168.5.128/25 .128 se shuru, .100 usme nahi. Sabse lamba sahi route 192.168.5.0/24.
+1l46rmq|Dono interfaces ka mask 255.255.255.0. Static route table mein kyun nahi?|Next hop tak pahunch honi chahiye. 10.0.0.9 R1 ke kisi connected network mein nahi.
+6ppd2i|Doosri line ka kaam kya hai?|Distance 10, 1 se bura: floating static route.
+1hjb0ma|Neighbour 3.3.3.3 mein kuch gadbad hai?|Ethernet par DROTHER sirf DR aur BDR ke saath FULL hota hai. Baaki ke saath 2WAY normal hai.
+163va0g|R1 aur R2 neighbour nahi bante. Kyun?|Hello aur dead interval dono taraf same chahiye.
+kx9261|OSPF mein kaunsa interface address aata hai?|Wildcard 0.0.3.255: 192.168.0.0 se 192.168.3.255.
+1ayjuqc|Gi0/0 par R1 ka OSPF neighbour nahi, jabki R2 wahan hai. Wajah?|Passive interface baanta jaata hai, par us par neighbour nahi milta.
+uj2yf0|PCs default gateway mein kaunsa address rakhein?|Virtual IP. R1 band ho to woh doosre router par chala jaata hai.
+1a3mfk9|R2 abhi kya kar raha hai?|State Backup: group address 192.168.5.1 ka jawab master 192.168.5.2 deta hai.
+ctbrxu|Next hop kis type ka address hai?|OSPFv3 neighbour ka link-local (FE80::/10) use karta hai. Isliye interface ka naam bhi likha hota hai.
+8uot5y|PC ko SLAAC se address milna chahiye. Router par pehle kya dekhoge?|"ipv6 unicast-routing" ke bina router advertisement nahi jaate, SLAAC nahi chalta.
+1p63bgj|Kisi PC ko address nahi milta. Kyun?|.1 se .254 sab excluded: dene ko kuch nahi.
+yzxevh|Gi0/1 par DHCPDISCOVER aaye to R1 kya karta hai?|Relay address (giaddr) server ko batata hai kis pool se address dena hai.
+v1vcyb|R1 ko kaise pata ki jawab kis PC ka hai?|Dono PC ek public address baantte hain. PAT (overload) mein port se farak hota hai.
+1q8zpej|PCs ka Internet nahi. Kya kami hai?|NAT sirf inside aur outside interface ke beech chalta hai.
+1iw92ey|Yeh list users wale port par inbound hai. Kya woh 10.1.1.10 ko ping kar sakte hain?|Har access list ke aakhir mein chhupa deny hai. ICMP kisi line se match nahi karta.
+nb4mze|192.168.5.7 ruka hua hai?|List upar se padhi jaati hai, pehla match faisla karta hai. Khaas line "permit any" se pehle honi chahiye.
+10ss0lt|Yeh list 192.168.1.0/24 ke liye kya karti hai?|TCP 23 = Telnet band. Baaki sab doosri line se allowed.
+1b8gsvl|Anjaan PC hatne ke baad admin kya kare?|Secure-shutdown = err-disabled. Jab tak koi na khole (ya errdisable recovery na ho) band rehta hai.
+hw5skz|DHCP snooping ke baad VLAN 10 mein kisi ko address nahi. Server Gi0/1 ke peeche hai. Kya kami hai?|Koi port trusted nahi, isliye asli server ke offer bhi phenke jaate hain.
+rk6vi5|SSH password poochta hai aur har user ko mana karta hai. Sahi badlav?|SSH ko user name chahiye: "login local" local users use karta hai.
+adpgpv|RADIUS server band hai. Admin phir bhi login kar sakta hai?|Koi server jawab na de to agla method: local. Server "no" kahe to agla method NAHI.
+1ezhx92|Is message ki severity?|Facility ke baad ka number: %LINEPROTO-5. Chhota number zyada gambhir.
+lho3nb|Stratum 16 ka matlab?|Time nahi mila. NTP server ka raasta aur UDP 123 dekho.
+48isnh|Sabse sambhav wajah?|Router chalta hai. Galat community par woh chup rehta hai. (SNMP UDP 161 hai, TCP nahi.)
+6hapdq|E-mail pehle kis server ko milta hai?|Chhota preference pehle.
+18i2lvg|Pehle kahan dekhoge?|Packet 10.0.0.2 tak jaata hai. Uske baad gadbad: wahan route nahi, ya wapas ka raasta nahi.
+8rgyw7|"address" ki value kya hai?|[ ] = array, { } = object. "enabled" boolean hai.
+193yumg|SW2 ke baare mein kya pata hai?|ok=3, changed=0: sab check hua, kuch badalna nahi pada.
+1w8hwqb|Problem kahan hai?|INACTIVE: apni taraf theek, doosra end nahi. DELETED = DLCI anjaan.
+12j8q1c|Dono end par PPP aur CHAP hai. Kya galat hai?|Capital letter ka farak: Serial123 aur serial123 alag hain.
+1ju2om2|Har cheez ko uski OSI layer par daalo.|Cable layer 1, MAC address aur frame layer 2, IP aur routing layer 3, port layer 4.
+1ku5ggy|Encapsulation ke steps sahi order mein lagao.|Upar se neeche: segment (4), packet (3), frame (2), bits (1).
+s1617v|Har baat ko TCP ya UDP mein daalo.|TCP bharosemand hai aur connection chahiye. UDP chhota aur tez, bina guarantee.
+1h1lvbi|Har port number ko uski service par daalo.|Port 23 Telnet hai, kisi box ka nahi.
+1lhgyu1|Har address ko uske type par daalo.|FE80::/10 link-local, FC00::/7 unique local, 2000::/3 global, FF00::/8 multicast.
+1o8k1p3|Har mask ko uski prefix length par daalo.|255.255.255.248 = /29.
+omfc85|Kaunsi cable lagegi (bina auto-MDIX)?|Alag devices: straight-through. Ek jaise: crossover. PC aur router ek jaise maane jaate hain.
+u0ty8e|Har baat ko sahi taraf daalo.|Container mein sirf program aur uski files. VM poora computer hai.
+x3iwcm|Har baat ko uske Wi-Fi band par daalo.|2.4 GHz deewaron ke paar door tak, 5 GHz mein zyada jagah aur speed.
+zrb9ib|Har role ko uske matlab par daalo.|Root ke alawa har switch ka bilkul ek root port hota hai.
+1auwowe|Spanning tree kis order mein faisla karta hai?|Cost, phir bhejne wale ka bridge ID, phir uska port ID.
+1fjp0go|Har protection ko uske kaam par daalo.|PortFast aur BPDU guard PC ports ke liye, root guard un switches ki taraf jo root na banein.
+dmrpye|Kya is jodi se EtherChannel banega?|Do passive intezaar karte rehte hain. "on" koi protocol nahi bolta, sirf "on" ke saath chalta hai.
+8snqkq|VLAN 10 aur 20 wale trunk ke commands sahi order mein lagao.|Jo switch ISL bhi jaante hain, unme encapsulation "mode trunk" se pehle. Access VLAN access ports ke liye hai.
+mka2vf|Lightweight AP mein kaun kya karta hai (split MAC)?|Real-time kaam access point mein, management controller mein.
+1ef1u2r|Har route ke source ko uske administrative distance par daalo.|Sabse chhote distance par sabse zyada bharosa.
+sxcpb3|OSPF states ko sahi order mein lagao.|Down, Init, 2-Way, ExStart, Exchange, Loading, Full.
+itmz82|Do OSPF neighbours par same hona zaroori hai?|Process number sirf local hai, aur router ID to alag hi hona chahiye.
+1bm43az|Har baat ko uske protocol par daalo.|HSRP ko "standby 1 preempt" chahiye, VRRP khud preempt karta hai.
+73d3td|Har command ko uske route type par daalo.|Aakhri number distance hai. /32 = ek hi host.
+5mfflq|DHCP messages ko sahi order mein lagao.|DORA. Release address wapas deta hai.
+30hvz|Har address ko uske NAT naam par daalo. PC 192.168.1.5, 198.51.100.9 kholta hai, router 203.0.113.2 use karta hai.|Inside = aapka network, local = andar se, global = Internet se dikhne wala.
+1q4xk8v|Syslog levels lagao, sabse gambhir pehle.|0 emergency, 3 error, 5 notification, 7 debugging.
+cv6rr9|Har shabd ko uske matlab par daalo.|Policing kaat deta hai, shaping samtal karta hai.
+1s5zc7t|Har sawaal ko sahi A par daalo.|Pehle kaun, phir kya allowed, aur sab likha jaata hai.
+76s6bv|Har baat ko RADIUS ya TACACS+ mein daalo.|TACACS+ authentication aur authorization alag rakhta hai. Admin login mein aam hai.
+7rqci0|Har attack ko uske bachav par daalo.|DAI wahi binding table use karta hai jo DHCP snooping banata hai.
+9hq3eh|Har baat ko uske VPN type par daalo.|Site-to-site do routers ya firewalls ke beech chalta hai.
+15v0g2l|Har udaharan ko uske shabd par daalo.|Kamzori, kaun uska fayda uthaye, tool, aur ilaaj.
+hdr54o|Har HTTP method ko uske CRUD kaam par daalo.|POST naya banata hai, GET sirf padhta hai.
+1w9um2m|Har kaam ko uske plane par daalo.|Control: faisla. Data: aage bhejna. Management: admin.
+11b04p0|Har DNS record ko uske kaam par daalo.|PTR ulta raasta hai, "nslookup 10.0.0.5" ise use karta hai.
+10hcg2i|Har line ko prompt ke hisse par daalo.|Chaaron hisse jitne saaf, jawab utna behtar.
+17tagca|Har baat ko network manage karne ke tareeke par daalo.|Bade networks teeno milate hain.
+1nh0p36|Router ke password recovery ke steps sahi order mein lagao.|Jaldi save kiya to purani config gayi.

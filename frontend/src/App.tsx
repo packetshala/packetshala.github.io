@@ -27,6 +27,7 @@ import { usePalette } from './components/paletteStore';
 import { useMenu } from './components/menuStore';
 import { NAV_GROUPS, SETTINGS_NAV, type NavItem } from './components/nav';
 import { usePhone } from './lib/usePhone';
+import { useTr } from './lib/i18n';
 
 const SIDEBAR_KEY = 'netlab.sidebar';
 
@@ -42,6 +43,7 @@ function Logo() {
 
 function SideLink({ n, open, onPick }: { n: NavItem; open: boolean; onPick: () => void }) {
   const Icon = n.icon;
+  const tr = useTr();
   return (
     <NavLink
       to={n.to}
@@ -56,12 +58,13 @@ function SideLink({ n, open, onPick }: { n: NavItem; open: boolean; onPick: () =
       }
     >
       <Icon size={17} className="shrink-0" />
-      <span className={cx(!open && 'invisible')}>{n.label}</span>
+      <span className={cx(!open && 'invisible')}>{tr(n.label)}</span>
     </NavLink>
   );
 }
 
 function NavList({ open, onPick }: { open: boolean; onPick: () => void }) {
+  const tr = useTr();
   return (
     <>
       <nav className="flex-1 overflow-x-hidden overflow-y-auto py-1">
@@ -70,7 +73,7 @@ function NavList({ open, onPick }: { open: boolean; onPick: () => void }) {
             {gi > 0 && (
               <div className="relative mx-2 h-6">
                 <span className={cx('absolute inset-x-[11px] top-1/2 border-t border-line transition-opacity', open && 'opacity-0')} />
-                <span className={cx('absolute top-1.5 left-[11px] text-[10px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase transition-opacity', !open && 'opacity-0')}>{g.title}</span>
+                <span className={cx('absolute top-1.5 left-[11px] text-[10px] font-semibold tracking-wider whitespace-nowrap text-muted uppercase transition-opacity', !open && 'opacity-0')}>{tr(g.title)}</span>
               </div>
             )}
             {g.items.map((n) => (

@@ -1,4 +1,12 @@
-**What is new in 2.17.0: labs, lessons and quiz**
+**What is new in 2.18.0: Hinglish everywhere**
+
+- **All 77 labs and 28 tickets in Hinglish:** objective, every step, common errors, hints, and what was wrong. The commands are exactly the same as in English.
+- **All 448 questions** have help in Hinglish: the question below the English one, and the explanation. The answers stay English, because the exam is in English. Mock exams are English only; the review explains in Hinglish again.
+- **Menus and buttons in Hinglish:** *Settings → Menu language*. Technical words stay English.
+- *Settings → Learning language* chooses English, Hinglish, or both, now also for labs, tickets and quiz.
+- **Honest limits:** the texts of the Office Network Labs, long hints inside windows and the messages of the simulated devices stay English.
+
+**Also in 2.17.0: labs, lessons and quiz**
 
 - **14 new labs (now 77):** DHCP snooping and Dynamic ARP Inspection, CDP and LLDP, NTP and Syslog, SNMP version 2c and 3, floating static route, TFTP backup, PPP with CHAP, password recovery, Frame Relay, PPPoE, 802.1X, zone-based firewall, Cisco ASA, remote access VPN.
 - **4 new lessons (now 115)** in English and Hinglish: serial lines with HDLC, PPP and CHAP; password recovery; Frame Relay; firewalls in practice.

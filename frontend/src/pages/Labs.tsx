@@ -6,7 +6,8 @@ import { topicById } from '../data/learning';
 import { useApp } from '../lib/store';
 import { startMission } from '../lib/missions';
 import { api } from '../lib/api';
-import { Badge, Button, Card, Code, Md, PageHeader, Progress, Tabs, Input, Callout } from '../components/ui';
+import { labHi } from '../data/hi';
+import { Badge, Bi, Button, Card, Code, Md, PageHeader, Progress, Tabs, Input, Callout } from '../components/ui';
 import type { Level } from '../data/types';
 import { buildScenario } from '../engine/scenario';
 import { checkLabel } from '../engine/checks';
@@ -22,6 +23,7 @@ export function StatusIcon({ s }: { s?: string }) {
 
 export function LabsPage() {
   const labs = useApp((s) => s.labs);
+  const lang = useApp((s) => s.lang);
   const [level, setLevel] = useState<'all' | Level>('all');
   const [q, setQ] = useState('');
   const nav = useNavigate();
@@ -73,7 +75,7 @@ export function LabsPage() {
                     <span className="md:hidden">{l.num}. </span>
                     {l.title}
                   </Link>
-                  <div className="line-clamp-1 text-xs text-muted">{l.objective}</div>
+                  <div className="line-clamp-1 text-xs text-muted">{lang === 'hi' ? (labHi(l)?.objective ?? l.objective) : l.objective}</div>
                 </td>
                 <td className="px-3 py-2 max-md:hidden">
                   <Badge tone={levelTone(l.level)}>{l.level}</Badge>
@@ -103,6 +105,7 @@ export function LabDetail() {
   const [showSol, setShowSol] = useState(false);
   if (!lab) return <div className="p-6">Lab not found.</div>;
   const st = labs[lab.id]?.status;
+  const hi = labHi(lab);
   const topic = topicById(lab.topic);
   const names = buildScenario(lab.start).topo;
   const saveConfigNote = async () => {
@@ -146,7 +149,7 @@ export function LabDetail() {
       />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Objective">
-          <p className="text-sm">{lab.objective}</p>
+          <Bi className="text-sm" en={lab.objective} hi={hi?.objective} />
           <div className="mt-3 text-xs font-medium text-muted uppercase">Required devices</div>
           <ul className="mt-1 list-disc pl-5 text-sm">
             {lab.devices.map((d) => (
@@ -190,7 +193,7 @@ export function LabDetail() {
         <ol className="list-decimal space-y-1.5 pl-5 text-sm">
           {lab.steps.map((s, i) => (
             <li key={i}>
-              <Md text={s} />
+              <Bi en={<Md text={s} />} hi={hi && <Md text={hi.steps[i]} />} />
             </li>
           ))}
         </ol>
@@ -234,8 +237,10 @@ export function LabDetail() {
         </Card>
         <Card title="Common errors">
           <ul className="list-disc space-y-1 pl-5 text-sm">
-            {lab.errors.map((e) => (
-              <li key={e}>{e}</li>
+            {lab.errors.map((e, i) => (
+              <li key={e}>
+                <Bi en={e} hi={hi && <Md text={hi.errors[i]} />} />
+              </li>
             ))}
           </ul>
         </Card>

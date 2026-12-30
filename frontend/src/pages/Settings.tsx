@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, RotateCcw, Moon, Sun, RefreshCw, CloudDownload, ExternalLink, MessageSquareWarning, ShieldCheck } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { readPref, savePref } from '../lib/prefs';
+import { useMenuLang, type MenuLang } from '../lib/i18n';
 import { api, download, type AiStatus, type UpdateCheck } from '../lib/api';
 import { PRIVACY_URL, ISSUES_URL } from '../lib/links';
 import { useAssistant } from '../components/Assistant';
@@ -14,6 +15,7 @@ export function SettingsPage() {
   const { theme, setTheme, lang, setLang, profile, setProfile, toast, backendOk, refreshProgress } = useApp();
   const [health, setHealth] = useState<{ version: string; db: string } | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const menu = useMenuLang();
   useEffect(() => {
     if (backendOk) api.health().then(setHealth).catch(() => undefined);
   }, [backendOk]);
@@ -64,7 +66,7 @@ export function SettingsPage() {
     <div className="mx-auto max-w-4xl space-y-4 p-6">
       <PageHeader title="Settings" />
       <Card title="Appearance & language">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <div className="mb-1 text-xs font-medium text-muted">Theme</div>
             <div className="flex gap-2">
@@ -76,7 +78,13 @@ export function SettingsPage() {
               </Button>
             </div>
           </div>
-          <Field label="Learning language" hint="Applies to topic explanations in CCNA Learning (Hindi is written in Roman script, Hinglish).">
+          <Field label="Menu language" hint="Buttons and titles. Technical words stay English, because the devices and the exam use them.">
+            <Select value={menu.lang} onChange={(e) => menu.set(e.target.value as MenuLang)}>
+              <option value="en">English</option>
+              <option value="hi">Hinglish</option>
+            </Select>
+          </Field>
+          <Field label="Learning language" hint="Lessons, labs, tickets and the help in the quiz (Hindi is written in Roman script, Hinglish). Mock exams stay English, like the real exam.">
             <Select value={lang} onChange={(e) => setLang(e.target.value as 'en' | 'hi' | 'both')}>
               <option value="both">English + Hindi</option>
               <option value="en">English only</option>

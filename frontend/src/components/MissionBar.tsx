@@ -7,7 +7,7 @@ import { runChecks, type CheckResult } from '../engine/checks';
 import { api, download } from '../lib/api';
 import { saveSlot } from '../lib/ownlabs';
 import { useNavigate } from 'react-router-dom';
-import { Badge, Button, Md, Modal, Callout } from './ui';
+import { Badge, Bi, Button, Md, Modal, Callout } from './ui';
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -195,13 +195,13 @@ function WorkBar() {
       </div>
 
       <Modal open={modal === 'brief'} onClose={() => setModal(null)} title={info.title} wide>
-        <Md text={info.brief} />
+        <Bi en={<Md text={info.brief} />} hi={info.hi?.brief && <Md text={info.hi.brief} />} />
       </Modal>
       <Modal open={modal === 'hint'} onClose={() => setModal(null)} title="Hints">
         <ol className="list-decimal space-y-2 pl-5">
           {info.hints.slice(0, Math.max(1, hintsUsed)).map((h, i) => (
             <li key={i}>
-              <Md text={h} />
+              <Bi en={<Md text={h} />} hi={info.hi?.hints?.[i] && <Md text={info.hi.hints[i]} />} />
             </li>
           ))}
         </ol>
@@ -210,7 +210,7 @@ function WorkBar() {
       <Modal open={modal === 'solution'} onClose={() => setModal(null)} title="Solution" wide>
         <Callout tone="warn">Try for yourself first - you learn far more by finding it with show commands.</Callout>
         <div className="mt-3">
-          <Md text={info.solution || ''} />
+          <Bi en={<Md text={info.solution || ''} />} hi={info.hi?.solution && <Md text={info.hi.solution} />} />
         </div>
       </Modal>
       <Modal open={modal === 'result'} onClose={() => setModal(null)} title={done ? 'Submitted' : results?.every((r) => r.pass) && own?.feedback !== 'none' ? 'All checks passed' : 'Check results'} wide>
@@ -249,7 +249,7 @@ function WorkBar() {
             </ul>
             {shown.every((r) => r.pass) && info.explain && (
               <div className="mt-4 border-t border-line pt-3">
-                <Md text={info.explain} />
+                <Bi en={<Md text={info.explain} />} hi={info.hi?.explain && <Md text={info.hi.explain} />} />
               </div>
             )}
           </>

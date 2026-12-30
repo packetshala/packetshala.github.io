@@ -3,6 +3,7 @@ import { CheckCircle2, XCircle, Timer, ChevronLeft, ChevronRight, Flag } from 'l
 import type { QuizItem } from '../data/quiz';
 import { isCorrect, topicTitle, type Blueprint } from '../data/quiz';
 import { DragDrop, Output, boxes } from './DragDrop';
+import { quizHi } from '../data/hi';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Badge, Button, Card, Progress, cx } from './ui';
@@ -23,6 +24,7 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).p
  */
 export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onExit, blueprint }: { questions: QuizItem[]; title: string; mode: string; instant?: boolean; timeLimitSec?: number; onExit?: () => void; blueprint?: Blueprint }) {
   const toast = useApp((s) => s.toast);
+  const lang = useApp((s) => s.lang);
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState<number[][]>(() => questions.map(() => []));
   const [revealed, setRevealed] = useState<boolean[]>(() => questions.map(() => false));
@@ -60,6 +62,8 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
   const drag = !!q.slots;
   const multi = Array.isArray(q.a) && !drag;
   const need = drag ? 1 : multi ? (q.a as number[]).length : 1;
+  // practice: help in Hinglish. A mock exam is in English, like the real one; the review explains it again
+  const help = instant && lang !== 'en' ? quizHi(q) : undefined;
   const sel = answers[idx];
   const shown = instant && revealed[idx];
   const choose = (o: number) => {
@@ -91,7 +95,12 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
       <Progress value={(100 * (idx + 1)) / questions.length} className="mb-4 h-1.5" />
       <div className="mb-1 text-xs text-muted">{topicTitle(q.topic)}</div>
       {q.out && <Output text={q.out} />}
-      <p className="mb-3 font-medium">{q.q}</p>
+      <p className={cx('font-medium', help ? 'mb-0.5' : 'mb-3')}>{q.q}</p>
+      {help && (
+        <p className="mb-3 text-sm text-muted" lang="hi" data-testid="question-hi">
+          {help.q}
+        </p>
+      )}
       {multi && <p className="mb-2 text-xs text-muted">Choose {need}.</p>}
       {drag && <DragDrop key={idx} q={q} value={sel} shown={!!shown} onChange={(v) => setAnswers(answers.map((a, i) => (i === idx ? v : a)))} />}
       {!drag && <div className="space-y-2">
@@ -117,7 +126,7 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
       </div>}
       {shown && (
         <div className={cx('mt-3 rounded-md border p-3 text-sm', isCorrect(q, sel) ? 'border-ok/40 bg-ok/5' : 'border-bad/40 bg-bad/5')}>
-          <b>{isCorrect(q, sel) ? 'Correct.' : 'Incorrect.'}</b> {q.e}
+          <b>{isCorrect(q, sel) ? 'Correct.' : 'Incorrect.'}</b> <Explain q={q} />
         </div>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -156,6 +165,21 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
         </div>
       )}
     </Card>
+  );
+}
+
+/** the explanation in the learning language */
+function Explain({ q }: { q: QuizItem }) {
+  const lang = useApp((s) => s.lang);
+  const hi = lang === 'en' ? undefined : quizHi(q)?.e;
+  if (!hi) return <>{q.e}</>;
+  return (
+    <>
+      {lang === 'both' && <span className="block">{q.e}</span>}
+      <span className="block" lang="hi">
+        {hi}
+      </span>
+    </>
   );
 }
 
@@ -257,7 +281,9 @@ function QuizReview({ questions, result, title, onExit, blueprint }: { questions
                       Your answer: {q.slots ? boxes(q, result.answers[i]) : result.answers[i].length ? result.answers[i].map((a) => q.o[a]).join(' + ') : <i>none</i>}
                     </div>
                     <div className="text-xs text-ok">Correct: {q.slots ? boxes(q, q.a as number[]) : right.map((a) => q.o[a]).join(' + ')}</div>
-                    <div className="mt-1 text-xs text-muted">{q.e}</div>
+                    <div className="mt-1 text-xs text-muted">
+                      <Explain q={q} />
+                    </div>
                   </div>
                 </div>
               </li>

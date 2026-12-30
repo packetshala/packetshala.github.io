@@ -3,7 +3,8 @@ import { Play, Shuffle, CheckCircle2, Circle } from 'lucide-react';
 import { TROUBLE, BRANCH_DIAGRAM, FAULTS, FAULTS6, OFFICE_DIAGRAM, TROUBLE_HELP, V6_DIAGRAM } from '../data/trouble';
 import { useApp } from '../lib/store';
 import { startMission } from '../lib/missions';
-import { Badge, Button, Card, Code, Md, PageHeader } from '../components/ui';
+import { ticketHi } from '../data/hi';
+import { Badge, Bi, Button, Card, Code, Md, PageHeader } from '../components/ui';
 
 export function TroublePage() {
   const trouble = useApp((s) => s.trouble);
@@ -36,7 +37,7 @@ export function TroublePage() {
                     <Badge>{p.category}</Badge>
                     <Badge tone={p.level === 'Beginner' ? 'ok' : p.level === 'Intermediate' ? 'warn' : 'bad'}>{p.level}</Badge>
                   </div>
-                  <p className="mt-1 text-sm text-muted">{p.symptom}</p>
+                  <Bi className="mt-1 text-sm text-muted" en={p.symptom} hi={ticketHi(p)?.symptom} />
                   {st && (
                     <p className="mt-1 text-xs text-muted">
                       {st.attempts} attempt(s){st.solved ? ` · solved with ${st.hints_used} hint(s)` : ''}

@@ -1,0 +1,451 @@
+## lab-43
+O Users kehte hain connection toot-ta hai aur network slow hai. Teen links mein physical galti hai: ek tooti cable, ek zyada lambi cable aur ek duplex mismatch. show commands se dhoondho aur theek karo.
+1 Dono switches par {1} se shuru karo. Cable wala kaunsa port notconnect hai?
+2 SW1: {1}, phir {2}. 24 m par "Open" ka matlab: taar switch se 24 m door kata hua hai.
+3 Theek karo: canvas par us cable par click karo aur **Replace with a new cable** dabao.
+4 PC1: {1}. Kuch jawab nahi aate. Dono switches par {2}: ek taraf Full-duplex, doosri taraf Half-duplex. Half side par late collisions, full side par CRC errors. {3} mein CDP ka message bhi hai.
+5 Duplex mismatch theek karo: dono taraf auto ({1}, {2}), ya dono taraf same fixed value.
+6 SW2 par {1}: kaunse port par FCS errors abhi bhi badhte hain, jabki duplex dono taraf same hai? Woh cable 100 m se lambi hai. Badlo.
+7 Counters saaf karo ({1}), phir ping karo aur dekho naye errors na aayein.
+E Yeh sochna ki duplex mismatch link ko down karta hai. Link up rehta hai, sirf slow hota hai.
+E Speed aur duplex sirf ek taraf fix karna.
+E 100 m se lambi copper cable. Fibre lagao ya beech mein switch rakho.
+## lab-44
+O Access point aur camera ke paas power adapter nahi hai. Switch se network cable ke zariye power do, aur dekho power budget kitna laga.
+1 Canvas par AP1 aur CAM1 par NO POWER likha hai. SW1: {1}. Dono ports par Admin off hai: kisi ne {2} likha hai.
+2 SW1: {1}, {2}. Messages dekho: switch device pehchaanta hai aur power deta hai.
+3 {1} phir: access point kitne watt leta hai, aur budget mein kitna bacha?
+4 Ports ko description do: g1/0/5 par {1} aur g1/0/6 par {2}.
+5 LAP1: Config tab → Renew. Woh SSID Office se judta hai aur address leta hai. Phir camera ko ping karo.
+E Bina PoE wala switch: data chalta hai, par access point band rehta hai.
+E Budget se zyada devices: aakhri walon ko "power-deny" milta hai.
+E PoE device ke liye fibre. Roshni power nahi le jaati.
+## lab-45
+O R1 apna Internet address provider se DHCP se leta hai. PCs ko address doosre subnet ke DHCP server se milta hai, isliye R1 ko DHCP relay bhi banna hai. Phir PAT se PCs ko Internet do.
+1 R1: {1}, {2}, {3}. Message %DHCP-6-ADDRESS_ASSIGN ka intezaar karo.
+2 {1}: method DHCP hai. {2}: default route lease ke saath aaya (administrative distance 254).
+3 PC1 ke paas 169.254.x.x hai. Uska DHCP Discover broadcast hai, aur router broadcast aage nahi bhejta.
+4 R1: {1}, {2}. Helper us port par lagta hai jahan broadcast andar aata hai.
+5 PC1: {1}.
+6 PAT: {1}, {2}, g0/0 par {3} aur g0/1 par {4}.
+7 PC1: {1}.
+E Helper address server wale port par. Woh clients wale port par lagta hai.
+E DHCP server mein gateway nahi: jawab R1 tak wapas nahi aata.
+E DHCP wale ke saath static default route bhi: static (AD 1) jeet jaata hai.
+## lab-46
+O Do routers aur do switches par same NTP aur log server lagao, aur dono switches par office ke VLAN banao, bina kisi device mein haath se login kiye. Linux PC par Ansible use karo.
+1 **Control** → **Ansible** kholo. Inventory mein devices, unke address aur login pehle se hain. Padho: groups [ ] mein, variables sabse neeche.
+2 Example "Run a show command on all devices" load karke chalao. Aakhir mein PLAY RECAP har device ke liye ok dikhata hai.
+3 "Same settings on all devices" load karo. Yeh {1} aur {2} lagata hai. Pehle **Check only** dabao: batata hai kya badlega.
+4 Chalao. Har device *changed* dikhata hai. Doosri baar chalao: ab sab *ok*, kuch nahi badalta. Ise **idempotent** kehte hain.
+5 "VLANs on all switches" load karke chalao: dono switches par VLAN 10 SALES, 20 HR aur 30 GUEST.
+6 SW2 par {1} aur R1 par {2} se check karo.
+7 Jaan-boojh kar galti karo: inventory mein password badlo. Ansible kya likhta hai, aur recap mein kya ginta hai?
+E YAML file mein Tab. YAML mein sirf space chalta hai.
+E ios_config mein "int g0/0" jaise chhote commands. Ansible text ko running-config se milata hai, to har baar farak milta hai. Poora command likho.
+E Device par SSH nahi: UNREACHABLE.
+## lab-47
+O Chaar routers, teen OSPF areas. R1 area 1 mein, R4 area 2 mein, aur R2, R3 unhe backbone (area 0) se jodte hain. R1 ke chaar LAN 172.16.0.0 se 172.16.3.0 hain: doosre areas ko inka sirf ek route dikhna chahiye.
+1 R1: {1}, {2}, phir dono networks **area 1** mein: {3} aur {4}.
+2 R2 ka ek-ek port dono areas mein hai: {1} aur {2}. Ab woh **ABR** (area border router) hai.
+3 R3 isi tarah area 0 aur area 2 mein, aur R4 ka sab kuch area 2 mein. Cable ke dono end par area same hona chahiye.
+4 R4: {1}. Doosre area ke routes ka code **O IA** hai. R1 ke LANs ke chaar routes dikhte hain (loopback /32 dikhte hain).
+5 Inka ek route banao. Area 1 ke ABR (R2) par: {1}, {2}.
+6 R4 phir: sirf {1} bacha hai. R2 par isi network ka route **Null0** ki taraf hai: jo hisse hain hi nahi, unke packet phenk diye jaate hain.
+7 R3 par {1}: type 1 (router) aur type 3 (summary) LSA, har area ka apna hissa.
+E Cable ke do end par alag area: neighbour nahi bante. Log mein "mismatched area ID".
+E range command R1 par. Summary sirf us area ka ABR bana sakta hai.
+E range mein galat mask: 172.16.0.0 se 172.16.3.0 = /22, yaani 255.255.252.0.
+E Aisa area jiska area 0 mein koi port nahi: uske networks doosron tak nahi jaate (Lab 48 dekho).
+## lab-48
+O Nayi building ko R3 ke peeche area 3 mila, par R3 ka area 0 se koi cable nahi, isliye wahan koi nahi pahunchta. Virtual link se theek karo. Phir chhote router R5 ki routing table chhoti karo: area 2 ko totally stubby banao.
+1 OSPF sab routers par chal raha hai. R1: {1}. 10.3.0.0/24 ka route nahi hai. Kyun? Area 3 area 0 ko chhoota hi nahi.
+2 **Virtual link** area 1 ke andar se area 0 ki ek logical cable hai. Yeh area 1 ke dono ABR par lagti hai, doosre ke **router ID** ke saath. R2: {1}, {2}.
+3 R3: {1}, {2}. Phir {3} mein *is up* hona chahiye, aur R1 ko 10.3.0.0/24 pata chal jaata hai.
+4 R5: {1}. Company ka har network wahan hai, par R5 ke paas bahar ka ek hi raasta hai. Ek default route kaafi hai.
+5 Area 2 ko stub banao. R5: {1}. R2 (ABR): {2}. Thodi der neighbour down hota hai, kyunki stub setting dono taraf same honi chahiye.
+6 R5 phir: sirf {1} bacha hai. Yeh **totally stubby** area hai.
+7 PC5 se PC3 ko ping karo: sab chalta hai.
+E Virtual link ko doosre ABR ka router ID chahiye, IP address nahi.
+E Area 1 ko stub banana: virtual link stub area se nahi jaati.
+E "stub" sirf ek taraf: neighbour nahi banta.
+E "no-summary" ABR par lagta hai. R5 par iska koi asar nahi.
+## lab-49
+O PC1 company ki website nahi khol paata. Kisi ne SW1 se ek router joda hai. Woh OSPF bolta hai aur kehta hai ki web server ka address uske paas hai. OSPF par MD5 key lagao, taaki sirf key jaanne wale routers neighbour bankein.
+1 PC1: browser mein http://192.168.9.10 kholo. Fail, par usi address ka ping chalta hai! Dekho kahan jaata hai: {1}.
+2 R1: {1}. 10.0.0.66 ki taraf ka **/32** route R2 ke /24 se zyada specific hai, isliye jeet jaata hai. {2} mein neighbour 66.66.66.66 dikhta hai.
+3 R1 aur R2, port G0/1: {1}. Key number aur text dono routers par same hona chahiye.
+4 Poore area ke liye authentication on karo: R1 aur R2 par {1}, {2}.
+5 R1 par {1}: sirf 2.2.2.2 bacha hai. Anjaan router ke paas key nahi, uske packets ignore hote hain.
+6 PC1 website phir khol leta hai. Ab SW1 par {1} se port dhoondho; asli zindagi mein use band kar do.
+E Key sirf ek router par: R1 aur R2 bhi ek doosre ko kho dete hain.
+E Alag key number. Same text ke saath bhi "key 1" aur "key 2" match nahi karte.
+E Sirf key, "authentication message-digest" nahi: key save hai par use nahi hoti.
+E {1} purana saada password hai. Cable par koi bhi padh sakta hai.
+## lab-50
+O Do companies ek ho gayi. Company A OSPF chalati hai, company B EIGRP. R2 dono chalata hai. Dono taraf ko ek doosre ke networks sikhao, par company B ka test network 192.168.99.0/24 OSPF mein na aaye.
+1 R2: {1}. Woh dono taraf jaanta hai. R1 aur R3 sirf apni taraf.
+2 EIGRP ko OSPF mein, R2: {1}, {2}. **subnets** ke bina OSPF sirf classful networks leta hai.
+3 OSPF ko EIGRP mein, R2: {1}, {2} (bandwidth, delay, reliability, load, MTU). Metric ke bina EIGRP kuch nahi baantta.
+4 R1: {1}: doosri taraf ke routes **O E2** hain, metric 20. R3 par woh **D EX** hain, distance 170.
+5 PC1 se PC3 ko ping.
+6 Ab filter. R2: {1}, {2}.
+7 R2: {1}, {2}. Phir {3}, {4}.
+8 R1 par 192.168.99.0/24 nahi raha, baaki sab hai.
+E "subnets" nahi: 10.0.23.0/30 link OSPF mein nahi aata.
+E EIGRP (ya RIP) mein metric nahi: kuch nahi baanta jaata.
+E Sirf ek taraf: PC3 tak ping pahunchta hai, par wapas ka raasta nahi.
+E route-map mein baaki ke liye permit nahi: sab band, kyunki aakhir mein chhupa hua deny hai.
+## lab-51
+O R1 (AS 65001) aur R2 (AS 65002) alag-alag Internet providers se jude hain. Providers taiyaar hain. R1 aur R2 par eBGP lagao, taaki dono companies apna network baantein aur ek doosre tak pahunchein.
+1 ISP-A: {1}. Neighbour 203.0.113.2 **Idle** ya **Active** hai: aapka intezaar kar raha hai. Aakhri column mein number ka matlab: connection up, itne networks mile.
+2 R1: {1}, {2}. BGP mein har neighbour haath se likhte hain, uske AS number ke saath.
+3 R1 par {1}: neighbour up hai, par prefix ginti sirf woh hai jo doosre bhejte hain.
+4 Apna network baanto, R1: {1}. BGP ise tabhi baantta hai jab **bilkul yahi** network routing table mein ho.
+5 R2 isi tarah: {1}, neighbour 203.0.113.9 AS 200 mein, network 192.0.2.0.
+6 R1: {1}. 192.0.2.0 ka path {2} hai: raaste ke AS numbers. {3} mein code **B** aur distance 20.
+7 PC1 se PC2 ko ping. Phir {1}.
+E remote-as mein galat AS number: neighbour Active mein atka rehta hai.
+E network command mein galat mask: network doosron ki BGP table mein nahi aata.
+E R1 par neighbour 203.0.113.9. eBGP neighbours aam taur par ek hi cable par hote hain.
+E Doosri company tak packet jaata hai par ping fail: wapas ka raasta nahi. Dono taraf baantna zaroori hai.
+## lab-52
+O HQ aur Branch Internet se jude hain. Provider private networks 192.168.1.0/24 aur 192.168.2.0/24 ko nahi jaanta. Offices ke beech GRE tunnel banao aur uske andar OSPF chalao.
+1 HQ: {1} chalta hai, yaani dono public address ek doosre tak pahunchte hain. PC1 ko PC2 nahi milta: ISP ke paas 192.168.2.0 ka route nahi.
+2 HQ: {1}, {2}, {3}, {4}.
+3 Branch: yahi, 10.0.0.2 aur destination 203.0.113.2 ke saath. Phir HQ: {1}.
+4 {1}: tunnel protocol GRE/IP, MTU 1476. Naya bahar wala header 24 bytes leta hai.
+5 Dono par OSPF: {1}, {2} aur LAN, {3}. Public port ko OSPF mein **mat** daalo.
+6 HQ par {1}: 192.168.2.0/24 via 10.0.0.2, Tunnel0, cost 1001 (tunnel ko shuru se slow maana jaata hai).
+7 PC1: {1} aur {2}. ISP list mein nahi hai: use sirf bahar wala packet dikhta hai. Packet flow mein packet kholo aur andar-bahar milao.
+E Source aur destination ulte, ya destination mein private address.
+E Public network OSPF mein: phir tunnel ke destination ka raasta tunnel ke andar se jaata hai. IOS "%TUN-5-RECURDOWN" likhta hai aur tunnel down ho jaata hai.
+E Tunnel ke do address alag networks mein.
+E GRE kuch chhupata nahi: packet encrypt nahi hota. Uske liye IPsec chahiye (Lab 53).
+## lab-53
+O Dono offices PAT se Internet chala rahe hain. Dono LAN ko encrypted IPsec VPN se jodo. Internet pehle jaisa chalta rahe.
+1 **Phase 1** (routers ek doosre par bharosa kaise karein), dono routers: {1}, {2}, {3}, {4}, {5}.
+2 Shared key, HQ: {1}. Branch: wahi key, address 203.0.113.2.
+3 **Phase 2** (data kaise bachega), dono: {1}.
+4 Kaunsa traffic VPN mein jaaye? HQ: {1}, {2}. Branch par bilkul ulta (**mirror**).
+5 Sab jodo, HQ: {1}, {2}, {3}, {4}. Phir {5}, {6}. Branch par peer 203.0.113.2.
+6 PC1 se PC2 ko ping. Abhi bhi fail! NAT pehle lagta hai aur source ko 203.0.113.2 bana deta hai, to packet VPN list se match nahi karta. {1} batata hai.
+7 **NAT exemption**, HQ: {1}, {2}, {3}, {4}. Branch par bhi isi tarah.
+8 Phir ping. VPN bante waqt pehla packet kho jaata hai, baaki pahunchte hain. {1} mein QM_IDLE, {2} encrypted packets ginta hai.
+9 PC1 http://198.51.100.10 ab bhi kholta hai: woh traffic VPN list mein nahi, PAT se bahar jaata hai.
+E Dono taraf alag key, encryption, hash ya group: phase 1 nahi banta.
+E VPN lists ek doosre ka mirror nahi.
+E NAT bina exemption ke: sabse aam galti.
+E Crypto map bana hai, par bahar wale port par lagaya nahi.
+E Kuch asli routers ko crypto commands ke liye security licence chahiye ({1}). PacketShala bina licence ke le leta hai.
+## lab-54
+O Guests company ki website khol sakein aur use ping kar sakein, par server network mein aur kuch nahi. Staff sab tak pahunche.
+1 Guest-Laptop: http://[2001:db8:30::80]/ aur http://[2001:db8:30::33]/ kholo. Link mein IPv6 address ko brackets chahiye. Dono khulte hain: doosra nahi khulna chahiye.
+2 R1: {1}. IPv6 list ka hamesha naam hota hai, wildcard mask nahi hota: prefix length ya {2} likhte hain.
+3 {1}, phir {2}.
+4 {1}, phir baaki (Internet) ke liye {2}.
+5 Guests wale port par lagao: {1}, {2}. (IPv4 mein {3}, IPv6 mein {4}.)
+6 Laptop aur staff PC se phir test karo. {1} mein hits dikhte hain.
+7 Socho: aakhir mein chhupe deny ki jagah {1} likh do to? Neighbour Discovery bhi band, aur laptop ka gateway kho jaata hai. Karke dekho.
+E Port par {1}: woh IPv4 lists ke liye hai.
+E List mein wildcard mask. IPv6 mein prefix: 2001:db8:30::/64.
+E Apna {1} likhna bina pehle nd-na aur nd-ns permit kiye: Neighbour Discovery ruk jaata hai.
+E List server port par outbound, bina staff ke permit ke.
+## lab-55
+O Abhi sab clients SLAAC se address lete hain, par DNS server nahi milta. Office LAN: address aur DNS R1 ke DHCPv6 server se (stateful). Meeting room: SLAAC rahe, DHCPv6 sirf DNS server de (stateless).
+1 PC1: {1}. Address SLAAC se hai, DNS server nahi. Isliye http://intranet.office.local nahi khulta.
+2 Office ka pool, R1: {1}, {2}, {3}, {4}.
+3 Office ka port: {1}, {2}, {3} (**M flag**: "address DHCPv6 se lo"), {4} (saath mein SLAAC address nahi).
+4 Meeting room ka pool, bina address prefix ke: {1}, {2}.
+5 {1}, {2}, {3} (**O flag**: "address SLAAC se, baaki setting DHCPv6 se").
+6 PC1: {1} mein (DHCPv6), laptop mein SLAAC address, aur dono ke paas ab DNS server hai.
+7 R1: {1} mein sirf office ke PC. Stateless mein router kuch yaad nahi rakhta: naam wahin se aaya.
+E Pool aur flags hain par port par {1} nahi: koi jawab nahi deta.
+E M flag on, par pool mein {1} nahi.
+E Pool mein default gateway dhoondhna: DHCPv6 mein hota hi nahi. Gateway hamesha router advertisement se aata hai.
+E {1} nahi: router advertisement nahi jaate, PC shuru hi nahi karte.
+## lab-56
+O SW1 ko spanning tree root hona chahiye. Kisi ne priority 0 wala purana switch SW4 se jod diya, aur ab sab traffic usi se jaata hai. Us switch ko chhue bina root guard se root wapas lo.
+1 SW1: {1}. Ab "This bridge is the root" nahi likha. Root port ke peeche switch se switch jao: root kaun hai?
+2 SW4: {1}: root port Fa0/24 hai. Wahan se behtar BPDU aata hai.
+3 SW4: {1}, {2}. Port juda reh sakta hai, par root ka raasta kabhi nahi banega.
+4 SW4 par {1}: Fa0/24 *Root Inconsistent* hai, yaani behtar BPDU aane tak blocked.
+5 SW1: {1}: woh phir root hai.
+6 SW1 aur SW2 ke SW3, SW4 ki taraf wale ports par bhi karo: {1}, {2}. Phir root sirf SW1 ya SW2 ho sakta hai.
+7 Purana switch hatao (ya uski priority normal karo), to port khud wapas aata hai. Try karo: Unknown-Switch par {1}, phir dekho, aur wapas 0 kar do.
+E Asli root ki taraf wale port (uplink) par root guard. Woh port block ho jaata hai.
+E Root guard aur BPDU guard alag hain: BPDU guard har BPDU par port band karta hai aur PC ports ke liye hai. Root guard doosre switches wale ports ke liye.
+E Loop guard root aur blocked ports ke liye, root guard designated ports ke liye. Ek port par dono nahi.
+## lab-57
+O Office ke paas ek public address hai, 203.0.113.2. PCs PAT se Internet jaayein. Ghar se web server (port 80) aur camera recorder (port 8080) kholna hai.
+1 R1: {1}, {2}, aur {3}, {4}.
+2 PCs ke liye PAT: {1}, {2}. PC1 se 198.51.100.10 ko ping.
+3 Home-PC: http://203.0.113.2 nahi khulta. Request R1 tak aati hai, par R1 ko pata nahi kiske liye hai.
+4 Web server: {1}. Aise padho: andar ka address aur port, phir bahar ka address aur port.
+5 Camera bhi port 80 par hai, par bahar ka port 80 le liya gaya. Bahar 8080 lo: {1}.
+6 Home-PC: http://203.0.113.2 aur http://203.0.113.2:8080 kholo.
+7 R1: {1}. Do static lines hamesha rehti hain, baaki aati-jaati hain.
+E Ports par inside aur outside ulta.
+E Command mein andar aur bahar ka port ulta: "80 ... 8080" = andar 80, bahar 8080.
+E Andar se test karna: PC1 203.0.113.2 kholta hai aur kuch nahi milta. NAT hairpinning ke bina yeh normal hai; bahar se test karo.
+E Jo bhi bahar khologe us par attack ho sakta hai. Camera ke liye VPN (Lab 53) behtar hai.
+## lab-58
+O Chaar switch ek line mein. VLAN sirf SW1 (VTP server) par bane. SW2 aur SW4 unhe khud le lein (client). SW3 doosri team ka hai: woh sirf messages aage bhejta hai (transparent).
+1 Links pehle se trunk hain. VTP sirf trunk par chalta hai.
+2 SW1: {1}, {2}, {3}.
+3 SW2 aur SW4: {1}, {2}, {3}. SW3: {4}, {5}.
+4 SW1: {1}, {2}, {3}, {4}.
+5 SW4: {1}. VLAN wahan hain, aur aapne likhe hi nahi. SW3 par nahi hain.
+6 SW1 aur SW4 par {1}: same **configuration revision**. SW4 par {2} try karo: client mana karta hai.
+7 PC1 ko PC4 abhi nahi milta: SW3 VTP aage bhejta hai, par uske paas VLAN 10 nahi, to VLAN 10 ke frames phenk deta hai. SW3 par {1} haath se banao.
+8 PCs ko VLAN mein daalo: SW1 aur SW4 par {1}, {2}, {3}. Phir ping.
+9 Khatra: kahin aur ka switch, same domain aur password, par **bada revision number**, poori company ke VLAN mita deta hai. Naya switch pehle transparent karo: uska revision 0 ho jaata hai.
+E Alag domain name (capital letters bhi ginte hain) ya password: kuch copy nahi hota.
+E Switches ke beech access port: VTP ko trunk chahiye.
+E Transparent ka matlab "same VLAN" nahi: yeh switch apni list rakhta hai.
+E SW3 par VLAN 10 nahi: uske peeche ke switches VLAN 10 se kat jaate hain.
+## lab-59
+O Switch ke port se purana hub juda hai. Hub aur switch ka farak dekho, phir port theek karo: speed aur duplex hub se match nahi karte, aur port security sirf ek MAC address deti hai.
+1 PC1: {1}. Packet flow mein Hub1 ka step padho: hub har frame **sab** doosre ports se bhejta hai, SW1 ko bhi. Hub ke paas MAC table nahi hoti.
+2 PC3: {1}. SW1 ke steps padho: sirf pehla ARP sabko jaata hai. Uske baad switch port jaanta hai aur wahin bhejta hai.
+3 PC1: {1}: jawab nahi. SW1: {2}: Fa0/1 **err-disabled** hai. {3} wajah batata hai: is port par PC1 **aur** PC2 dono dikhe, par sirf ek MAC allowed hai.
+4 Do address allow karo: {1}, {2}. Port ko {3} aur {4} se wapas lao. Ab dono PC ko PC3 milta hai.
+5 Doosri problem bhi hai. SW1: {1}: port **full duplex** par hai, par hub sirf **half duplex** karta hai. Kuch ping karke phir dekho: input errors aur CRC badhte hain. Yeh duplex mismatch hai. Ping chalta hai, par badi file slow hoti hai.
+6 Theek karo: {1}, {2}, {3}. Ab {4} mein **a-half** hai.
+7 Dono PC se ping, phir {1}: Fa0/1 par do MAC address. Isi se pata chalta hai ki port ke peeche hub (ya doosra switch) hai.
+E "duplex half" bhi chalta hai, par auto behtar hai: hub ki jagah switch aaye to port khud full duplex ho jaata hai.
+E Badlav ke baad bhi port err-disabled: "shutdown" aur "no shutdown" zaroori hai.
+E Sahi ginti dene ki jagah port security hi band kar dena.
+## lab-60
+O Har desk par IP phone hai, aur PC phone se juda hai. PCs ko VLAN 10 mein aur phones ko voice VLAN 20 mein daalo, aur R1 ko call manager banao. Asha ko 101, Ravi ko 102 mile.
+1 SW1: VLAN 10 (DATA) aur VLAN 20 (VOICE) banao. {1}: {2}.
+2 SW1: {1}, {2}, {3}, {4}. Switch phone ko **CDP** se batata hai: "VLAN 20 lo". Phone apne frames par tag lagata hai, PC ke frames bina tag ke rehte hain.
+3 R1: router on a stick. {1}, {2}, {3}. VLAN 20 ke liye {4} par yahi.
+4 R1: dono networks mein .1 se .9 exclude karo. Pool DATA 192.168.10.0 ke liye. Pool VOICE 192.168.20.0 ke liye, ek line zyada: {1}. Yeh phone ko batata hai call manager kahan hai.
+5 R1: {1}, {2}, {3}, {4}, {5}.
+6 R1: {1}, {2}, {3}. {4}, {5}, {6}.
+7 PC1 aur PC2: {1}. Phone1 par click karo: display par number hai. 102 dial karo, **Call** dabao, Phone2 kholo aur **Answer** dabao.
+8 {1}: phones, unke MAC, IP aur number. {2}: router ne ephones khud config mein likh diye (auto assign).
+9 Power adapter nahi? PoE switch (jaise 2960-24PC) ho to phone cable se power leta hai.
+E Phone ke paas address hai par number nahi: voice VLAN ke pool mein "option 150" nahi hai.
+E Phone ko 192.168.10.0 ka address mila: port par "switchport voice vlan 20" nahi, to phone data VLAN mein bina tag ke chal raha hai.
+E "ip source-address" mein aisa address jo R1 ke paas nahi.
+E "max-dn" shuru mein 0 hai. Iske bina ephone-dn nahi banta.
+E Number ulte lag gaye: auto assign mein jo phone pehle register ho, use pehla khaali number milta hai. {1} aur {2}: dono dobara register hote hain, Phone1 pehle.
+## lab-61
+O Dono offices ka apna call manager hai. Office ke andar phone chalte hain. Ab HQ (1xx) aur Branch (2xx) WAN link se ek doosre ko call karna chahte hain.
+1 Phone1 par click karke 102 dial karo: chalta hai. 201 dial karo: HQ yeh number nahi jaanta.
+2 Pehle routers ko doosre phones ka raasta chahiye. HQ: {1}. Branch: {2}. Awaaz ke packets seedhe phone se phone jaate hain, call manager se nahi.
+3 HQ: {1}, {2}, {3}. Route ki tarah padho: "2 se shuru, teen digit ke number: router 192.168.30.1 se poocho". Dot = koi bhi ek digit.
+4 Branch: {1}, {2}, {3}.
+5 Phone1 par 201 dial karo, Phone3 par uthao. Phir ulta: Phone3 se 102.
+6 {1} mein patterns dikhte hain.
+7 Try karo: Branch ka route hatao aur Phone1 se 201 call karo. Phone3 phir bhi bajta hai, kyunki HQ aur Branch WAN par baat karte hain. Par Phone3 ki awaaz ka wapas ka raasta nahi. Yahi mashhoor "one-way audio" ticket hai. Aakhir mein route wapas lagao.
+E "destination-pattern 2" sirf number 2 se match karta hai. 201 ke liye teen nishaan: "2..".
+E Session target doosre call manager ka address hai, phone ka nahi.
+E dial-peer sirf ek taraf: call ek hi taraf jaati hai.
+E Doosre phone network ka route nahi: phone bajta hai, par awaaz nahi.
+## lab-62
+O School shala.local aur cafe cafe.local dono ko apna e-mail server milta hai. Asha aur Ravi aapas mein likhte hain, aur Asha cafe mein Sam ko. DNS server ko batana hai ki kis domain ka mail kaunsa server leta hai.
+1 Shala-Server → Services → **Email**: on karo, domain {1}, users asha (asha123) aur ravi (ravi123).
+2 Cafe-Server → Services → **Email**: domain {1}, user sam (sam123).
+3 Shala-Server → Services → **DNS**: A records mail.shala.local → 192.168.1.10 aur mail.cafe.local → 192.168.2.10.
+4 PC1 → **Email** → Account: name Asha, address asha@shala.local, incoming aur outgoing server mail.shala.local, user asha, password asha123, **Save account**. PC2 par Ravi ka bhi, aur PC3 par Sam ka mail.cafe.local ke saath.
+5 PC1 se ravi@shala.local ko likho. PC2 par **Receive** dabao. Packet flow dekho: bhejna **SMTP (TCP 25)**, lena **POP3 (TCP 110)**.
+6 PC1 se sam@cafe.local ko likho: mana. School ke server ko cafe.local ka **MX record** nahi milta, to pata nahi mail kaunsa server lega.
+7 DNS server par **MX** records jodo: cafe.local → 10 mail.cafe.local aur shala.local → 10 mail.shala.local. Phir bhejo, ab Sam jawab bhi de sakta hai.
+E MX record naam ki taraf hota hai. Us naam ka A record bhi chahiye.
+E Bhejna chalta hai, lena nahi: account mein galat user ya password. Mail server par ruka rehta hai.
+E Cafe-Server ke Config mein DNS server nahi: Sam jawab de to shala.local ka MX nahi milta.
+E Server par user "asha" hai, "asha@shala.local" nahi.
+E Kuch nahi aata aur wajah nahi pata: {1} SMTP test karta hai, {2} POP3.
+## lab-63
+O Ek access point, do Wi-Fi network: staff ka smartphone "Office" (VLAN 10) se judta hai, mehmaan ka tablet "Guest" (VLAN 30) se. Guests Internet chala sakein, par office tak na pahunchein.
+1 SW1: VLAN 10 (OFFICE) aur VLAN 30 (GUEST). Fa0/1 VLAN 10 ka access port. **Access point wala Fa0/2 aur router wala G0/1 trunk hain**: dono VLAN le jaate hain.
+2 R1: subinterface {1} aur {2}, aur har network ka ek DHCP pool. .1 se .20 chhod do.
+3 AP1 → Config: SSID **Office**, WPA2, password {1}, VLAN 10. Doosra SSID **Guest**, WPA2, password {2}, VLAN 30.
+4 Mobile1 → Config → Wi-Fi: SSID Office aur password, **Connect**. Tablet1: SSID Guest. Phir dono par **Renew** (DHCP). Tablet ko 192.168.30.0 ka address milna chahiye.
+5 Lock se pehle test: Tablet1 server 192.168.10.10 ko ping kar leta hai. Yahi problem hai.
+6 R1: {1}, {2}, {3}. Jahan guests andar aate hain wahan lagao: {4}, {5}.
+7 Phir test: Tablet1 8.8.8.8 tak jaata hai, server tak nahi. Mobile1 dono tak.
+E Access point ki taraf access port: woh dono network ke frames par tag lagata hai, isliye trunk chahiye.
+E Tablet par 169.254.x.x: VLAN 30 ka DHCP pool nahi, ya switch par VLAN 30 nahi.
+E Access list g0/0.10 par ya out direction mein: galat traffic rukta hai.
+E Sirf "deny" lines: aakhir mein chhupa hua "deny ip any any" hota hai, guests ka Internet bhi band.
+## lab-64
+O Kisi ne office switch mein apne DHCP server wala chhota router laga diya. PCs ko usse galat gateway milta hai. DHCP snooping se galat server roko, aur Dynamic ARP Inspection (DAI) se nakli ARP messages.
+1 SW1: {1} aur {2}. Ab har untrusted port par DHCP offer phenk diya jaata hai.
+2 Sirf asli server wale port par bharosa: {1}, {2}. Baaki ports untrusted rehte hain.
+3 Switch request mein option 82 jodta hai, aur IOS router use mana karta hai. Ise band karo: {1}.
+4 PC1 aur PC2 par **DHCP** chuno (ya {1}). Gateway 192.168.1.1 hona chahiye.
+5 {1}: ab switch jaanta hai kaunsa address kis PC aur port ka hai.
+6 Ab ARP: {1}. Har ARP message binding table se milaya jaata hai.
+7 R1 ka address fixed hai aur table mein nahi, isliye uske port par bharosa: {1}, {2}.
+8 PC1 se R1 aur PC2 ko ping. Phir ROGUE se ping: uske ARP messages phenk diye jaate hain, kyunki uska address DHCP se nahi aaya.
+E Asli server wala port trusted nahi: kisi ko address nahi milta.
+E Sirf "ip dhcp snooping" bina VLAN ke: kuch nahi bachta.
+E DAI bina binding table ke: fixed address wala har PC kat jaata hai.
+E "Safe" rehne ke liye sab ports trusted karna = protection band.
+## lab-65
+O Labels gayab hain, kisi ko nahi pata kaunsa router kahan hai. CDP aur LLDP se neighbours dhoondho. Phir network ko bahar se chhupao: provider ko CDP nahi.
+1 R1: {1}. SW1 aur R2 dikhte hain, apna port ("Local Intrfce") aur doosri taraf ka port ("Port ID").
+2 {1}: neighbour ka IP address aur IOS version bhi. Attacker ko bhi yahi chahiye hota hai.
+3 CDP sirf Cisco devices mein chalta hai. LLDP open standard hai. R1, R2 aur SW1 par {1} se on karo.
+4 R1 par {1}: wahi neighbours.
+5 Provider ko kuch nahi: R1 {1}, {2}, {3}, {4}.
+6 R2 ko CDP se neighbour ka naam mila: description likho, {1}, {2}.
+7 R1 par messages jaldi bhejo: {1} (normal: 60 seconds).
+E "no cdp run" poore device par CDP band karta hai; ek port ke liye "no cdp enable".
+E LLDP sirf ek taraf: dono devices par chalna chahiye.
+E CDP layer 2 hai: IP galat ho tab bhi neighbour dikhta hai. Troubleshooting mein kaam aata hai.
+## lab-66
+O Kal raat kuch hua, par har device ka time alag hai aur restart mein messages kho gaye. Sab devices ko ek NTP server ka time do aur messages ek Syslog server par bhejo.
+1 SRV > **Services**: **NTP** aur **Syslog** on karo.
+2 R1 aur SW1: {1}. NTP hamesha UTC bhejta hai; time zone sirf dikhane ke liye hai.
+3 R1 aur SW1: {1}. Thodi der baad {2} mein "Clock is synchronized".
+4 Messages mein date aur time likho: {1}.
+5 Messages server ko bhejo: {1}, aur sirf zaroori wale: {2} (level 5 aur usse chhote number).
+6 Device par bhi rakho: {1}.
+7 Ek message banao: R1 {1}. Phir SRV > Services > Syslog aur {2} dekho.
+E Levels: 0 emergencies sabse bura, 7 debugging sabse halka. "trap warnings" 0 se 4 bhejta hai.
+E Switch ka IP address nahi: server tak nahi pahunchta.
+E Time zone ki jagah ghadi hi badal dena: phir baaki sab devices se alag.
+## lab-67
+O Monitoring PC R1 ke naam, ports aur counters SNMP se padhta hai. Pehle version 2c, sirf is PC ke liye. Phir version 3, user name aur encryption ke saath.
+1 R1: sirf monitoring PC pooch sake: {1}.
+2 {1}: community hi password hai, ro = sirf padhna.
+3 Router kahan hai, kaun dekhta hai? {1}, {2}.
+4 NMS > Command Prompt: {1}, phir {2}.
+5 PC2 se wahi: "Timeout". Access list kaam karti hai.
+6 Version 2c community ko saade text mein bhejta hai. Version 3 encrypt karta hai: {1}, {2}.
+7 NMS: {1}.
+8 Traps: port down ho to R1 khud bolta hai: {1}, {2}.
+E "ro" ki jagah "rw": is community se koi router badal sakta hai.
+E "public" aur "private" attacker sabse pehle try karta hai.
+E SNMP get UDP 161 par, trap PC ke UDP 162 par.
+## lab-68
+O Branch aur head office ke beech ek fast line aur ek slow backup line hai. Sab traffic fast line se jaaye. Woh toote to backup khud sambhaal le.
+1 R1, normal route: {1}.
+2 R1, backup, bade administrative distance ke saath: {1}. Woh doosre ke upar "tairta" (float) hai aur table mein nahi hota.
+3 R2 par ulti taraf yahi, 192.168.1.0 ke liye.
+4 R1 par {1}: sirf 10.0.1.2 wala route. {2} dono dikhata hai.
+5 PC1: {1}. Raasta 10.0.1.2 se.
+6 Backup test: R1 {1}, {2}. {3}: ab [200/0] via 10.0.2.2, aur ping chalta rehta hai.
+7 Aakhir mein {1} mat bhoolna.
+E Dono routes bina distance ke: router dono lines saath chalata hai (load sharing).
+E Backup sirf ek taraf: jawab ko wapas ka raasta nahi milta.
+E Fast line switch ke peeche tooti: port up rehta hai, route table mein rehta hai. Tab tracking wala IP SLA chahiye.
+## lab-69
+O R1 ki config TFTP server par save karo. R2 bilkul naya hai, purana jal gaya: uski purani config server se lao.
+1 R1: {1}, phir {2}. Address 192.168.1.10, naam {3}.
+2 SRV > **Services** > **TFTP**: file wahan hai.
+3 R2 khaali hai. Server tak jaane ke liye use address chahiye: {1}, {2}, {3}.
+4 R2: {1}. Address 192.168.1.10, file {2}. Router ka naam turant badal jaata hai.
+5 running-config mein copy **merge** hai: jo port shutdown the woh band hi rehte hain. {1} se dekho.
+6 Save: {1}.
+E TFTP mein na password na encryption: sirf surakshit management network mein. Safe tareeka SCP hai (Lab 41).
+E Ping nahi to TFTP nahi: pehle address, mask aur "no shutdown" dekho.
+E Merge, replace nahi: purani lines rehti hain. "configure replace" sab badal deta hai.
+## lab-70
+O Do offices serial line se jude hain. HDLC ki jagah PPP lagao, aur CHAP se dono routers apni pehchaan saabit karein.
+1 {1}: "Encapsulation HDLC", Cisco routers ka default.
+2 R1 aur R2: {1}, {2}. Do commands ke beech line down hoti hai: dono end ko ek hi bhasha bolni hai.
+3 Doosra router password wala user hai. R1: {1}. R2: {2}. Naam = hostname, password dono par same.
+4 Dono: {1}, {2}.
+5 {1}: "Encapsulation PPP, LCP Open". PC1 se PC2 ka ping chalta hai.
+6 Galat password dekho: ek taraf badlo, {1}, {2}, aur {3} padho: line up, protocol down. {4} wajah batata hai. Phir theek karo.
+E PPP sirf ek taraf: line up, protocol down.
+E User name DOOSRE router ka hostname nahi (capital letters ginte hain).
+E Alag password. CHAP password kabhi nahi bhejta, isliye message sirf "failed" kehta hai.
+E PAP password saade text mein bhejta hai: CHAP lo.
+## lab-71
+O Jis colleague ko enable password pata tha woh chala gaya. Config khoye bina R1 ke andar jao, aur naya enable secret Shala123 lagao.
+1 Router ke paas khade hona zaroori hai. R1 ke CLI mein {1} try karo: password kisi ko nahi pata.
+2 Physical tab: power **off** aur **on**. CLI dekho, aur start hote waqt **Ctrl+C** dabao (asli router par Break). Prompt {1} hai.
+3 {1}: "startup-config mat padho". Phir {2}.
+4 Router khaali start hota hai. Dialog ko {1} bolo, phir {2}: password nahi.
+5 Purani config NVRAM mein ab bhi hai. Wapas lao: {1}. Aap pehle se andar ho, isliye password matter nahi karta.
+6 {1}, {2}.
+7 Is copy ke baad ports band hain: {1}, {2}.
+8 Normal start wapas, yeh step log bhool jaate hain: {1}. Phir {2} aur {3}.
+E "copy running-config startup-config" bahut jaldi, jab router khaali hai: purani config gayi.
+E Register 0x2142 hi reh gaya: agle restart mein router phir khaali.
+E Copy ke baad "no shutdown" bhoolna.
+E "no service password-recovery" ho to yeh raasta band hai. Aur jo router ko chhoo sakta hai woh yahi kar sakta hai: kamra lock rakho.
+## lab-72
+O Purani WAN, jo kitaabon aur purani companies mein milti hai: head office ek hi serial line se do branches tak pahunchta hai. Har branch ek DLCI hai. Point-to-point sub-interface aur OSPF use karo.
+1 Cloud > **Config**: provider ne DLCI 102 ko 201 se, aur 103 ko 301 se joda hai. DLCI sirf apni taraf ka number hai.
+2 Sab routers: {1}, {2}, {3}. Yahan IP address nahi.
+3 R1: {1}, {2}, {3}. 103 ke liye yahi, 10.0.13.1 ke saath.
+4 R2: {1}, address 10.0.12.2, DLCI 201. R3: {2}, address 10.0.13.2, DLCI 301.
+5 {1}: status ACTIVE. {2}: router aur provider ki baatcheet.
+6 Sab par OSPF: {1}, {2}. Sub-interface ke saath na split-horizon ki problem, na neighbour command.
+7 R2: {1}. Raasta R1 se hokar.
+E Doosri taraf ka DLCI: R1 R2 ke liye 102 use karta hai, 201 nahi.
+E Sub-interface bina "point-to-point" shabd ke.
+E PVC STATUS DELETED: provider yeh number nahi jaanta. INACTIVE: doosra end band hai.
+## lab-73
+O Kai DSL aur fibre line login maangti hain. R1 ko PPPoE client banao: woh naam aur password se dial karta hai, provider se address leta hai, aur LAN ke address translate karta hai.
+1 R1, provider wale port par address nahi: {1}, {2}, {3}, {4}.
+2 Kaam dialer karta hai: {1}, {2}, {3}, {4} (upar wala hi number).
+3 PPPoE har frame ke 8 bytes leta hai: {1}.
+4 Login: {1}, {2}, {3}.
+5 Jo pata nahi woh sab bahar: {1}.
+6 LAN ke liye PAT: {1}, {2}, G0/0 par {3}, Dialer1 par {4}.
+7 {1} aur {2}: Dialer1 ke paas 100.64.0.0 ka address. PC1 se 198.51.100.10 ko ping.
+E "dialer pool" aur "dial-pool-number" alag.
+E "ip nat outside" Dialer1 ki jagah G0/1 par.
+E MTU 1500: chhote ping chalte hain, bade web page atak jaate hain.
+## lab-74
+O Meeting room ke socket mein koi bhi laptop laga sakta hai. Jab tak user login na kare port band rakho. Naam aur password RADIUS server check karta hai.
+1 Server taiyaar hai: RADIUS > Services > AAA switch aur user asha ko jaanta hai.
+2 SW1: {1}. Phir server: {2}, {3}, {4}.
+3 {1} aur {2}.
+4 Users ke ports: {1}, {2}, {3}, {4}. Server wala port nahi!
+5 PC1 ka network gaya. PC1 > **Config** > 802.1X: user {1}, password {2}, **Log in**.
+6 {1} aur {2}: AUTHORIZED. PC1 server ko ping karta hai, PC2 nahi.
+E "dot1x system-auth-control" bhoolna: har port khula rehta hai.
+E RADIUS server ke port par 802.1X: phir koi login nahi kar sakta.
+E Switch aur server par alag key.
+E "aaa new-model" console aur VTY ka login bhi badalta hai: asli zindagi mein pehle local user banao.
+## lab-75
+O Office web page khol sake aur bahar ping kar sake. Bahar se koi connection shuru na kar sake. Access list ki jagah zones se banao.
+1 Do zones: {1}, {2}.
+2 Kaunsa traffic? {1}, {2}, {3}, {4}.
+3 Uska kya karein? {1}, {2}, {3}. "inspect" connection yaad rakhta hai aur jawab ko wapas aane deta hai.
+4 Kahan se kahan? {1}, {2}.
+5 Ports: {1}, {2}; {3}, {4}.
+6 PC1 http://203.0.113.10 kholta hai aur ping karta hai. SRV PC1 ko ping kare: jawab nahi, kyunki is taraf koi zone pair nahi.
+7 {1} packets ginta hai.
+E Ek port zone mein, doosra kisi zone mein nahi: beech mein kuch nahi jaata.
+E "inspect" ki jagah "pass": jawab wapas nahi aata.
+E Teen protocol ke saath "match-all": koi packet teeno nahi hota.
+E Router ke khud ke liye aane wala traffic zone "self" ka hai, aur zone pair likhne tak allowed hai.
+## lab-76
+O Naya ASA 5506-X set karo: security level wale teen interface, office ke liye NAT, ping ke jawab, aur DMZ mein web server jo Internet se khule.
+1 {1} (khaali password), {2}. Commands router wale nahi hain.
+2 {1}, {2} (level 100 khud milta hai), {3}, {4}.
+3 {1}, {2}, address 203.0.113.1. {3}, {4}, {5}, address 172.16.0.1. Dono par {6}.
+4 Bade level se chhote level sab ja sakta hai. PC1 http://203.0.113.9 khole? Abhi nahi: NAT rule office ko chhupata hai. {1}, {2}, {3}.
+5 ASA ping yaad nahi rakhta. Sikhao: {1}, {2}, {3}.
+6 Web server ko public address: {1}, {2}, {3}.
+7 Bahar se andar ke liye list chahiye, ASLI address ke saath: {1}, {2}.
+8 PC9 http://203.0.113.80 kholta hai. {1}, {2}, {3} batate hain kya hua.
+E Bina "nameif" ke interface kuch nahi jaane deta.
+E Access list mein public address: version 8.3 se ASA ko asli address chahiye.
+E Router jaise wildcard mask: ASA ko normal subnet mask chahiye.
+E "ip route" hota hi nahi: "route outside 0 0 NEXT-HOP" likhte hain.
+## lab-77
+O Asha ghar se kaam karti hai, saadharan Wi-Fi router ke peeche. HQ ko Easy VPN server banao aur laptop ka VPN client jodo, taaki office ka file server khule.
+1 HQ, kaun aa sakta hai: {1}, {2}, {3}, {4}.
+2 Aane walon ke address: {1}.
+3 Phase 1: {1}, {2}, {3}, {4}.
+4 Group: {1}, {2}, {3}, {4}, {5}. List se split tunnel banta hai: VPN se sirf office jaata hai.
+5 Phase 2: {1}, {2}, {3}, {4}.
+6 Sab saath: {1}, {2}, {3}, {4}. Phir {5}, {6}.
+7 Laptop > **Tools** > **VPN client**: server 203.0.113.2, group STAFF, password Group1, user asha, password Home2026, **Connect**.
+8 Laptop: {1}. Packet flow mein ek packet doosre ke andar dikhta hai. {2} seedha Internet jaata hai (split tunnel).
+E Crypto map Internet wale interface par nahi.
+E Group password aur user password mix ho gaye.
+E "acl 120" ke bina laptop ka sab kuch office jaata hai, aur wahan se Internet ka raasta chahiye.
+E Group mein address pool nahi: client ko address nahi milta.

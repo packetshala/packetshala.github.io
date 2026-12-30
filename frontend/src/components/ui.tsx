@@ -3,13 +3,15 @@ import { useEffect, type ReactNode, type ButtonHTMLAttributes, type ComponentPro
 import { X, CheckCircle2, XCircle, AlertTriangle, Info } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { ALL_NAV } from './nav';
+import { useTr } from '../lib/i18n';
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(' ');
 }
 
 type BtnVariant = 'primary' | 'ghost' | 'danger' | 'default' | 'ok';
-export function Button({ variant = 'default', size = 'md', className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: 'sm' | 'md' }) {
+export function Button({ variant = 'default', size = 'md', className, children, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: 'sm' | 'md' }) {
+  const tr = useTr();
   const v = {
     primary: 'bg-btn text-white hover:bg-btn2 border-transparent shadow-sm shadow-accent/25',
     ok: 'bg-ok text-white hover:opacity-90 border-transparent',
@@ -26,18 +28,21 @@ export function Button({ variant = 'default', size = 'md', className, ...p }: Bu
         v,
         className,
       )}
-    />
+    >
+      {tr(children)}
+    </button>
   );
 }
 
 export function Card({ title, actions, children, className, bodyClass, icon }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; icon?: ReactNode }) {
+  const tr = useTr();
   return (
     <section className={cx('min-w-0 rounded-xl border border-line bg-panel shadow-[var(--c-shadow)]', className)}>
       {(title || actions) && (
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
           <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             {icon && <span className="shrink-0 text-accent">{icon}</span>}
-            {title}
+            {tr(title)}
           </h3>
           <div className="flex items-center gap-2">{actions}</div>
         </header>
@@ -48,6 +53,7 @@ export function Card({ title, actions, children, className, bodyClass, icon }: {
 }
 
 export function Badge({ children, tone = 'default', className }: { children: ReactNode; tone?: 'default' | 'ok' | 'warn' | 'bad' | 'accent'; className?: string }) {
+  const tr = useTr();
   const t = {
     default: 'bg-panel2 text-muted border-line',
     ok: 'bg-ok/10 text-ok border-ok/30',
@@ -55,7 +61,7 @@ export function Badge({ children, tone = 'default', className }: { children: Rea
     bad: 'bg-bad/10 text-bad border-bad/30',
     accent: 'bg-accent/10 text-accent2 border-accent/30',
   }[tone];
-  return <span className={cx('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium', t, className)}>{children}</span>;
+  return <span className={cx('inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium', t, className)}>{tr(children)}</span>;
 }
 
 export function Status({ ok, warn, children }: { ok: boolean; warn?: boolean; children: ReactNode }) {
@@ -81,24 +87,27 @@ export function Select({ className, children, ...p }: SelectHTMLAttributes<HTMLS
   );
 }
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+  const tr = useTr();
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-muted">{tr(label)}</span>
       {children}
       {hint && <span className="mt-0.5 block text-[11px] text-muted">{hint}</span>}
     </label>
   );
 }
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  const tr = useTr();
   return (
     <label className="flex cursor-pointer items-center gap-2 text-sm">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[var(--c-accent)]" />
-      {label}
+      {tr(label)}
     </label>
   );
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; className?: string }) {
+  const tr = useTr();
   return (
     <div className={cx('flex gap-1 border-b border-line max-md:overflow-x-auto', className)} role="tablist">
       {tabs.map((t) => (
@@ -112,7 +121,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
             value === t.id ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-fg',
           )}
         >
-          {t.label}
+          {tr(t.label)}
         </button>
       ))}
     </div>
@@ -120,6 +129,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
 }
 
 export function Modal({ open, onClose, title, children, wide, full }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean; full?: boolean }) {
+  const tr = useTr();
   useEffect(() => {
     if (!open) return;
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -132,7 +142,7 @@ export function Modal({ open, onClose, title, children, wide, full }: { open: bo
     <div className="nl-fade fixed inset-0 z-50 text-fg flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div role="dialog" aria-modal="true" className={cx('nl-pop max-h-[90vh] w-full overflow-auto rounded-xl border border-line bg-panel shadow-2xl', full ? 'max-w-[96vw]' : wide ? 'max-w-4xl' : 'max-w-lg')} onMouseDown={(e) => e.stopPropagation()}>
         <header className="sticky top-0 flex items-center justify-between border-b border-line bg-panel px-4 py-3">
-          <h2 className="font-semibold">{title}</h2>
+          <h2 className="font-semibold">{tr(title)}</h2>
           <button onClick={onClose} className="cursor-pointer rounded p-1 hover:bg-panel2" aria-label="Close">
             <X size={18} />
           </button>
@@ -184,6 +194,7 @@ export function IconTile({ children, tone = 'accent', size = 36 }: { children: R
 }
 
 export function PageHeader({ title, subtitle, actions, icon }: { title: string; subtitle?: ReactNode; actions?: ReactNode; icon?: ReactNode }) {
+  const tr = useTr();
   // pages named like a sidebar entry get its icon
   const NavIcon = icon === undefined ? ALL_NAV.find((n) => n.label === title)?.icon : undefined;
   if (NavIcon) icon = <NavIcon size={20} />;
@@ -192,8 +203,8 @@ export function PageHeader({ title, subtitle, actions, icon }: { title: string; 
       <div className="flex min-w-0 items-start gap-3">
         {icon && <IconTile size={40}>{icon}</IconTile>}
         <div className="min-w-0">
-          <h1 className="text-[22px] leading-tight font-bold tracking-tight">{title}</h1>
-          {subtitle && <p className="mt-1 max-w-3xl text-sm text-muted">{subtitle}</p>}
+          <h1 className="text-[22px] leading-tight font-bold tracking-tight">{tr(title)}</h1>
+          {subtitle && <p className="mt-1 max-w-3xl text-sm text-muted">{tr(subtitle)}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -212,12 +223,13 @@ export function Callout({ tone = 'info', children, title }: { tone?: 'info' | 'w
     ok: ['border-ok/40 bg-ok/5', CheckCircle2, 'text-ok'],
     bad: ['border-bad/40 bg-bad/5', XCircle, 'text-bad'],
   } as const;
+  const tr = useTr();
   const [cls, Icon, ic] = map[tone];
   return (
     <div className={cx('flex gap-2 rounded-md border p-3 text-sm', cls)}>
       <Icon size={16} className={cx('mt-0.5 shrink-0', ic)} />
       <div className="min-w-0 flex-1">
-        {title && <div className="mb-0.5 font-semibold">{title}</div>}
+        {title && <div className="mb-0.5 font-semibold">{tr(title)}</div>}
         {children}
       </div>
     </div>
