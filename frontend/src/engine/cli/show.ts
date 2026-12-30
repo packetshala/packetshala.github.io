@@ -574,11 +574,11 @@ export function showDhcpSnooping(d: Device, binding: boolean): string {
   const ios = d.ios!;
   if (binding) {
     const L = [`${pad('MacAddress', 20)}${pad('IpAddress', 17)}${pad('Lease(sec)', 12)}${pad('Type', 15)}${pad('VLAN', 6)}Interface`, '------------------  ---------------  ----------  -------------  ----  --------------------'];
-    for (const b of d.runtime.snoopBindings) L.push(`${pad(b.mac, 20)}${pad(b.ip, 17)}${pad(86400, 12)}${pad('dhcp-snooping', 15)}${pad(b.vlan, 6)}${b.port}`);
+    for (const b of d.runtime.snoopBindings) L.push(`${pad(b.mac.replace(/\./g, '').toUpperCase().match(/../g)!.join(':'), 20)}${pad(b.ip, 17)}${pad(86400, 12)}${pad('dhcp-snooping', 15)}${pad(b.vlan, 6)}${b.port}`);
     L.push(`Total number of bindings: ${d.runtime.snoopBindings.length}`);
     return L.join('\n');
   }
-  const L = [`Switch DHCP snooping is ${ios.dhcpSnooping ? 'enabled' : 'disabled'}`, 'DHCP snooping is configured on following VLANs:', ios.dhcpSnoopingVlans.join(',') || 'none', 'Insertion of option 82 is enabled', '', `${pad('Interface', 25)}${pad('Trusted', 12)}Rate limit (pps)`, '------------------------ ------- ----------------'];
+  const L = [`Switch DHCP snooping is ${ios.dhcpSnooping ? 'enabled' : 'disabled'}`, 'DHCP snooping is configured on following VLANs:', ios.dhcpSnoopingVlans.join(',') || 'none', `Insertion of option 82 is ${ios.extraLines.includes('no ip dhcp snooping information option') ? 'disabled' : 'enabled'}`, '', `${pad('Interface', 25)}${pad('Trusted', 12)}Rate limit (pps)`, '------------------------ ------- ----------------'];
   for (const i of d.interfaces) if (i.dhcpSnoopTrust) L.push(`${pad(i.name, 25)}${pad('yes', 12)}unlimited`);
   return L.join('\n');
 }

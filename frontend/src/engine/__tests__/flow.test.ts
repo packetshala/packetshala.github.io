@@ -248,7 +248,7 @@ describe('DHCP: the four messages', () => {
   });
 
   it('stops at a switch with DHCP snooping', () => {
-    const t = build(lan({ snoop: '\nip dhcp snooping\nip dhcp snooping vlan 1' }));
+    const t = build(lan({ snoop: '\nip dhcp snooping\nip dhcp snooping vlan 1\nno ip dhcp snooping information option' }));
     const r = dhcpRenew(t, 'PC1');
     expect(r.ok).toBe(false);
     expect(titles(r.steps).slice(0, 2)).toEqual(DORA.slice(0, 2));

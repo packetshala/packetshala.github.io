@@ -55,7 +55,11 @@ export type Check =
   | { kind: 'stpRoot'; device: string; vlan: number; label?: string }
   | { kind: 'channel'; device: string; po: number; label?: string }
   | { kind: 'mac'; device: string; min: number; label?: string }
-  | { kind: 'arp'; device: string; ip: string; label?: string };
+  | { kind: 'arp'; device: string; ip: string; label?: string }
+  /** the output of a command (router: privileged mode; PC: command prompt) contains a text */
+  | { kind: 'cmd'; device: string; run: string; regex: string; not?: boolean; label?: string }
+  /** this password opens the privileged mode */
+  | { kind: 'enable'; device: string; password: string; label?: string };
 
 export interface CheckResult {
   label: string;
@@ -136,6 +140,10 @@ export function checkLabel(t: Topology, c: Check): string {
       return `${devName(t, c.device)} MAC table has at least ${c.min} entries`;
     case 'arp':
       return `${devName(t, c.device)} ARP table contains ${c.ip}`;
+    case 'cmd':
+      return `${devName(t, c.device)}: "${c.run}" ${c.not ? 'does not show' : 'shows'} ${c.regex}`;
+    case 'enable':
+      return `${devName(t, c.device)}: the password "${c.password}" opens the privileged mode`;
   }
 }
 
@@ -329,6 +337,25 @@ function evalOne(t: Topology, c: Check): { pass: boolean; detail?: string } {
       const f = fetchMail(t, to.id);
       if (!f.ok) return { pass: false, detail: f.reason };
       return { pass: to.mail.inbox.some((m) => m.subject === subject), detail: `the message is not in the mailbox of ${to.name}` };
+    }
+    case 'cmd': {
+      const s = new Session(t, need(c.device).id);
+      if (t.devices[c.device].ios) s.mode = 'priv';
+      s.quiet = true;
+      const hit = new RegExp(c.regex, 'im').test(s.input(c.run).text);
+      return { pass: c.not ? !hit : hit, detail: `look at "${c.run}"` };
+    }
+    case 'enable': {
+      const s = new Session(t, need(c.device).id);
+      s.quiet = true;
+      s.mode = 'user';
+      s.pending = [];
+      s.input('enable');
+      if (!s.pending.length) return { pass: false, detail: 'there is no password for the privileged mode' };
+      s.input(c.password);
+      const pass = s.mode !== 'user';
+      s.pending = [];
+      return { pass, detail: 'the password is refused' };
     }
     case 'power':
       return { pass: !st.off.has(need(c.device).id), detail: 'no power' };

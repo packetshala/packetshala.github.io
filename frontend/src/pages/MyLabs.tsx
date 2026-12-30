@@ -498,6 +498,8 @@ const FORMS: FormDef[] = [
   { kind: 'phone', label: 'IP phone', fields: [D('ipphone'), { k: 'number', label: 'Number', type: 'text', optional: true }] },
   { kind: 'call', label: 'Telephone call', fields: [D('ipphone', 'from', 'From'), { k: 'number', label: 'Number', type: 'text' }] },
   { kind: 'mail', label: 'E-mail arrives', fields: [D('mail', 'from', 'From'), D('mail', 'to', 'To')] },
+  { kind: 'cmd', label: 'Output of a command', fields: [D('dev'), { k: 'run', label: 'Command', type: 'text', hint: 'show ip route' }, { k: 'regex', label: 'Must contain', type: 'text', hint: 'O +10\\.2\\.0\\.0' }] },
+  { kind: 'enable', label: 'Enable password', fields: [D(), { k: 'password', label: 'Password', type: 'text' }] },
   { kind: 'cables', label: 'All cables are up', fields: [] },
   { kind: 'saved', label: 'Configuration is saved', fields: [D()] },
 ];

@@ -3,6 +3,7 @@
 // PacketShala - they are NOT real Cisco exam questions.
 import type { QuizQ } from './types';
 import { ALL_TOPICS, MODULES } from './learning';
+import { DRAG_QUESTIONS, OUTPUT_QUESTIONS } from './quiz2';
 
 export interface QuizItem extends QuizQ {
   id: string;
@@ -101,6 +102,8 @@ const EXTRA: X[] = [
 export const QUIZ_BANK: QuizItem[] = [
   ...ALL_TOPICS.flatMap((t) => t.quiz.map((q, i) => ({ ...q, id: `${t.id}#${i}`, topic: t.id, module: t.module.id }))),
   ...EXTRA.map(([topic, q], i) => ({ ...q, id: `x${i}`, topic, module: topic.split('-')[0] })),
+  ...OUTPUT_QUESTIONS.map(([topic, q], i) => ({ ...q, id: `o${i}`, topic, module: topic.split('-')[0] })),
+  ...DRAG_QUESTIONS.map(([topic, q], i) => ({ ...q, id: `d${i}`, topic, module: topic.split('-')[0] })),
 ];
 
 export const topicTitle = (id: string) => ALL_TOPICS.find((t) => t.id === id)?.title ?? id;
@@ -118,6 +121,7 @@ export function shuffle<T>(a: T[]): T[] {
 /** Return a copy with the options in random order (answer indexes remapped). */
 export function shuffleOptions(q: QuizItem): QuizItem {
   const order = shuffle(q.o.map((_, i) => i));
+  if (q.slots) return { ...q, o: order.map((i) => q.o[i]), a: order.map((i) => (q.a as number[])[i]) };
   const pos = (orig: number) => order.indexOf(orig);
   return { ...q, o: order.map((i) => q.o[i]), a: Array.isArray(q.a) ? q.a.map(pos) : pos(q.a) };
 }
@@ -137,7 +141,64 @@ export function pickExam(n: number, filter?: { module?: string; topic?: string }
   return shuffle(out.slice(0, n)).map(shuffleOptions);
 }
 
+// ---------------------------------------------------------------------------
+// mock exams that follow one version of the CCNA
+// ---------------------------------------------------------------------------
+export interface Blueprint {
+  id: 'v1.1' | 'v2.0';
+  title: string;
+  when: string;
+  domains: { name: string; weight: number; topics: string[] }[];
+}
+export const BLUEPRINTS: Blueprint[] = [
+  {
+    id: 'v1.1',
+    title: 'CCNA 200-301 v1.1',
+    when: 'until 2 February 2027',
+    domains: [
+      { name: 'Network Fundamentals', weight: 20, topics: ['m1-components', 'm1-routers', 'm1-switches', 'm1-firewalls', 'm1-ap', 'm1-servers', 'm1-topologies', 'm1-osi', 'm1-tcpip', 'm1-ethernet', 'm1-mac', 'm1-ipv4', 'm1-ipv6', 'm1-tcpudp', 'm1-arp', 'm1-icmp', 'm1-cabling', 'm1-duplex', 'm1-wireless', 'm1-virtual', 'm7-phys', 'm7-clients', 'm7-poe'] },
+      { name: 'Network Access', weight: 20, topics: ['m2-vlan', 'm2-access', 'm2-trunk', 'm2-dot1q', 'm2-native', 'm2-intervlan', 'm2-cdp', 'm2-lldp', 'm2-etherchannel', 'm2-lacp', 'm2-stp', 'm2-rstp', 'm2-wlan-arch', 'm2-wlan-config'] },
+      { name: 'IP Connectivity', weight: 25, topics: ['m3-rtable', 'm3-static', 'm3-default', 'm3-floating', 'm3-ospf', 'm3-ospf-single', 'm3-fhrp', 'm3-lpm'] },
+      { name: 'IP Services', weight: 10, topics: ['m4-dhcp', 'm4-dns', 'm4-nat', 'm4-pat', 'm4-ntp', 'm4-snmp', 'm4-syslog', 'm4-qos', 'm4-ssh', 'm4-ftp-tftp', 'm4-time-services'] },
+      { name: 'Security Fundamentals', weight: 15, topics: ['m5-concepts', 'm5-aaa', 'm5-authn', 'm5-authz', 'm5-accounting', 'm5-acl', 'm5-portsec', 'm5-dhcp-snooping', 'm5-dai', 'm5-hardening', 'm5-vpn', 'm5-passwords'] },
+      { name: 'Automation and Programmability', weight: 10, topics: ['m6-automation', 'm6-controller', 'm6-sdn', 'm6-api', 'm6-rest', 'm6-json', 'm6-config-mgmt', 'm7-ai', 'm7-ansible'] },
+    ],
+  },
+  {
+    id: 'v2.0',
+    title: 'CCNA 200-301 v2.0',
+    when: 'from 3 February 2027',
+    domains: [
+      { name: 'Infrastructure and Connectivity', weight: 25, topics: ['m1-osi', 'm1-tcpip', 'm1-ethernet', 'm1-mac', 'm1-arp', 'm1-icmp', 'm1-ipv4', 'm1-ipv6', 'm1-cabling', 'm1-duplex', 'm1-wireless', 'm1-virtual', 'm4-dhcp', 'm7-phys', 'm7-clients', 'm7-dhcpts', 'm7-ipv6ts'] },
+      { name: 'Switching and Network Access', weight: 25, topics: ['m2-vlan', 'm2-access', 'm2-trunk', 'm2-dot1q', 'm2-native', 'm2-intervlan', 'm2-cdp', 'm2-lldp', 'm2-etherchannel', 'm2-lacp', 'm2-stp', 'm2-rstp', 'm7-poe', 'm7-tools', 'm4-syslog'] },
+      { name: 'IP Routing', weight: 20, topics: ['m3-rtable', 'm3-static', 'm3-default', 'm3-floating', 'm3-ospf', 'm3-ospf-single', 'm3-fhrp', 'm3-lpm', 'm7-ospfv3', 'm7-vrrp'] },
+      { name: 'Services and Security', weight: 20, topics: ['m4-nat', 'm4-pat', 'm4-dns', 'm4-ssh', 'm5-aaa', 'm5-authn', 'm5-acl', 'm5-portsec', 'm5-dhcp-snooping', 'm5-dai', 'm5-vpn', 'm5-passwords', 'm7-aaa', 'm7-files', 'm7-dnsrec', 'm7-l2sec'] },
+      { name: 'AI and Network Operations', weight: 10, topics: ['m7-ai', 'm7-agent', 'm7-prompt', 'm7-manage', 'm4-snmp', 'm7-ansible'] },
+    ],
+  },
+];
+export const domainOf = (b: Blueprint, topic: string) => b.domains.find((d) => d.topics.includes(topic))?.name;
+/** questions by the weights of the exam; in every part some with output and some to drag */
+export function pickMock(b: Blueprint, n: number): QuizItem[] {
+  const out: QuizItem[] = [];
+  const [outputs, drags] = b.id === 'v2.0' ? [0.3, 0.12] : [0.18, 0.12];
+  let left = n;
+  b.domains.forEach((d, i) => {
+    const want = i === b.domains.length - 1 ? left : Math.min(left, Math.round((n * d.weight) / 100));
+    left -= want;
+    const pool = shuffle(QUIZ_BANK.filter((q) => d.topics.includes(q.topic)));
+    const take = (l: QuizItem[], k: number) => l.slice(0, k);
+    const a = take(pool.filter((q) => q.out), Math.round(want * outputs));
+    const c = take(pool.filter((q) => q.slots), Math.round(want * drags));
+    const rest = pool.filter((q) => !q.out && !q.slots);
+    const some = [...a, ...c, ...rest.slice(0, want - a.length - c.length)];
+    out.push(...some, ...pool.filter((q) => !some.includes(q)).slice(0, want - some.length));
+  });
+  return shuffle(out).map(shuffleOptions);
+}
+
 export const isCorrect = (q: QuizQ, answer: number[]) => {
+  if (q.slots) return answer.length > 0 && (q.a as number[]).every((v, i) => (answer[i] ?? -1) === v);
   const want = Array.isArray(q.a) ? [...q.a].sort() : [q.a];
   const got = [...answer].sort();
   return want.length === got.length && want.every((v, i) => v === got[i]);
@@ -154,5 +215,7 @@ export const PRACTICAL_EXAMS = [
   { id: 'px-v2-services', title: 'CCNA v2.0: VRRP gateway with tracking', source: { kind: 'lab' as const, id: 'lab-38' }, minutes: 15, level: 'Intermediate' },
   { id: 'px-v2-phys', title: 'CCNA v2.0: find the physical faults', source: { kind: 'lab' as const, id: 'lab-43' }, minutes: 15, level: 'Intermediate' },
   { id: 'px-v2-ospfv3', title: 'CCNA v2.0: OSPFv3 on three routers', source: { kind: 'lab' as const, id: 'lab-37' }, minutes: 15, level: 'Intermediate' },
+  { id: 'px-snoop', title: 'DHCP snooping and Dynamic ARP Inspection', source: { kind: 'lab' as const, id: 'lab-64' }, minutes: 15, level: 'Intermediate' },
+  { id: 'px-float', title: 'Backup line with floating static routes', source: { kind: 'lab' as const, id: 'lab-68' }, minutes: 10, level: 'Intermediate' },
   { id: 'px-enterprise', title: 'Complete enterprise network from scratch', source: { kind: 'lab' as const, id: 'lab-33' }, minutes: 45, level: 'Advanced' },
 ];

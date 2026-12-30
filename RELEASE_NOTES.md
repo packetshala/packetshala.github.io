@@ -1,4 +1,15 @@
-**What is new in 2.16.0: tools for teachers**
+**What is new in 2.17.0: labs, lessons and quiz**
+
+- **14 new labs (now 77):** DHCP snooping and Dynamic ARP Inspection, CDP and LLDP, NTP and Syslog, SNMP version 2c and 3, floating static route, TFTP backup, PPP with CHAP, password recovery, Frame Relay, PPPoE, 802.1X, zone-based firewall, Cisco ASA, remote access VPN.
+- **4 new lessons (now 115)** in English and Hinglish: serial lines with HDLC, PPP and CHAP; password recovery; Frame Relay; firewalls in practice.
+- **Questions with the output of a command:** 52 new ones. You read `show` output and find the mistake, as in the new exam.
+- **Drag and drop:** 35 questions, with mouse, finger or keyboard.
+- **Two mock exams:** one with the weights of CCNA **v1.1** (until 2 February 2027) and one for **v2.0** (from 3 February 2027), with a result for every part of the exam. 448 questions altogether.
+- **DHCP snooping like on a real switch:** it writes option 82 into the requests, and an IOS router refuses them until you type `no ip dhcp snooping information option`.
+- New checks for own labs: *Output of a command* and *Enable password*.
+- **Honest note:** all questions are written for PacketShala. They are not from the real exam.
+
+**Also in 2.16.0: tools for teachers**
 
 Everything is in *Labs → My labs → Edit*:
 

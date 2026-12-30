@@ -123,7 +123,7 @@ Principle of **least privilege**: give each user only what they need. **Role-bas
 - Sent to an AAA server (TACACS+/RADIUS accounting) or kept in local logs. Command: \`aaa accounting exec default start-stop group tacacs+\`.
 - Combined with **Syslog** and **NTP** so the records are complete and accurately timed.
 - Used for audits, troubleshooting ("who changed this ACL?") and billing (ISPs).
-- \`archive\` / \`log config\` can log configuration changes locally (not simulated in PacketShala).`,
+- \`archive\` with \`path\` and \`write-memory\` keeps old configurations (works in PacketShala). \`log config\` inside it writes every changed line into a log (not simulated).`,
       hi: `**Accounting** = kisne kya, kab kiya ka record. AAA server ya syslog par jaata hai. Audit aur "ye ACL kisne badla?" jaise sawaalon ke liye zaroori. NTP ke bina time galat hoga.`,
       example: 'After an outage, TACACS+ accounting shows user "ravi" entered "no ip route 0.0.0.0 0.0.0.0 ..." at 14:02.',
       mistakes: ['Not syncing time (accounting records out of order).', 'Shared accounts make accounting useless.'],

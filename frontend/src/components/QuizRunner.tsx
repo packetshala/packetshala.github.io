@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, XCircle, Timer, ChevronLeft, ChevronRight, Flag } from 'lucide-react';
 import type { QuizItem } from '../data/quiz';
-import { isCorrect, topicTitle } from '../data/quiz';
+import { isCorrect, topicTitle, type Blueprint } from '../data/quiz';
+import { DragDrop, Output, boxes } from './DragDrop';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Badge, Button, Card, Progress, cx } from './ui';
@@ -20,7 +21,7 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).p
  * Runs a list of questions. `instant` = show the answer after each question
  * (practice mode); otherwise answers are revealed after submitting (exam mode).
  */
-export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onExit }: { questions: QuizItem[]; title: string; mode: string; instant?: boolean; timeLimitSec?: number; onExit?: () => void }) {
+export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onExit, blueprint }: { questions: QuizItem[]; title: string; mode: string; instant?: boolean; timeLimitSec?: number; onExit?: () => void; blueprint?: Blueprint }) {
   const toast = useApp((s) => s.toast);
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState<number[][]>(() => questions.map(() => []));
@@ -53,11 +54,12 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remaining !== null && remaining <= 0]);
 
-  if (result) return <QuizReview questions={questions} result={result} title={title} onExit={onExit} />;
+  if (result) return <QuizReview questions={questions} result={result} title={title} onExit={onExit} blueprint={blueprint} />;
 
   const q = questions[idx];
-  const multi = Array.isArray(q.a);
-  const need = multi ? (q.a as number[]).length : 1;
+  const drag = !!q.slots;
+  const multi = Array.isArray(q.a) && !drag;
+  const need = drag ? 1 : multi ? (q.a as number[]).length : 1;
   const sel = answers[idx];
   const shown = instant && revealed[idx];
   const choose = (o: number) => {
@@ -88,9 +90,11 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
     >
       <Progress value={(100 * (idx + 1)) / questions.length} className="mb-4 h-1.5" />
       <div className="mb-1 text-xs text-muted">{topicTitle(q.topic)}</div>
+      {q.out && <Output text={q.out} />}
       <p className="mb-3 font-medium">{q.q}</p>
       {multi && <p className="mb-2 text-xs text-muted">Choose {need}.</p>}
-      <div className="space-y-2">
+      {drag && <DragDrop key={idx} q={q} value={sel} shown={!!shown} onChange={(v) => setAnswers(answers.map((a, i) => (i === idx ? v : a)))} />}
+      {!drag && <div className="space-y-2">
         {q.o.map((o, i) => {
           const picked = sel.includes(i);
           const right = Array.isArray(q.a) ? q.a.includes(i) : q.a === i;
@@ -110,7 +114,7 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
             </button>
           );
         })}
-      </div>
+      </div>}
       {shown && (
         <div className={cx('mt-3 rounded-md border p-3 text-sm', isCorrect(q, sel) ? 'border-ok/40 bg-ok/5' : 'border-bad/40 bg-bad/5')}>
           <b>{isCorrect(q, sel) ? 'Correct.' : 'Incorrect.'}</b> {q.e}
@@ -155,7 +159,7 @@ export function QuizRunner({ questions, title, mode, instant, timeLimitSec, onEx
   );
 }
 
-function QuizReview({ questions, result, title, onExit }: { questions: QuizItem[]; result: QuizResult; title: string; onExit?: () => void }) {
+function QuizReview({ questions, result, title, onExit, blueprint }: { questions: QuizItem[]; result: QuizResult; title: string; onExit?: () => void; blueprint?: Blueprint }) {
   const [filter, setFilter] = useState<'all' | 'wrong'>('wrong');
   const byTopic = useMemo(() => {
     const m = new Map<string, { t: number; c: number }>();
@@ -194,6 +198,23 @@ function QuizReview({ questions, result, title, onExit }: { questions: QuizItem[
             </Button>
           )}
         </div>
+        {blueprint && (
+          <table className="mt-4 w-full max-w-xl text-sm" data-testid="domains">
+            <tbody>
+              {blueprint.domains.map((d) => {
+                const l = questions.map((q, i) => ({ q, i })).filter(({ q }) => d.topics.includes(q.topic));
+                const ok = l.filter(({ q, i }) => isCorrect(q, result.answers[i])).length;
+                return (
+                  <tr key={d.name} className="border-t border-line first:border-0">
+                    <td className="py-1 pr-3">{d.name}</td>
+                    <td className="pr-3 text-right tabular-nums">{ok}/{l.length}</td>
+                    <td className="w-40"><Progress value={l.length ? (100 * ok) / l.length : 0} className="h-1.5" /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
         {weak.length > 0 && (
           <div className="mt-4 text-sm">
             <span className="font-semibold">Weak areas: </span>
@@ -228,13 +249,14 @@ function QuizReview({ questions, result, title, onExit }: { questions: QuizItem[
                 <div className="flex gap-2">
                   {ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-bad" />}
                   <div>
+                    {q.out && <Output text={q.out} />}
                     <div className="font-medium">
                       {i + 1}. {q.q}
                     </div>
                     <div className="mt-1 text-xs">
-                      Your answer: {result.answers[i].length ? result.answers[i].map((a) => q.o[a]).join(' + ') : <i>none</i>}
+                      Your answer: {q.slots ? boxes(q, result.answers[i]) : result.answers[i].length ? result.answers[i].map((a) => q.o[a]).join(' + ') : <i>none</i>}
                     </div>
-                    <div className="text-xs text-ok">Correct: {right.map((a) => q.o[a]).join(' + ')}</div>
+                    <div className="text-xs text-ok">Correct: {q.slots ? boxes(q, q.a as number[]) : right.map((a) => q.o[a]).join(' + ')}</div>
                     <div className="mt-1 text-xs text-muted">{q.e}</div>
                   </div>
                 </div>

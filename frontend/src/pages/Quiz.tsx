@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, Timer, Shuffle, FlaskConical, History } from 'lucide-react';
+import { Play, Timer, Shuffle, FlaskConical, History, Move, SquareTerminal } from 'lucide-react';
 import { MODULES, ALL_TOPICS } from '../data/learning';
-import { QUIZ_BANK, pickExam, PRACTICAL_EXAMS, type QuizItem } from '../data/quiz';
+import { QUIZ_BANK, shuffle, shuffleOptions, pickExam, pickMock, BLUEPRINTS, PRACTICAL_EXAMS, type Blueprint, type QuizItem } from '../data/quiz';
 import { startMission } from '../lib/missions';
 import { useActivityData, topicScores } from '../lib/stats';
 import { QuizRunner } from '../components/QuizRunner';
@@ -14,6 +14,7 @@ interface Running {
   mode: string;
   instant: boolean;
   time?: number;
+  blueprint?: Blueprint;
 }
 
 export function QuizPage() {
@@ -33,6 +34,7 @@ export function QuizPage() {
           mode={run.mode}
           instant={run.instant}
           timeLimitSec={run.time}
+          blueprint={run.blueprint}
           onExit={() => {
             setRun(null);
             reload();
@@ -42,6 +44,8 @@ export function QuizPage() {
     );
 
   const exam = (n: number, minutes: number) => setRun({ questions: pickExam(n), title: `${n}-question mock exam`, mode: `exam${n}`, instant: false, time: minutes * 60 });
+  const mock = (b: Blueprint, n: number, minutes: number) => setRun({ questions: pickMock(b, n), title: `${b.title}: ${n} questions`, mode: `mock-${b.id}-${n}`, instant: false, time: minutes * 60, blueprint: b });
+  const kind = (k: 'out' | 'slots') => setRun({ questions: shuffle(QUIZ_BANK.filter((q) => q[k])).slice(0, 10).map(shuffleOptions), title: k === 'out' ? 'Read the output' : 'Drag and drop', mode: 'topic', instant: true });
   const history = attempts;
   const weak = topicScores(attempts.filter((a) => a.mode !== 'practical'))
     .filter((s) => s.total >= 2 && s.pct < 60)
@@ -95,10 +99,37 @@ export function QuizPage() {
             >
               <Play size={14} /> Practice (instant feedback)
             </Button>
+            <div className="border-t border-line pt-2">
+              <div className="mb-1.5 text-xs font-medium text-muted">Only one kind of question (10 each)</div>
+              <div className="flex gap-1.5">
+                <Button size="sm" onClick={() => kind('out')}>
+                  <SquareTerminal size={13} /> Read the output
+                </Button>
+                <Button size="sm" onClick={() => kind('slots')}>
+                  <Move size={13} /> Drag and drop
+                </Button>
+              </div>
+            </div>
           </div>
         </Card>
         <Card title="Mock exams (timed)">
           <div className="space-y-2">
+            {BLUEPRINTS.map((b) => (
+              <div key={b.id} className="rounded-md border border-line p-2.5" data-testid={`mock-${b.id}`}>
+                <div className="text-sm font-semibold">{b.title}</div>
+                <div className="mb-1.5 text-xs text-muted">
+                  The exam {b.when}. {b.domains.map((d) => `${d.name} ${d.weight} %`).join(', ')}.
+                </div>
+                <div className="flex gap-1.5">
+                  <Button size="sm" variant="primary" onClick={() => mock(b, 100, 120)}>
+                    <Timer size={13} /> 100 questions, 120 min
+                  </Button>
+                  <Button size="sm" onClick={() => mock(b, 30, 35)}>
+                    30, 35 min
+                  </Button>
+                </div>
+              </div>
+            ))}
             <Button className="w-full justify-between!" onClick={() => setRun({ questions: pickExam(10), title: 'Random 10', mode: 'random', instant: false })}>
               <span className="flex items-center gap-2">
                 <Shuffle size={14} /> Random questions

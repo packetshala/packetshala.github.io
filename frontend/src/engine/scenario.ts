@@ -22,7 +22,7 @@ export interface HostSpec {
 }
 
 export interface ScenarioSpec {
-  devices: { id: string; type: DeviceType; name?: string; x: number; y: number }[];
+  devices: { id: string; type: DeviceType; name?: string; x: number; y: number; model?: string }[];
   links: [string, string, string, string, CableType?][];
   cables?: Record<string, { len?: number; fault?: CableFault }>; // "R1-SW1": physical details of that cable
   poe?: string[]; // access points / cameras / phones without a power adapter
@@ -38,6 +38,8 @@ export interface ScenarioSpec {
   save?: boolean;
   dhcp?: string[];
   notes?: { x: number; y: number; text: string }[];
+  /** settings without a field of their own: cloud, wireless controller, VPN client ... */
+  prep?: (t: Topology) => void;
 }
 
 export const ERR = /^Bad mask|^ERROR:|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inconsistent|Command rejected|Unrecognized)|overlaps with|^Command rejected|Internal simulator error|is not a valid|does not exist on/i;
@@ -100,7 +102,7 @@ export function buildScenario(spec: ScenarioSpec, opts: { strict?: boolean } = {
   const topo = emptyTopology();
   const errors: string[] = [];
   for (const dv of spec.devices) {
-    const d = createDevice(topo, dv.type, { id: dv.id, name: dv.name || dv.id, x: dv.x, y: dv.y });
+    const d = createDevice(topo, dv.type, { id: dv.id, name: dv.name || dv.id, x: dv.x, y: dv.y, ...(dv.model ? { model: dv.model } : {}) });
     topo.devices[d.id] = d;
   }
   spec.links.forEach(([a, ai, b, bi, cable], idx) => {
@@ -151,6 +153,7 @@ export function buildScenario(spec: ScenarioSpec, opts: { strict?: boolean } = {
     }
     errors.push(...applyConfig(topo, id, script));
   }
+  spec.prep?.(topo);
   if (spec.save) for (const d of Object.values(topo.devices)) if (d.ios && isIosDevice(d)) saveStartup(d);
   for (const id of spec.dhcp || []) dhcpRenew(topo, id);
   bootPhones(topo);

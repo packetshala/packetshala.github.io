@@ -146,6 +146,11 @@ function snoopingBlocks(topo: Topology, path: L2Hop[]): { reason: string; at: De
   return null;
 }
 
+/** a snooping switch writes option 82 into the request; an IOS server or relay refuses that when no relay agent has signed it */
+function option82(topo: Topology, path: L2Hop[]): Device | undefined {
+  return path.map((h) => ({ h, d: topo.devices[h.device] })).find(({ h, d }) => d?.ios?.dhcpSnooping && h.vlan !== undefined && d.ios.dhcpSnoopingVlans.includes(h.vlan) && !d.ios.extraLines.includes('no ip dhcp snooping information option') && !findIface(d, h.inPort ?? '')?.dhcpSnoopTrust)?.d;
+}
+
 const serves = (p: DhcpPool, ip: string) => (p.network ? inPrefix(ip, p.network, p.mask!) : !!p.host && inPrefix(ip, networkOf(p.host.ip, p.host.mask), p.host.mask));
 const isServer = (ed: Device, ei: Iface) => !!((ed.type === 'internet' && ei.ip) || (ed.services?.dhcp.enabled && ei.ip) || (ed.ios && !ed.ios.noDhcpService && ei.ip && ed.ios.dhcpPools.some((p) => serves(p, ei.ip!))));
 const isRelay = (ed: Device, ei: Iface) => !!(ed.ios && !ed.ios.noDhcpService && !ed.ios.noForwardUdp?.includes(67) && ei.helpers && ei.helpers.length && ei.ip);
@@ -238,6 +243,13 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
   for (const e of fl.endpoints) {
     const ed = topo.devices[e.device];
     const ei = findIface(ed, e.iface)!;
+    const sw = ed.ios && !ed.ios.extraLines.includes('ip dhcp relay information trust-all') && (isServer(ed, ei) || isRelay(ed, ei)) ? option82(topo, e.path) : undefined;
+    if (sw) {
+      const why = `${ed.name} drops the DHCPDISCOVER: ${sw.name} (DHCP snooping) has put option 82 into it, but the relay address is 0.0.0.0. On ${sw.name}: "no ip dhcp snooping information option"`;
+      step(ctx, ed, { kind: 'drop', l4: 'udp', app: 'DHCP', op: 'DISCOVER', text: `DROPPED: ${why}`, proto: 'DHCP' });
+      errors.push(why);
+      continue;
+    }
     // direct server on the segment
     if (isServer(ed, ei)) {
       count(ed, 'DHCPDISCOVER');

@@ -8,6 +8,10 @@ export interface QuizQ {
   o: string[];
   a: number | number[];
   e: string; // explanation
+  /** output of a command that belongs to the question */
+  out?: string;
+  /** drag and drop: the boxes. o = the things to drag, a = the box of each of them (-1 = belongs nowhere) */
+  slots?: string[];
 }
 
 export interface Topic {

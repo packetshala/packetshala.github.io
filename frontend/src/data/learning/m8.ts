@@ -4,9 +4,9 @@ import type { Module } from '../types';
 export const m8: Module = {
   id: 'm8',
   num: 8,
-  title: 'Beyond CCNA: advanced routing, VPN, phones and e-mail',
+  title: 'Beyond CCNA: advanced routing, VPN, WAN, firewalls, phones and e-mail',
   weight: 'extra',
-  intro: 'For everybody who wants more than the exam: OSPF with several areas, redistribution, BGP, GRE and IPsec tunnels, IPv6 access lists, DHCPv6, root guard, VTP, port forwarding, IP phones and e-mail servers. You can build all of it in PacketShala. The questions of this module are not part of the CCNA mock exams.',
+  intro: 'For everybody who wants more than the exam: OSPF with several areas, redistribution, BGP, GRE and IPsec tunnels, IPv6 access lists, DHCPv6, root guard, VTP, port forwarding, IP phones and e-mail servers, serial lines with PPP, password recovery, Frame Relay, zone-based firewall and Cisco ASA. You can build all of it in PacketShala. The questions of this module are not part of the CCNA mock exams.',
   topics: [
     {
       id: 'm8-areas',
@@ -822,6 +822,241 @@ Today everything is encrypted (TLS), and DNS has more records against spam: SPF,
       ],
       exercise: 'Do Lab 62. Then add a second MX record for cafe.local with the preference 5 that points to a wrong server name, and see what happens. Ticket 27 is about e-mail too.',
       labs: ['lab-62'],
+    },
+    {
+      id: 'm8-ppp',
+      title: 'Serial lines: HDLC, PPP, PAP and CHAP',
+      en: `A **serial line** connects two routers directly, without a switch. On such a line there are no MAC addresses. Another protocol packs the frames.
+
+| | HDLC (Cisco) | PPP |
+|---|---|---|
+| Default on Cisco serial ports | **yes** | no |
+| Works with other makers | no (Cisco has its own form) | **yes**, open standard |
+| Login | no | **PAP or CHAP** |
+| Several lines as one | no | yes (multilink) |
+
+**PPP has two parts**: **LCP** opens the line, tests it and does the login. **NCP** starts the protocols above it, for IPv4 it is **IPCP** (it can also give an address).
+
+**PAP** sends name and password as readable text. **CHAP** never sends the password:
+1. R1 sends a random number (*challenge*).
+2. R2 calculates a hash from this number and the password and sends it back.
+3. R1 calculates the same and compares. This is repeated during the connection.
+
+**Set up CHAP**: on each router a user with the **hostname of the other one**, and the same password on both:
+\`\`\`
+R1(config)# username R2 password Serial123
+R1(config)# interface s0/1/0
+R1(config-if)# encapsulation ppp
+R1(config-if)# ppp authentication chap
+\`\`\`
+
+**DCE and DTE**: one end of the cable gives the clock (DCE), in real life the provider. In a lab you type \`clock rate 64000\` there. \`show controllers s0/1/0\` tells which end you have.
+
+**PPPoE** is PPP inside Ethernet frames: DSL and many fibre lines log in with it. It takes 8 bytes, so the MTU is **1492**.`,
+      hi: `**Serial line** do routers ko seedha jodti hai, beech mein switch nahi hota.
+
+- **HDLC**: Cisco ka default. Doosri company ke router ke saath nahi chalta, login bhi nahi.
+- **PPP**: open standard, sabke saath chalta hai, aur **login** (PAP ya CHAP) de sakta hai.
+- **PAP** password ko seedha text mein bhejta hai: mat use karo. **CHAP** password kabhi nahi bhejta, sirf uska hash.
+- CHAP ke liye har router par **doosre router ke hostname** ka user banao, dono taraf **same password**.
+- Ek taraf PPP aur doosri taraf HDLC ho, to line **up**, protocol **down**.
+- **DCE** wala end clock deta hai (\`clock rate\`).
+- **PPPoE** = Ethernet ke andar PPP. Ghar ke DSL/fibre mein user name aur password isi se jaata hai. MTU 1492.`,
+      example: 'After a router was exchanged, "show ip interface brief" shows S0/1/0 up/down. The new router still uses HDLC, the other end PPP. "encapsulation ppp" repairs it.',
+      diagram: `[R1] S0/1/0 ~~~~~~~~~~~~~~~~~~~ S0/1/0 [R2]
+   DCE: clock rate               DTE
+   1. challenge ------------------>
+   <------------------ 2. hash (never the password)
+   3. success ------------------->`,
+      commands: [
+        ['encapsulation ppp', 'PPP instead of HDLC (interface)'],
+        ['ppp authentication chap', 'The other side must log in with CHAP'],
+        ['username R2 password X', 'Name and password of the other router'],
+        ['show interfaces s0/1/0', 'Encapsulation, LCP Open, line and protocol'],
+        ['show controllers s0/1/0', 'DCE or DTE, clock rate'],
+        ['debug ppp authentication', 'Why the login fails'],
+      ],
+      mistakes: ['The own hostname as user name instead of the name of the other router.', 'Different capital letters in hostname and user name.', 'PPP on one end only.', 'The clock rate on the DTE end.'],
+      quiz: [
+        { q: 'Which protocol is the default on Cisco serial interfaces?', o: ['PPP', 'HDLC', 'Frame Relay', 'Ethernet'], a: 1, e: 'Cisco HDLC. For routers of other makers you need PPP.' },
+        { q: 'R1 has the hostname R1, the other router is called BRANCH. Which user does R1 need for CHAP?', o: ['username R1', 'username BRANCH', 'username chap', 'No user'], a: 1, e: 'The user has the hostname of the other router.' },
+        { q: 'What does CHAP send over the line?', o: ['The password as text', 'The password with weak encryption', 'A hash of a random number and the password', 'A certificate'], a: 2, e: 'The password itself never crosses the line.' },
+        { q: 'A serial interface is "up/down". What is a likely reason?', o: ['The cable is unplugged', 'The interface is shut down', 'Different encapsulation at the two ends', 'A wrong default route'], a: 2, e: 'The signal is there (up), but the two ends do not understand each other (down).' },
+      ],
+      exercise: 'Do Lab 70 (PPP with CHAP). Then change the password on one side and look at the interface. For PPPoE do Lab 73.',
+      labs: ['lab-70', 'lab-73'],
+    },
+    {
+      id: 'm8-recovery',
+      title: 'Password recovery on routers and switches',
+      en: `Nobody knows the password any more. Whoever stands **next to the device** can get in, and usually the configuration stays.
+
+**The idea**: at the start the device reads the startup-config, and there is the password. Tell it once to **ignore** this file. You are in without a password, load the file by hand and set a new password.
+
+**Router** (the configuration register decides):
+1. Console cable, switch the power off and on, press **Break** in the first seconds. The prompt is \`rommon 1 >\`.
+2. \`confreg 0x2142\` (ignore the startup-config), then \`reset\`.
+3. Say **no** to the dialog, \`enable\` (no password).
+4. \`copy startup-config running-config\`. Not the other way round!
+5. \`enable secret NEW\`, and \`no shutdown\` on the ports that you need.
+6. \`config-register 0x2102\` (normal start), \`copy running-config startup-config\`.
+
+**Switch 2960/3560**: hold the **Mode** button while it starts. In the boot loader (\`switch:\`):
+1. \`flash_init\`, then \`rename flash:config.text flash:config.old\`, then \`boot\`.
+2. \`enable\`, \`rename flash:config.old flash:config.text\`, \`copy flash:config.text system:running-config\`.
+3. New password, save.
+
+| Register | Meaning |
+|---|---|
+| **0x2102** | normal: IOS from flash, read the startup-config |
+| **0x2142** | the same, but ignore the startup-config |
+| 0x2100 | stay in ROMMON |
+
+**Protection**: lock the room. \`no service password-recovery\` closes this way, but then a forgotten password means: configuration lost.`,
+      hi: `Password bhool gaye to router ke **paas jaakar** (console cable) andar aa sakte ho, aur config bachi rehti hai.
+
+**Router:**
+1. Power off/on, shuru ke seconds mein **Break** (PacketShala mein **Ctrl+C**) -> \`rommon 1 >\`
+2. \`confreg 0x2142\` = startup-config mat padho, phir \`reset\`
+3. Dialog ko **no**, phir \`enable\` (password nahi maangega)
+4. \`copy startup-config running-config\` (ulta **mat** karna, warna config chali jayegi!)
+5. \`enable secret NAYA\`, ports par \`no shutdown\`
+6. \`config-register 0x2102\` aur save
+
+**Switch:** start ke waqt **Mode** button dabao -> \`flash_init\` -> \`rename flash:config.text flash:config.old\` -> \`boot\`, phir naam wapas badlo aur config load karo.
+
+**0x2102** = normal, **0x2142** = startup-config ignore. Isliye router ka kamra **lock** rakhna zaroori hai.`,
+      example: 'A company buys a used router. Nobody knows the password. In five minutes with the console cable the new admin is in, and sees the old VPN keys of the seller. So: "write erase" before you sell a router.',
+      commands: [
+        ['confreg 0x2142', 'ROMMON: ignore the startup-config at the next start'],
+        ['reset', 'ROMMON: start again'],
+        ['copy startup-config running-config', 'Bring the old configuration back'],
+        ['config-register 0x2102', 'Normal start again (global configuration)'],
+        ['show version', 'The last line shows the register'],
+        ['no service password-recovery', 'Closes this way'],
+      ],
+      mistakes: ['"copy running-config startup-config" in step 4: the empty configuration overwrites the old one.', 'The register stays at 0x2142: after each start the router is empty.', 'Forgetting "no shutdown" after loading the configuration.', 'Trying it over SSH: it works only at the console.'],
+      quiz: [
+        { q: 'Which configuration register makes a router ignore its startup-config?', o: ['0x2102', '0x2142', '0x2100', '0xFFFF'], a: 1, e: '0x2142. The normal value is 0x2102.' },
+        { q: 'You are in the empty router after "confreg 0x2142". What do you type next?', o: ['copy running-config startup-config', 'copy startup-config running-config', 'write erase', 'reload'], a: 1, e: 'Load the old configuration into the running one. The other direction destroys it.' },
+        { q: 'How is the boot loader of a Catalyst 2960 reached?', o: ['Ctrl+Z', 'Hold the Mode button while it starts', 'enable secret', 'With Telnet'], a: 1, e: 'The Mode button on the front. The prompt is "switch:".' },
+      ],
+      exercise: 'Do Lab 71. Then try the same with a switch: Physical tab, power off and on, Ctrl+C in the CLI.',
+      labs: ['lab-71'],
+    },
+    {
+      id: 'm8-framerelay',
+      title: 'Frame Relay: DLCI, LMI and inverse ARP',
+      en: `Frame Relay is an **old WAN technology**. It is not in the CCNA exam any more, but older books, companies and other exams still use it. Its ideas (many virtual lines over one real line) live on in MPLS and SD-WAN.
+
+- One router needs only **one serial line** to the provider. Inside it there are several **virtual circuits (PVC)**, one for each other office.
+- A PVC is known by its **DLCI**, a number from 16 to 1007. It is **local**: R1 may use 102 for the way to R2, and R2 uses 201 for the way back.
+- **LMI** is the talk between router and provider switch: "Which PVCs do I have, and are they active?" Types: cisco, ansi, q933a.
+- **Inverse ARP** asks over a PVC: "What is your IP address?" So the router knows which address is behind which DLCI. By hand: \`frame-relay map ip 10.0.0.2 102 broadcast\`.
+
+**Topologies**: *hub and spoke* (all offices to the head office, cheap), *full mesh* (each with each, expensive), *partial mesh*.
+
+**The split-horizon problem**: a routing update is not sent out of the port where it came from. With one interface for all branches R2 never hears of R3. The solution is a **point-to-point sub-interface** for each PVC, each with its own small subnet:
+\`\`\`
+interface s0/1/0
+ encapsulation frame-relay
+interface s0/1/0.102 point-to-point
+ ip address 10.0.12.1 255.255.255.252
+ frame-relay interface-dlci 102
+\`\`\`
+
+| PVC STATUS | Meaning |
+|---|---|
+| **ACTIVE** | both ends work |
+| INACTIVE | your side works, the other end does not |
+| DELETED | the provider does not know this DLCI |`,
+      hi: `**Frame Relay** purani WAN technology hai. CCNA exam mein ab nahi hai, par purani kitaabon aur companies mein milti hai.
+
+- Router ko provider tak **ek hi serial line** chahiye. Uske andar kai **virtual circuits (PVC)** hote hain, har office ke liye ek.
+- Har PVC ka number **DLCI** hai, aur woh sirf **apni taraf** ka number hai (local). R1 ka 102 aur R2 ka 201 ek hi PVC ho sakta hai.
+- **LMI** = router aur provider ki baatcheet: "kaunse PVC hain, active hain ya nahi?"
+- **Inverse ARP** = "is DLCI ke peeche kaunsa IP hai?"
+- **Split horizon problem**: ek interface par sab branches hon to R2 ko R3 ka route nahi milta. Hal: har PVC ke liye **point-to-point sub-interface**, apna /30 subnet.
+- **ACTIVE** = sab theek, **INACTIVE** = doosri taraf problem, **DELETED** = provider ko yeh DLCI pata nahi.`,
+      example: 'A bank had 200 branches. With leased lines the head office would need 200 serial ports. With Frame Relay it was one line with 200 DLCIs.',
+      diagram: `                 (  provider  )
+[HQ] S0/1/0 ====(  102 -> 201  )---- [Branch 1]  DLCI 201
+  .102 .103     (  103 -> 301  )---- [Branch 2]  DLCI 301`,
+      commands: [
+        ['encapsulation frame-relay', 'On the serial interface'],
+        ['frame-relay interface-dlci 102', 'On the sub-interface'],
+        ['frame-relay map ip 10.0.0.2 102 broadcast', 'Address and DLCI by hand'],
+        ['show frame-relay pvc', 'Status of the virtual circuits'],
+        ['show frame-relay map', 'Which address is behind which DLCI'],
+        ['show frame-relay lmi', 'Talk with the provider'],
+      ],
+      mistakes: ['Using the DLCI of the other side.', 'Forgetting "broadcast" in a map: routing protocols do not work.', 'Two ends with different LMI types: the line protocol stays down.', 'Thinking that a DLCI is unique in the whole network.'],
+      quiz: [
+        { q: 'What does a DLCI identify?', o: ['A router in the whole network', 'A virtual circuit, only on the local line', 'A VLAN', 'An IP subnet'], a: 1, e: 'The DLCI has only local meaning, between the router and its provider switch.' },
+        { q: '"show frame-relay pvc" says DELETED. What does it mean?', o: ['The other router is switched off', 'The provider does not know this DLCI', 'The interface is shut down', 'The IP address is wrong'], a: 1, e: 'LMI does not list the number. INACTIVE would mean that the other end is down.' },
+        { q: 'Why do point-to-point sub-interfaces help distance-vector protocols in a hub-and-spoke network?', o: ['They are faster', 'Each spoke is on its own interface, so split horizon does not block the updates', 'They switch LMI off', 'They need no IP address'], a: 1, e: 'An update from one sub-interface may go out of another one.' },
+      ],
+      exercise: 'Do Lab 72. Then take the PVC 103 away in the Config tab of the cloud and look at "show frame-relay pvc" on R1 and R3.',
+      labs: ['lab-72'],
+    },
+    {
+      id: 'm8-firewalls',
+      title: 'Firewalls in practice: zones on a router, Cisco ASA',
+      en: `An access list looks at **single packets**. A **stateful firewall** remembers connections: the answer to a question from inside may come back, everything else from outside may not.
+
+**Zone-based firewall (ZPF)** on a router, in five steps:
+1. **Zones**: \`zone security INSIDE\`, \`zone security OUTSIDE\`
+2. **What?** \`class-map type inspect match-any WEB\` with \`match protocol http\`
+3. **What to do?** \`policy-map type inspect P\`: **inspect** (remember it, let the answer back), **pass** (only this direction) or **drop**
+4. **From where to where?** \`zone-pair security IN-OUT source INSIDE destination OUTSIDE\` with \`service-policy type inspect P\`
+5. **Ports**: \`zone-member security INSIDE\`
+
+Without a zone pair nothing passes between two zones. A port in no zone cannot talk to a port in a zone. The router itself is the zone **self**.
+
+**Cisco ASA**: a firewall with its own commands. Each interface has a **name** and a **security level**:
+
+| Interface | Level |
+|---|---|
+| inside | **100** (most trust) |
+| dmz | 50 |
+| outside | **0** (no trust) |
+
+- From a **higher to a lower** level: allowed. From lower to higher: only with an **access list**.
+- NAT belongs to an **object**: \`object network LAN\`, \`subnet ...\`, \`nat (inside,outside) dynamic interface\`.
+- Access lists use **subnet masks** (no wildcards) and the **real** address of a server, not the public one.
+- Ping answers come back only with \`inspect icmp\`.
+- \`route outside 0 0 203.0.113.1\` is the default route.`,
+      hi: `**Access list** har packet ko akela dekhti hai. **Stateful firewall** connection yaad rakhta hai: andar se gaye sawaal ka jawab wapas aa sakta hai, baaki bahar se kuch nahi.
+
+**Zone-based firewall (router par), 5 steps:** zones banao -> class-map (kaunsa traffic) -> policy-map (**inspect** / pass / drop) -> zone-pair (kahan se kahan) -> interface ko zone mein daalo. Zone-pair nahi to traffic nahi.
+
+**Cisco ASA:** har interface ka **naam** aur **security level**: inside 100, dmz 50, outside 0.
+- Bade level se chhote level: allowed. Ulta: sirf **access-list** se.
+- NAT **object** ke andar likhte hain.
+- Access-list mein **subnet mask** (wildcard nahi) aur server ka **asli (andar wala) IP**.
+- Ping ka jawab chahiye to \`inspect icmp\`.
+- Router wale commands (\`ip route\`, \`ip nat\`) ASA mein nahi chalte.`,
+      example: 'An ASA is new. Web pages work, but "ping 8.8.8.8" from a PC gets no answer. Nothing is broken: the ASA does not remember pings until "inspect icmp" is in the global policy.',
+      diagram: `PC -- inside 100 [ ASA ] outside 0 -- Internet
+                   |
+                 dmz 50 -- web server`,
+      commands: [
+        ['show zone security', 'Router: zones and their ports'],
+        ['show policy-map type inspect zone-pair', 'Router: packets of every class'],
+        ['nameif inside', 'ASA: name of the interface, sets the level'],
+        ['show nameif', 'ASA: names and levels'],
+        ['show nat', 'ASA: NAT rules and their counters'],
+        ['show xlate', 'ASA: translations in use'],
+        ['show access-list', 'ASA: lines with hit counters'],
+      ],
+      mistakes: ['"pass" instead of "inspect": the answer is dropped.', 'An ASA interface without "nameif".', 'Wildcard masks in an ASA access list.', 'The public address of the server in the access list (that was right before version 8.3).'],
+      quiz: [
+        { q: 'Which action of a zone-based firewall lets the answers back automatically?', o: ['pass', 'permit', 'inspect', 'log'], a: 2, e: '"inspect" makes an entry for the connection.' },
+        { q: 'An ASA has inside (100), dmz (50) and outside (0). Which traffic is allowed without an access list?', o: ['outside to dmz', 'dmz to inside', 'inside to dmz', 'outside to inside'], a: 2, e: 'Only from a higher to a lower level.' },
+        { q: 'A router port belongs to no zone, the other port to the zone INSIDE. What happens to traffic between them?', o: ['It is allowed', 'It is dropped', 'It is inspected', 'Only ping works'], a: 1, e: 'Between a zone and a port without a zone nothing passes.' },
+      ],
+      exercise: 'Do Lab 75 (zones) and Lab 76 (ASA). Compare: which one needs fewer lines for the same rule?',
+      labs: ['lab-75', 'lab-76'],
     },
   ],
 };
