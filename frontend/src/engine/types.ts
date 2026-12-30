@@ -1397,6 +1397,7 @@ export interface Device {
   lwap?: { dhcp: boolean; primary?: string; opt43?: string[]; dns?: string; domain?: string }; // lightweight access point
   wlc?: WlcCfg;
   cloud?: CloudCfg;
+  remote?: string; // multiuser: a copy of a device of this user
   icon?: string; // own picture on the canvas: key in Topology.pics
   tower?: boolean; // cell tower: works like a home router whose radio is the mobile network
   isp?: { pppoe?: { user: string; pw: string } }; // Internet: the provider asks for a PPPoE login
@@ -1454,6 +1455,8 @@ export interface Cluster {
   y: number;
   ids: string[];
   open?: boolean;
+  remote?: boolean; // the network of the other user (multiuser)
+  shift?: { x: number; y: number };
 }
 
 /** a drawing on the canvas, behind the devices */

@@ -68,7 +68,7 @@ export function ArrangeMenu() {
   const group = () => {
     const ids = picked().map((n) => n.id);
     const s = useSim.getState();
-    const free = ids.filter((i) => !clusterOf(s.topo, i));
+    const free = ids.filter((i) => !clusterOf(s.topo, i) && !s.topo.devices[i]?.remote);
     if (free.length < 2) return toast(ids.length > free.length ? 'These devices are in a cluster already.' : 'Select two or more devices first: hold Shift and draw a box around them.', 'info');
     s.snapshot();
     s.select(null);

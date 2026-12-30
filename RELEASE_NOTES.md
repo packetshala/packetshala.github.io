@@ -1,4 +1,11 @@
-**What is new in 2.14.0: canvas and files**
+**What is new in 2.15.0: Multiuser**
+
+- **Two computers, one network:** press *Multiuser*, send a friend the code, paste the answer. The other network appears as a violet cloud on your canvas; open it and connect a cable. Ping, routing protocols, web pages, e-mail, Telnet and SSH work across it, on both computers.
+- Everybody sets up the own devices. What you change on a device of the other side by Telnet or SSH reaches its owner.
+- The computers talk straight with each other, encrypted, without a server. In the same Wi-Fi or LAN nothing else is needed. From home to home a public server of Google (STUN) helps to find the address, if you allow it.
+- **Honest limits:** two computers at a time. Some company networks and routers do not allow direct connections. Each computer calculates the packets itself, so Packet flow shows only your own tests. Your project saves only your own part.
+
+**Also in 2.14.0: canvas and files**
 
 - **Clusters:** select several devices (Shift + drag) and press *Arrange → Group into a cluster*. They become one cloud; double-click it to open it again.
 - **Guides while dragging:** a device jumps into line with the others. *Arrange* also puts devices in a row, a column or a grid.

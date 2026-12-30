@@ -12,6 +12,7 @@ import { readPref, savePref } from './prefs';
 import { addPic, tidyPics } from './pics';
 import { fromTemplate, useTemplates } from './templates';
 import { tidyClusters } from '../engine/clusters';
+import { ownPart, withRemote } from '../engine/multi';
 import type { OwnLab } from '../engine/ownlab';
 import { createDevice, emptyTopology, findIface, isIosDevice, newId, mkIface } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
@@ -245,6 +246,8 @@ interface SimState {
   newModels: Record<HwType, string>; // hardware model used for newly added routers / switches
   load: (t: Topology, meta?: { projectId?: number | null; projectName?: string; mission?: Mission | null }) => void;
   touch: () => void;
+  /** changes made by the user on this computer */
+  touches: number;
   mutate: (fn: (t: Topology) => void) => void;
   /** in the simulation: packets that are sent because of f (syslog, new neighbours) join the list */
   during: <T>(f: () => T) => T;
@@ -321,14 +324,14 @@ function begin(t: Topology) {
 
 /** a copy of the network for a file, a project or the workspace */
 export function fileTopo(t: Topology): Topology {
-  const c = JSON.parse(JSON.stringify(t)) as Topology;
+  const c = JSON.parse(JSON.stringify(ownPart(t))) as Topology;
   tidyClusters(c);
   tidyPics(c);
   return c;
 }
 /** undo steps hold the network without its pictures: those are big, and never change */
-const pack = (t: Topology) => JSON.stringify({ ...t, pics: undefined });
-const unpack = (s: string, now: Topology): Topology => ({ ...(JSON.parse(s) as Topology), ...(now.pics ? { pics: now.pics } : {}) });
+const pack = (t: Topology) => JSON.stringify({ ...ownPart(t), pics: undefined });
+const unpack = (s: string, now: Topology): Topology => withRemote({ ...(JSON.parse(s) as Topology), ...(now.pics ? { pics: now.pics } : {}) }, now);
 
 const initial = loadWorkspace();
 begin(initial.topo);
@@ -365,6 +368,7 @@ export const useSim = create<SimState>((set, get) => ({
   projectId: initial.projectId,
   projectName: initial.projectName,
   dirty: false,
+  touches: 0,
   mission: initial.mission,
   sim: null,
   simStep: 0,
@@ -427,7 +431,7 @@ export const useSim = create<SimState>((set, get) => ({
     bootPhones(t);
     // links, neighbours and spanning tree may have changed: the devices write their messages
     get().during(() => announce(t));
-    set({ version: get().version + 1, dirty: true });
+    set({ version: get().version + 1, dirty: true, touches: get().touches + 1 });
     autosave(get());
   },
   during: (f) => {
@@ -489,6 +493,7 @@ export const useSim = create<SimState>((set, get) => ({
     return d.id;
   },
   removeDevice: (id) => {
+    if (get().topo.devices[id]?.remote) return;
     get().snapshot();
     const t = get().topo;
     delete t.devices[id];
@@ -503,7 +508,7 @@ export const useSim = create<SimState>((set, get) => ({
   duplicateDevice: (id) => {
     const t = get().topo;
     const src = t.devices[id];
-    if (!src) return;
+    if (!src || src.remote) return;
     get().snapshot();
     const copy = JSON.parse(JSON.stringify(src));
     const fresh = createDevice(t, src.type, { x: src.x + 60, y: src.y + 60 });
@@ -533,6 +538,7 @@ export const useSim = create<SimState>((set, get) => ({
     return null;
   },
   removeLink: (id) => {
+    if (id.startsWith('r:')) return; // a cable of the other user
     const t = get().topo;
     if (t.links.some((l) => l.id === id)) get().snapshot();
     t.links = t.links.filter((l) => l.id !== id);
@@ -563,7 +569,7 @@ export const useSim = create<SimState>((set, get) => ({
   },
   copyDevices: (ids) => {
     const t = get().topo;
-    const devs = ids.map((i) => t.devices[i]).filter(Boolean);
+    const devs = ids.map((i) => t.devices[i]).filter((d) => d && !d.remote);
     if (!devs.length) return 0;
     const inSet = new Set(devs.map((d) => d.id));
     const links = t.links.filter((l) => !l.derived && inSet.has(l.a.device) && inSet.has(l.b.device));
@@ -621,7 +627,7 @@ export const useSim = create<SimState>((set, get) => ({
   removeMany: (deviceIds, linkIds, noteIds = []) => {
     const t = get().topo;
     // a closed cluster stands for its devices
-    const dev = new Set([...deviceIds, ...(t.clusters ?? []).filter((c) => noteIds.includes(c.id) && !c.open).flatMap((c) => c.ids)].filter((i) => t.devices[i]));
+    const dev = new Set([...deviceIds, ...(t.clusters ?? []).filter((c) => noteIds.includes(c.id) && !c.open).flatMap((c) => c.ids)].filter((i) => t.devices[i] && !t.devices[i].remote));
     const lnk = new Set(linkIds);
     const nts = new Set(noteIds);
     const hits = dev.size + t.links.filter((l) => lnk.has(l.id)).length + (t.notes || []).filter((n) => nts.has(n.id)).length;
@@ -664,6 +670,7 @@ export const useSim = create<SimState>((set, get) => ({
     const dev = t.devices[id];
     const n = name.trim();
     if (!dev || !n || n === dev.name) return null;
+    if (dev.remote) return `This device belongs to ${dev.remote}.`;
     if (!/^[A-Za-z][\w-]{0,62}$/.test(n)) return 'Name must start with a letter and contain only letters, digits, - and _';
     if (Object.values(t.devices).some((d) => d.id !== id && d.name.toLowerCase() === n.toLowerCase())) return 'Another device already has this name';
     get().snapshot();

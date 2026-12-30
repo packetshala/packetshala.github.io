@@ -26,6 +26,7 @@ import { usePref } from '../lib/prefs';
 import { usePhone } from '../lib/usePhone';
 import { useMenu } from '../components/menuStore';
 import { ArrangeMenu, FindDevice, PictureMenu, ShareButton, ToolMenu } from '../components/topology/CanvasTools';
+import { MultiuserButton } from '../components/topology/Multiuser';
 import { addPic, readPicture } from '../lib/pics';
 import { useTemplates } from '../lib/templates';
 import { newId } from '../engine/devices';
@@ -854,6 +855,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
         }}
       />
       {!mission && <ShareButton />}
+      <MultiuserButton />
       {!mission && (
         <Button
           size="sm"

@@ -794,7 +794,7 @@ export function buildFlow(
         targetHandle: 'c',
         selected: l.id === opts.selectedLink,
         selectable: !l.derived,
-        deletable: !l.derived,
+        deletable: !l.derived && !l.id.startsWith('r:'),
         data: {
           link: l,
           ownA: topo.devices[l.a.device]?.name ?? '',

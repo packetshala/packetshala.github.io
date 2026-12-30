@@ -62,11 +62,11 @@ export const ClusterNodeView = memo(function ClusterNodeView({ data, selected, w
     return (
       <div className="rounded-xl border-2 border-dashed border-accent/60 bg-accent/5" style={{ width, height }} data-testid="cluster-open">
         <div className="pointer-events-auto absolute -top-3 left-3 flex items-center gap-1 rounded border border-accent/60 bg-panel px-1.5">
-          <Name c={c} locked={data.locked} />
+          <Name c={c} locked={data.locked || c.remote} />
           <button className="nodrag cursor-pointer rounded p-0.5 text-muted hover:text-fg" onClick={() => open(false)} title="Close the cluster: draw it as one cloud" aria-label={`Close ${c.name}`}>
             <Minimize2 size={13} />
           </button>
-          {!data.locked && (
+          {!data.locked && !c.remote && (
             <button
               className="nodrag cursor-pointer rounded p-0.5 text-muted hover:text-fg"
               onClick={() => {
@@ -96,7 +96,7 @@ export const ClusterNodeView = memo(function ClusterNodeView({ data, selected, w
         </svg>
       </div>
       <div className="mt-0.5 rounded bg-panel px-1 leading-tight">
-        <Name c={c} locked={data.locked} />
+        <Name c={c} locked={data.locked || c.remote} />
       </div>
       <Handle type="source" position={Position.Top} id="c" className="!h-full !w-full !translate-x-0 !translate-y-0 !rounded-none !border-0 !bg-transparent !opacity-0" style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} />
     </div>

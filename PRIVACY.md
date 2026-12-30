@@ -1,10 +1,10 @@
 # PacketShala privacy policy
 
-Last updated: 24 December 2026
+Last updated: 30 December 2026
 
 PacketShala is a networking practice app. This policy covers all editions: the Windows app from the Microsoft Store, the Windows app downloaded from GitHub, and the browser version at [packetshala.github.io/app](https://packetshala.github.io/app/).
 
-**In short:** PacketShala has no account, no advertising and no tracking. What you do in it stays on your computer. The one exception is the AI assistant, which is off until you set it up yourself.
+**In short:** PacketShala has no account, no advertising and no tracking. What you do in it stays on your computer. The exceptions are things that you start yourself: the AI assistant, Multiuser, and links with which you share a network.
 
 ## What is stored on your computer
 
@@ -36,6 +36,10 @@ The developer of PacketShala does not receive this data. The service handles it 
 
 **3. Links and reports.** Links open in your web browser. *Report* under an AI answer and *Report a problem* open a page on GitHub. Nothing is sent until you send it there yourself, and reports on GitHub are public.
 
+**4. Multiuser (optional).** When you connect your network with that of a friend, the two computers talk straight with each other, encrypted. The other person gets the name that you typed there, your network with the practice passwords in it, and your computer's address (this is in the code that you send). No server of PacketShala is in between. Only if you tick *We are not in the same Wi-Fi or LAN*, PacketShala asks a public server of Google (`stun.l.google.com`) for your internet address; Google then sees this address ([Google Privacy Policy](https://policies.google.com/privacy)).
+
+**5. Sharing a network as a link.** The network, with its practice passwords, is inside the link itself, in the part after `#` that browsers do not send to the website. Whoever has the link can open the network. The chat or e-mail program with which you send it handles it under its own rules.
+
 PacketShala collects no usage statistics and shares nothing with advertisers. The window of the Windows app is drawn by Microsoft Edge WebView2, a part of Windows, to which the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement) applies.
 
 ## Your choices
@@ -48,7 +52,7 @@ PacketShala collects no usage statistics and shares nothing with advertisers. Th
 
 ## Children
 
-PacketShala does not ask for personal information and has no way to contact other people. The AI services have their own age limits (see above).
+PacketShala does not ask for personal information. It has no chat and no list of users; Multiuser connects only two people who send each other codes themselves. The AI services have their own age limits (see above).
 
 ## Changes and contact
 

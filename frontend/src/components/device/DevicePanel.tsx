@@ -82,6 +82,14 @@ export function DevicePanel({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Header dev={dev} onClose={onClose} compact={compact} headerProps={headerProps} actions={headerActions} />
+      {dev.remote ? (
+        <div className={bodyHidden ? 'hidden' : 'min-h-0 flex-1 space-y-3 overflow-auto p-3'}>
+          <Callout tone="info" title={`${dev.name} belongs to ${dev.remote}`}>
+            Only {dev.remote} can open its windows. To change it from here, use Telnet or SSH from one of your devices, like in real life.
+          </Callout>
+          <Info dev={dev} />
+        </div>
+      ) : (
       <div className={bodyHidden ? 'hidden' : 'contents'}>
       <Tabs tabs={tabs} value={tab} onChange={setTab} className="shrink-0 gap-0 overflow-x-auto px-1 whitespace-nowrap [&>button]:mb-0 [&>button]:shrink-0" />
       <div className="min-h-0 flex-1 overflow-auto p-3">
@@ -100,6 +108,7 @@ export function DevicePanel({
         {tab === 'info' && <Info key={dev.host?.os} dev={dev} />}
       </div>
       </div>
+      )}
     </div>
   );
 }
@@ -403,7 +412,7 @@ function OwnLook({ dev }: { dev: Device }) {
   const file = useRef<HTMLInputElement>(null);
   const [name, setName] = useState<string | null>(null);
   const templates = useTemplates((s) => s.list);
-  if (exam) return null;
+  if (exam || dev.remote) return null;
   const pick = async (f: File) => {
     try {
       const p = await readPicture(f, 128, true);

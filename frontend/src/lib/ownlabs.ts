@@ -3,7 +3,7 @@ import { api, download } from './api';
 import { forStudents, newOwnLab, parseOwnLab, plainTopo, type OwnLab } from '../engine/ownlab';
 import { cloneTopology } from '../engine/scenario';
 import type { Topology } from '../engine/types';
-import { useSim } from './store';
+import { fileTopo, useSim } from './store';
 
 export interface SavedLab {
   id: number;
@@ -34,7 +34,7 @@ export const updateLab = (id: number, l: OwnLab) => api.updateProject(id, save(l
 /** "Make a lab": the network in the simulator becomes the start network of a new lab */
 export async function labFromSimulator(): Promise<number> {
   const s = useSim.getState();
-  return createLab(newOwnLab(s.topo, s.projectName && s.projectName !== 'Untitled network' ? s.projectName : 'My lab'));
+  return createLab(newOwnLab(fileTopo(s.topo), s.projectName && s.projectName !== 'Untitled network' ? s.projectName : 'My lab'));
 }
 
 /** write the network from the simulator into the lab */
