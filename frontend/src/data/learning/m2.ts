@@ -444,7 +444,7 @@ AP modes: local, monitor, **FlexConnect** (branch mein WAN down ho to bhi local 
         { q: 'Which protocol do lightweight APs use to communicate with a WLC?', o: ['LWAPP only', 'CAPWAP', 'SNMP', 'RADIUS'], a: 1, e: 'CAPWAP uses UDP 5246 (control) and 5247 (data).' },
         { q: 'Which AP mode keeps forwarding client traffic locally at a branch if the WLC becomes unreachable?', o: ['Local', 'Monitor', 'FlexConnect', 'Sniffer'], a: 2, e: 'FlexConnect supports local switching.' },
       ],
-      exercise: 'Read Office Network Labs > Separate Guest Wi-Fi and identify which parts a WLC would manage in a real deployment.',
+      exercise: 'Build it: a Wireless LAN Controller (trunk port), two access points in the mode Lightweight, one WLAN. Give the management interface an address, press "Search controller" on the access points, and create the WLAN in the web page of the controller. Then watch the CAPWAP tunnel in Packet flow.',
     },
     {
       id: 'm2-wlan-config',
@@ -465,7 +465,7 @@ AP ka switch port us VLAN ko carry kare (multiple SSID = trunk), aur har VLAN me
       quiz: [
         { q: 'Which security mode uses a RADIUS server for per-user authentication?', o: ['WPA2-Personal', 'WPA2-Enterprise', 'Open', 'WEP'], a: 1, e: 'Enterprise uses 802.1X/EAP with RADIUS.' },
       ],
-      exercise: 'Do Lab 63: staff and guests on one access point. Then build the Guest Wi-Fi scenario from Office Network Labs and connect one laptop to each SSID.',
+      exercise: 'Do Lab 63: staff and guests on one access point. Try WPA2 Enterprise too: a server with the AAA service, the access point as its RADIUS client. Then build the Guest Wi-Fi scenario from Office Network Labs and connect one laptop to each SSID.',
       labs: ['lab-63'],
     },
   ],

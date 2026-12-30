@@ -416,7 +416,7 @@ function Resizer({ width, setWidth }: { width: number; setWidth: (n: number) => 
 
 const GROUPS: { title: string; types: DeviceType[] }[] = [
   { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall'] },
-  { title: 'Wireless', types: ['wrouter', 'ap'] },
+  { title: 'Wireless', types: ['wrouter', 'ap', 'wlc'] },
   { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipphone', 'smartphone', 'tablet', 'ipcam'] },
   { title: 'WAN', types: ['cloud', 'internet'] },
 ];

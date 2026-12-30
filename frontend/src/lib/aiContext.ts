@@ -1,5 +1,6 @@
 // Builds the plain-text snapshot of the user's network that is sent to the AI
 // assistant together with a question (only when "Include my network" is on).
+import { wifiState } from '../engine/wifi';
 import { getState, hostIface, type DerivedState } from '../engine/compute';
 import { CABLE_CHOICES } from '../engine/cables';
 import { runningConfig } from '../engine/cli/runconfig';
@@ -75,7 +76,9 @@ function deviceBlock(topo: Topology, st: DerivedState, d: Device, withConfig: bo
     L.push(`Home router: WAN ${w.wanMode}${w.wanIp ? ` ${w.wanIp} ${w.wanMask ?? ''} gw ${w.wanGateway ?? ''}` : ''}; LAN ${w.lanIp} ${w.lanMask}; DHCP ${w.dhcpEnabled ? `on from ${w.dhcpStart} (${w.dhcpMax})` : 'off'}`);
   }
   if (d.ssids?.length) L.push(`SSIDs: ${d.ssids.map((s) => `${s.ssid} (${s.security}, vlan ${s.vlan})`).join('; ')}`);
-  if (d.wifi?.ssid) L.push(`Wi-Fi client: joins SSID ${d.wifi.ssid}`);
+  if (d.lwap) L.push(`Lightweight access point: ${d.runtime.capwap?.wlc ? `joined ${topo.devices[d.runtime.capwap.wlc]?.name}` : `not joined: ${d.runtime.capwap?.why ?? '-'}`}`);
+  if (d.wlc) L.push(`Wireless controller: interfaces ${d.interfaces.filter((i) => i.kind === 'vlan').map((i) => `${i.name} vlan ${i.vlanId} ${i.ip ?? 'no IP'}`).join(', ')}; WLANs ${d.wlc.wlans.map((w) => `${w.ssid} (${w.on ? 'on' : 'off'}, ${w.security}, ${w.iface})`).join('; ')}`);
+  if (d.wifi?.ssid) L.push(`Wi-Fi client: SSID ${d.wifi.ssid}, ${wifiState(topo, d).why ?? 'connected'}`);
   if (isIosDevice(d) && d.ios) {
     const routes = st.routes.get(d.id);
     if (routes?.length && (d.type !== 'switch')) {

@@ -13,6 +13,7 @@ const C = {
   firewall: '#d0453a',
   wrouter: '#2f9ed6',
   ap: '#3a9e4f',
+  wlc: '#1c7f86',
   cloud: '#7d8ea3',
   internet: '#3e6fb0',
   hub: '#b0752a',
@@ -143,6 +144,19 @@ export function DeviceIcon({ type, size = 44 }: { type: DeviceType; size?: numbe
             <path d="M18 22a8 8 0 0 1 12 0M14 17a14 14 0 0 1 20 0M10 12a20 20 0 0 1 28 0" />
           </g>
           <circle cx="24" cy="26" r="2" fill={c} />
+        </svg>
+      );
+    case 'wlc':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="4" y="22" width="40" height="15" rx="2" fill={c} />
+          <g stroke={c} strokeWidth="2.2" fill="none" strokeLinecap="round">
+            <path d="M18 17a8 8 0 0 1 12 0M13.5 12a15 15 0 0 1 21 0" />
+          </g>
+          <text x="9" y="33" fontSize="9" fontWeight="700" fill={W} fontFamily="sans-serif">
+            WLC
+          </text>
+          <circle cx="38" cy="29.5" r="1.7" fill="#7dffa0" />
         </svg>
       );
     case 'cloud':

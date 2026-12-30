@@ -1,20 +1,11 @@
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { useSim, useApp } from '../../lib/store';
+import { useSim } from '../../lib/store';
 import { getState } from '../../engine/compute';
-import { isIp, isValidMask } from '../../engine/ip';
+import { isIp } from '../../engine/ip';
 import type { Device, FirewallRule, Ssid } from '../../engine/types';
 import { Badge, Button, Callout, Field, Input, Select, Toggle } from '../ui';
-
-function useBump() {
-  const topo = useSim((s) => s.topo);
-  const touch = useSim((s) => s.touch);
-  useSim((s) => s.version);
-  return () => {
-    topo.rev++;
-    touch();
-  };
-}
+import { ApClients, ApMode, ChannelField, MacFilter, RangeField, SecurityFields, useBump } from './WifiParts';
 
 /** access point, camera, phone: own power adapter, or power from the switch port */
 export function PoePower({ dev }: { dev: Device }) {
@@ -33,7 +24,24 @@ export function PoePower({ dev }: { dev: Device }) {
   );
 }
 
-export function SsidEditor({ dev }: { dev: Device }) {
+export function ApConfig({ dev }: { dev: Device }) {
+  const bump = useBump();
+  return (
+    <div className="space-y-4 text-sm">
+      <PoePower dev={dev} />
+      <ApMode dev={dev} />
+      {!dev.lwap && <SsidEditor dev={dev} />}
+      <div className="grid grid-cols-2 gap-3">
+        {!dev.lwap && <ChannelField dev={dev} onApply={bump} />}
+        <RangeField dev={dev} onApply={bump} />
+      </div>
+      {!dev.lwap && <MacFilter dev={dev} onApply={bump} />}
+      <ApClients dev={dev} />
+    </div>
+  );
+}
+
+function SsidEditor({ dev }: { dev: Device }) {
   const bump = useBump();
   const ssids = dev.ssids!;
   const add = () => {
@@ -48,116 +56,31 @@ export function SsidEditor({ dev }: { dev: Device }) {
     <section className="space-y-2">
       <h4 className="font-semibold">Wireless networks (SSIDs)</h4>
       {ssids.map((s, i) => (
-        <div key={i} className="grid grid-cols-[1fr_110px_1fr_70px_auto] items-end gap-2">
+        <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-md border border-line p-2">
           <Field label="SSID">
             <Input value={s.ssid} onChange={(e) => upd(s, { ssid: e.target.value })} />
           </Field>
-          <Field label="Security">
-            <Select value={s.security} onChange={(e) => upd(s, { security: e.target.value as Ssid['security'] })}>
-              <option value="wpa2-psk">WPA2-PSK</option>
-              <option value="open">Open</option>
-            </Select>
-          </Field>
-          <Field label="Passphrase">
-            <Input value={s.password || ''} onChange={(e) => upd(s, { password: e.target.value })} disabled={s.security === 'open'} />
-          </Field>
-          <Field label="VLAN">
-            <Input value={s.vlan} onChange={(e) => upd(s, { vlan: Number(e.target.value) || 1 })} disabled={dev.type === 'wrouter'} />
-          </Field>
-          <Button size="sm" variant="ghost" onClick={() => (ssids.splice(i, 1), bump())} aria-label="Remove SSID">
-            <Trash2 size={14} />
-          </Button>
+          <div className="flex items-end gap-2">
+            <Field label="VLAN">
+              <Input value={s.vlan} onChange={(e) => upd(s, { vlan: Number(e.target.value) || 1 })} className="w-20" />
+            </Field>
+            <span className="pb-2">
+              <Toggle checked={!s.hidden} onChange={(v) => upd(s, { hidden: !v || undefined })} label="Broadcast" />
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => (ssids.splice(i, 1), bump())} aria-label="Remove SSID">
+              <Trash2 size={14} />
+            </Button>
+          </div>
+          <SecurityFields s={s} onChange={(p) => upd(s, p)} />
         </div>
       ))}
       <Button size="sm" onClick={add}>
         <Plus size={14} /> Add SSID
       </Button>
-      {dev.type === 'ap' && (
-        <>
-          <Field label="Native VLAN of the uplink (untagged)" hint="SSIDs mapped to another VLAN are sent 802.1Q-tagged on GigabitEthernet0 - the switch port must be a trunk.">
-            <Input value={dev.apNativeVlan ?? 1} onChange={(e) => ((dev.apNativeVlan = Number(e.target.value) || 1), bump())} className="w-24" />
-          </Field>
-        </>
-      )}
+      <Field label="Native VLAN of the uplink (untagged)" hint="SSIDs mapped to another VLAN are sent 802.1Q-tagged on GigabitEthernet0 - the switch port must be a trunk.">
+        <Input value={dev.apNativeVlan ?? 1} onChange={(e) => ((dev.apNativeVlan = Number(e.target.value) || 1), bump())} className="w-24" />
+      </Field>
     </section>
-  );
-}
-
-export function WRouterConfig({ dev }: { dev: Device }) {
-  const bump = useBump();
-  const toast = useApp((s) => s.toast);
-  const w = dev.wrouter!;
-  const [f, setF] = useState({ ...w, wanIp: w.wanIp || '', wanMask: w.wanMask || '255.255.255.252', wanGateway: w.wanGateway || '', dns: w.dns || '' });
-  const valid =
-    isIp(f.lanIp) && isValidMask(f.lanMask) && isIp(f.dhcpStart) && (!f.wanIp || (isIp(f.wanIp) && isValidMask(f.wanMask))) && (!f.wanGateway || isIp(f.wanGateway)) && (!f.dns || isIp(f.dns));
-  const leases = dev.runtime.leases;
-  return (
-    <div className="space-y-4 text-sm">
-      <Callout tone="info">Home/SOHO wireless router: Internet (WAN) port, 4 LAN switch ports + Wi-Fi bridged to the LAN, built-in DHCP server and NAT overload (PAT).</Callout>
-      <section className="grid grid-cols-3 gap-2">
-        <h4 className="col-span-3 font-semibold">Internet (WAN) - static</h4>
-        <Field label="WAN IP">
-          <Input value={f.wanIp} onChange={(e) => setF({ ...f, wanIp: e.target.value })} placeholder="203.0.113.2" />
-        </Field>
-        <Field label="Mask">
-          <Input value={f.wanMask} onChange={(e) => setF({ ...f, wanMask: e.target.value })} />
-        </Field>
-        <Field label="ISP gateway">
-          <Input value={f.wanGateway} onChange={(e) => setF({ ...f, wanGateway: e.target.value })} placeholder="203.0.113.1" />
-        </Field>
-      </section>
-      <section className="grid grid-cols-2 gap-2">
-        <h4 className="col-span-2 font-semibold">LAN & DHCP</h4>
-        <Field label="LAN IP (gateway for clients)">
-          <Input value={f.lanIp} onChange={(e) => setF({ ...f, lanIp: e.target.value })} />
-        </Field>
-        <Field label="LAN mask">
-          <Input value={f.lanMask} onChange={(e) => setF({ ...f, lanMask: e.target.value })} />
-        </Field>
-        <Field label="DHCP start">
-          <Input value={f.dhcpStart} onChange={(e) => setF({ ...f, dhcpStart: e.target.value })} />
-        </Field>
-        <Field label="Max clients">
-          <Input type="number" value={f.dhcpMax} onChange={(e) => setF({ ...f, dhcpMax: +e.target.value })} />
-        </Field>
-        <Field label="DNS given to clients">
-          <Input value={f.dns} onChange={(e) => setF({ ...f, dns: e.target.value })} />
-        </Field>
-        <div className="flex items-end">
-          <Toggle checked={f.dhcpEnabled} onChange={(v) => setF({ ...f, dhcpEnabled: v })} label="DHCP server enabled" />
-        </div>
-      </section>
-      <Button
-        variant="primary"
-        disabled={!valid}
-        onClick={() => {
-          Object.assign(w, { ...f, wanIp: f.wanIp || undefined, wanMask: f.wanIp ? f.wanMask : undefined, wanGateway: f.wanGateway || undefined, dns: f.dns || undefined });
-          bump();
-          toast('Wireless router settings saved', 'ok');
-        }}
-      >
-        Save settings
-      </Button>
-      <SsidEditor dev={dev} />
-      <section>
-        <h4 className="mb-1 font-semibold">DHCP clients</h4>
-        {leases.length === 0 ? (
-          <p className="text-muted">No leases.</p>
-        ) : (
-          <table className="w-full text-xs">
-            <tbody>
-              {leases.map((l) => (
-                <tr key={l.ip} className="border-b border-line">
-                  <td className="py-0.5 font-mono">{l.ip}</td>
-                  <td className="font-mono">{l.mac}</td>
-                  <td>{l.clientId}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-    </div>
   );
 }
 

@@ -17,6 +17,7 @@ export type DeviceType =
   | 'firewall'
   | 'wrouter'
   | 'ap'
+  | 'wlc'
   | 'cloud'
   | 'internet'
   | 'hub'
@@ -971,13 +972,46 @@ export interface FileEntry {
 export interface WirelessClientCfg {
   ssid?: string;
   password?: string;
+  user?: string; // WPA Enterprise
+}
+/** wireless LAN controller */
+export interface Wlan {
+  id: number;
+  profile: string;
+  ssid: string;
+  on: boolean;
+  iface: string; // interface of the controller = VLAN of the clients
+  security: Ssid['security'];
+  password?: string;
+  radius?: number; // index of the RADIUS server
+  hidden?: boolean;
+  macFilter?: boolean;
+  local?: boolean; // FlexConnect local switching
+  localVlan?: number;
+}
+export interface WlcCfg {
+  wlans: Wlan[];
+  radius: { ip: string; port: number; key: string }[];
+  aps: Record<string, { flex?: boolean; channel?: number; wlans?: number[]; place?: string }>; // settings of the access points, by device id
+  macs: { mac: string; note?: string }[]; // MAC filtering
+  admin: { user: string; pw: string };
+}
+/** settings of the radio of an access point or home router */
+export interface RadioCfg {
+  channel?: number; // default 6
+  range?: number; // metres; undefined = no limit
+  filter?: { mode: 'deny' | 'permit'; macs: string[] };
 }
 
 export interface Ssid {
   ssid: string;
-  security: 'open' | 'wpa2-psk';
+  security: 'open' | 'wep' | 'wpa-psk' | 'wpa2-psk' | 'wpa-ent' | 'wpa2-ent';
   password?: string;
   vlan: number;
+  hidden?: boolean; // the name is not broadcast
+  off?: boolean;
+  radius?: { ip: string; key?: string; port?: number }; // Enterprise
+  macs?: { mode: 'deny' | 'permit'; macs: string[] }; // MAC filter of a controller
 }
 
 export interface ServerServices {
@@ -1065,6 +1099,11 @@ export interface WRouterCfg {
   dhcpStart: string;
   dhcpMax: number;
   dns?: string;
+  forwards?: { name: string; proto: 'tcp' | 'udp' | 'both'; ext: number; port: number; ip: string; on: boolean }[]; // port forwarding
+  dmz?: string; // everything else goes to this host
+  blocked?: string[]; // websites that nobody in the LAN may open
+  adminPw?: string; // default admin
+  remote?: boolean; // settings page also from the Internet
 }
 
 export interface PublicHost {
@@ -1167,6 +1206,9 @@ export interface Runtime {
   flows?: Record<string, import('./netflow').FlowEntry>; // NetFlow cache
   flowStat?: import('./netflow').FlowStat;
   netflow?: import('./netflow').FlowRecord[]; // flows that a collector has received
+  capwap?: { wlc?: string; how?: string; since?: number; why?: string }; // the controller of a lightweight access point
+  wlcLog?: string[];
+  eap?: { k: string; ok: boolean; why?: string; t: number }; // Wi-Fi login with RADIUS
   sniff?: boolean; // the packet capture of a PC runs
   cap?: import('./sniff').Captured[];
   traps?: import('./snmp').TrapEntry[]; // SNMP traps that a PC or server has received
@@ -1245,6 +1287,10 @@ export interface Device {
   startup?: StartupSnapshot | null;
   host?: HostConfig;
   wifi?: WirelessClientCfg; // wireless client NIC settings
+  radio?: RadioCfg;
+  apGateway?: string; // default gateway of an access point or controller
+  lwap?: { dhcp: boolean; primary?: string; opt43?: string[]; dns?: string; domain?: string }; // lightweight access point
+  wlc?: WlcCfg;
   ssids?: Ssid[]; // access point / wireless router SSIDs
   apNativeVlan?: number;
   services?: ServerServices;

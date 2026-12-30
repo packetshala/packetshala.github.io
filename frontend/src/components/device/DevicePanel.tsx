@@ -13,7 +13,7 @@ import { key } from '../../engine/l2';
 import type { Device } from '../../engine/types';
 import { Terminal } from '../Terminal';
 import { DeviceIcon } from '../DeviceIcon';
-import { Badge, Button, Callout, Input, Select, Tabs, cx } from '../ui';
+import { Badge, Button, Callout, Field, Input, Select, Tabs, cx } from '../ui';
 import { IosGui } from './IosGui';
 import { HostConfig } from './HostConfig';
 import { ServerServices } from './ServerServices';
@@ -21,7 +21,9 @@ import { AnsibleTab } from './AnsibleTab';
 import { MailTab } from './MailTab';
 import { PhoneTab } from './PhoneTab';
 import { ToolsTab } from './ToolsTab';
-import { FirewallRules, InternetConfig, PoePower, SsidEditor, WRouterConfig } from './OtherConfig';
+import { FirewallRules, InternetConfig, PoePower, ApConfig } from './OtherConfig';
+import { RouterPage } from './RouterPage';
+import { WlcPage } from './WlcPage';
 import { Session } from '../../engine/cli/session';
 
 type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'info';
@@ -207,17 +209,41 @@ function ConfigTab({ dev }: { dev: Device }) {
         <HostConfig key={dev.id} dev={dev} />
       </div>
     );
-  if (dev.type === 'wrouter') return <WRouterConfig key={dev.id} dev={dev} />;
-  if (dev.type === 'ap')
-    return (
-      <div className="space-y-3 text-sm">
-        <Callout tone="info">An autonomous access point bridges each SSID to a VLAN on its wired uplink (GigabitEthernet0). It has no IP routing; clients get addresses from the DHCP server of their VLAN.</Callout>
-        <PoePower dev={dev} />
-        <SsidEditor key={dev.id} dev={dev} />
-      </div>
-    );
+  if (dev.type === 'wrouter') return <RouterPage key={dev.id} dev={dev} />;
+  if (dev.type === 'wlc') return <WlcPage key={dev.id} dev={dev} />;
+  if (dev.type === 'ap') return <ApConfig key={dev.id} dev={dev} />;
   if (dev.type === 'internet') return <InternetConfig key={dev.id} dev={dev} />;
   return <p className="text-sm text-muted">This device has no configurable settings.</p>;
+}
+
+function PageLogin({ dev, onOk }: { dev: Device; onOk: () => void }) {
+  const [f, setF] = useState({ user: '', pw: '' });
+  const [bad, setBad] = useState(false);
+  const want = dev.wlc ? dev.wlc.admin : { user: 'admin', pw: dev.wrouter?.adminPw ?? 'admin' };
+  const first = want.pw === (dev.wlc ? 'Cisco123' : 'admin');
+  return (
+    <form
+      className="mx-auto mt-8 w-72 space-y-3 rounded-md border border-line bg-panel p-4 text-sm text-fg"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (f.user === want.user && f.pw === want.pw) onOk();
+        else setBad(true);
+      }}
+    >
+      <h2 className="font-semibold">Sign in to {dev.name}</h2>
+      <Field label="User name">
+        <Input value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} autoFocus />
+      </Field>
+      <Field label="Password">
+        <Input type="password" value={f.pw} onChange={(e) => setF({ ...f, pw: e.target.value })} />
+      </Field>
+      {bad && <p className="text-xs text-bad">Wrong user name or password.</p>}
+      {first && <p className="text-xs text-muted">Factory login: {want.user} / {want.pw}</p>}
+      <Button type="submit" variant="primary" size="sm">
+        Sign in
+      </Button>
+    </form>
+  );
 }
 
 function Browser({ dev }: { dev: Device }) {
@@ -225,12 +251,19 @@ function Browser({ dev }: { dev: Device }) {
   const setSim = useSim((s) => s.setSim);
   const touch = useSim((s) => s.touch);
   const [url, setUrl] = useState('http://');
-  const [res, setRes] = useState<{ ok: boolean; body?: string; reason?: string } | null>(null);
+  const [res, setRes] = useState<{ ok: boolean; body?: string; reason?: string; router?: string } | null>(null);
+  const [login, setLogin] = useState<string | null>(null); // the device whose settings page is open
   const go = () => {
     const r = httpGet(topo, dev.id, url);
     setRes(r);
+    setLogin(null);
     setSim({ title: `Web page ${url} for ${dev.name}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The page is loaded.' : r.reason, test: { type: 'http', from: dev.id, to: url } });
     touch();
+  };
+  const page = res?.ok && res.router ? topo.devices[res.router] : undefined;
+  const check = () => {
+    const r = httpGet(topo, dev.id, url);
+    if (!r.ok) setRes(r);
   };
   return (
     <div className="flex h-full min-h-[300px] flex-col gap-2">
@@ -243,7 +276,17 @@ function Browser({ dev }: { dev: Device }) {
       </div>
       <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-line bg-white">
         {!res && <div className="p-4 text-sm text-gray-500">Enter a URL. Names are resolved with the PC's DNS server; the request is a simulated TCP connection to port 80/443.</div>}
-        {res && res.ok && <iframe title="page" sandbox="" srcDoc={res.body} className="h-full w-full" />}
+        {page && login !== page.id && <PageLogin key={page.id} dev={page} onOk={() => setLogin(page.id)} />}
+        {page && login === page.id && (
+          <div className="h-full overflow-auto bg-panel p-3 text-fg" data-testid="settings-page">
+            <h2 className="mb-2 font-semibold">
+              {page.name} <span className="text-xs font-normal text-muted">{page.model}</span>
+            </h2>
+            {/* the page itself comes over the network: a wrong setting can cut the PC off */}
+            {page.wlc ? <WlcPage key={page.id} dev={page} onSaved={check} /> : <RouterPage key={page.id} dev={page} onSaved={check} />}
+          </div>
+        )}
+        {res && res.ok && !page && <iframe title="page" sandbox="" srcDoc={res.body} className="h-full w-full" />}
         {res && !res.ok && (
           <div className="p-6 text-gray-800">
             <h2 className="mb-2 text-lg font-semibold">This site can't be reached</h2>

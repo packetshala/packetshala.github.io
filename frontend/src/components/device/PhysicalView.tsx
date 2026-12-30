@@ -1,5 +1,6 @@
 // Physical view: an original PacketShala drawing of the device front panel built from
 // the hardware catalogue. Port LEDs, plugged cables and power state are live.
+import { usableSsids, wifiState } from '../../engine/wifi';
 import { useMemo, useState } from 'react';
 import { Maximize2, Power } from 'lucide-react';
 import type { Device, Topology } from '../../engine/types';
@@ -35,7 +36,7 @@ function portInfo(topo: Topology, st: DerivedState, d: Device, spec: PortSpec): 
     const off = st.off.has(d.id);
     const clients = ends.map((l) => topo.devices[l.a.device === d.id ? l.b.device : l.a.device]?.name ?? '?');
     const isRadio = d.type === 'ap' || d.type === 'wrouter';
-    const ssids = (d.ssids ?? []).map((s) => `${s.ssid} (${s.security})`).join(', ');
+    const ssids = usableSsids(topo, d).map((s) => `${s.ssid} (${s.security})`).join(', ');
     const rows: [string, string][] = [
       ['Interface', spec.name],
       ['Radio', spec.speed],
@@ -45,7 +46,7 @@ function portInfo(topo: Topology, st: DerivedState, d: Device, spec: PortSpec): 
       rows.push(['SSIDs', ssids || 'none - set one in the Config tab']);
       rows.push(['Clients', clients.length ? clients.join(', ') : 'none']);
     } else {
-      rows.push(['Joined', link ? `${peer!.device} (SSID ${d.wifi?.ssid})` : d.wifi?.ssid ? `SSID ${d.wifi.ssid} - no AP accepts it (wrong SSID or password)` : 'no SSID configured']);
+      rows.push(['Joined', link ? `${peer!.device} (SSID ${d.wifi?.ssid})` : d.wifi?.ssid ? `SSID ${d.wifi.ssid} - ${wifiState(topo, d).why}` : 'no SSID configured']);
       if (i) rows.push(['IP address', i.ip ? `${i.ip} ${i.mask}` : 'unassigned']);
     }
     return { spec, led: !off && (link || (isRadio && ssids)) ? 'up' : 'off', status: rows[2][1], peer: undefined, rows };

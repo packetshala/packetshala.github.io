@@ -2,6 +2,7 @@
 // link/interface status, DTP trunk negotiation, EtherChannel bundling,
 // per-VLAN spanning tree, OSPF adjacencies + SPF, and routing tables.
 // Results are cached per topology revision.
+import { wirelessLinks } from './wifi';
 import { spanPorts } from './sniff';
 import { computeStp, portfastOn } from './stp';
 import { syncTimeRanges } from './timerange';
@@ -235,15 +236,21 @@ export function syncWRouter(d: Device) {
   lan.mask = w.lanMask;
   lan.nat = 'inside';
   lan.shutdown = false;
-  wan.ip = w.wanIp || undefined;
-  wan.mask = w.wanMask || undefined;
+  if (w.wanMode === 'dhcp') wan.dhcpClient = true;
+  else {
+    delete wan.dhcpClient;
+    delete wan.lease;
+    wan.ip = w.wanIp || undefined;
+    wan.mask = w.wanMask || undefined;
+  }
+  const gw = w.wanMode === 'dhcp' ? wan.lease?.gateway : w.wanGateway;
   wan.nat = 'outside';
   wan.shutdown = false;
   const ios = d.ios;
   ios.ipRouting = true;
-  ios.staticRoutes = w.wanGateway ? [{ prefix: '0.0.0.0', mask: '0.0.0.0', nextHop: w.wanGateway, ad: 1 }] : [];
+  ios.staticRoutes = gw ? [{ prefix: '0.0.0.0', mask: '0.0.0.0', nextHop: gw, ad: 1 }] : [];
   ios.dhcpPools = w.dhcpEnabled
-    ? [{ name: 'LAN', network: networkOf(w.lanIp, w.lanMask), mask: w.lanMask, defaultRouter: w.lanIp, dns: w.dns || w.lanIp }]
+    ? [{ name: 'LAN', network: networkOf(w.lanIp, w.lanMask), mask: w.lanMask, defaultRouter: w.lanIp, dns: w.dns || wan.lease?.dns || w.lanIp }]
     : [];
   // restrict leases to the configured start address .. start+max
   const startN = ipToInt(w.dhcpStart);
@@ -270,7 +277,8 @@ export function syncWRouter(d: Device) {
       ],
     },
   };
-  ios.nat = { statics: [], dynamics: [{ acl: 'WRT_NAT', iface: 'Internet', overload: true }], pools: {} };
+  const statics = (w.forwards ?? []).filter((f) => f.on).flatMap((f) => (f.proto === 'both' ? (['tcp', 'udp'] as const) : [f.proto]).map((proto) => ({ local: f.ip, global: '', proto, lport: f.port, gport: f.ext, iface: 'Internet' })));
+  ios.nat = { statics, dynamics: [{ acl: 'WRT_NAT', iface: 'Internet', overload: true }], pools: {} };
   for (const p of d.interfaces) if (p.switchport) p.accessVlan = 1;
 }
 function intToIpLocal(n: number) {
@@ -282,26 +290,6 @@ function intToIpSafe(n: number, min: number) {
 }
 
 // ---------------------------------------------------------------------------
-function wirelessLinks(topo: Topology): Link[] {
-  const out: Link[] = [];
-  const devs = Object.values(topo.devices).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const aps = devs.filter((d) => d.type === 'ap' || d.type === 'wrouter');
-  for (const c of devs) {
-    if (!c.wifi?.ssid) continue;
-    const nic = c.interfaces.find((i) => i.kind === 'wireless');
-    if (!nic || nic.shutdown) continue;
-    for (const ap of aps) {
-      const s = ap.ssids?.find((x) => x.ssid === c.wifi!.ssid);
-      if (!s) continue;
-      if (s.security !== 'open' && (s.password || '') !== (c.wifi.password || '')) continue;
-      const radio = ap.type === 'ap' ? 'Radio0' : 'Wireless';
-      out.push({ id: `wl-${c.id}-${ap.id}`, a: { device: c.id, iface: nic.name }, b: { device: ap.id, iface: radio }, cable: 'wireless', derived: true });
-      break;
-    }
-  }
-  return out;
-}
-
 export function ospfCost(i: Iface, proc?: OspfProcess): number {
   if (i.ospfCost) return i.ospfCost;
   if (i.kind === 'loopback') return 1;
@@ -607,8 +595,8 @@ export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
       if (i.kind !== 'vlan') continue;
-      if (d.type === 'wrouter' || d.type === 'ipphone') {
-        const line = d.type === 'wrouter' || !!st.up.get(key(d.id, 'Switch'))?.line;
+      if (d.type === 'wrouter' || d.type === 'ipphone' || d.type === 'wlc') {
+        const line = d.type === 'wrouter' || (d.type === 'wlc' && d.interfaces.some((x) => x.kind === 'eth' && st.up.get(key(d.id, x.name))?.line)) || !!st.up.get(key(d.id, 'Switch'))?.line;
         st.up.set(key(d.id, i.name), { admin: true, line, proto: line });
         continue;
       }

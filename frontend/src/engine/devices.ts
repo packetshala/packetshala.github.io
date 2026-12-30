@@ -1,3 +1,4 @@
+import { defaultWlc, wlcServices } from './wlc';
 import { withImages } from './images';
 import { sameSubnet } from './ip';
 import { defaultHw, hasHardware, hwModel, hardwarePorts, portsDriven, type HwState } from './hardware';
@@ -28,6 +29,7 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'firewall', label: 'Firewall', model: 'NL-FW (simplified zone firewall)', prefix: 'Firewall', ios: true, description: 'IOS-style CLI + zone/security-level rule table, stateful.' },
   { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
   { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
+  { type: 'wlc', label: 'Wireless LAN Controller', model: 'Cisco 3504 WLC', prefix: 'WLC', ios: false, description: 'Manages lightweight access points: networks, security, VLANs and channels in one place. Settings page in the web browser of a PC.' },
   { type: 'cloud', label: 'Cloud (WAN)', model: 'Carrier Ethernet Cloud', prefix: 'Cloud', ios: false, description: 'Transparent layer-2 WAN cloud (passes frames unchanged).' },
   { type: 'internet', label: 'Internet', model: 'Internet (ISP edge)', prefix: 'Internet', ios: false, description: 'Simulated Internet with public hosts (8.8.8.8, www.example.com).' },
 ];
@@ -129,7 +131,7 @@ export function setMacSeed(s: number) {
   macSeed = s;
 }
 
-function mkIface(topo: Topology, name: string, kind: IfaceKind, bw: number, extra: Partial<Iface> = {}): Iface {
+export function mkIface(topo: Topology, name: string, kind: IfaceKind, bw: number, extra: Partial<Iface> = {}): Iface {
   return { name, kind, bandwidth: bw, mac: genMac(topo), shutdown: false, ...extra };
 }
 
@@ -201,6 +203,10 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
       list.push(mkIface(topo, 'GigabitEthernet0', 'eth', 1000000));
       list.push(mkIface(topo, 'Radio0', 'wireless', 54000));
       break;
+    case 'wlc':
+      for (let i = 1; i <= 4; i++) list.push(mkIface(topo, `GigabitEthernet${i}`, 'eth', 1000000));
+      list.push(mkIface(topo, 'management', 'vlan', 1000000, { vlanId: 0 }));
+      break;
     case 'cloud':
       for (let i = 0; i < 6; i++) list.push(mkIface(topo, `Ethernet${i}`, 'eth', 1000000));
       break;
@@ -251,6 +257,10 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
   if (type === 'ap') {
     d.ssids = [{ ssid: 'PacketShala-WiFi', security: 'wpa2-psk', password: 'packetshala123', vlan: 1 }];
     d.apNativeVlan = 1;
+  }
+  if (type === 'wlc') {
+    d.wlc = defaultWlc();
+    d.services = wlcServices();
   }
   if (type === 'wrouter') {
     d.ios = defaultIos(type);
@@ -388,5 +398,6 @@ export function isL3Iface(d: Device, i: Iface): boolean {
   if (d.type === 'l3switch') return !i.switchport;
   if (d.type === 'wrouter') return i.name === 'Internet';
   if (d.type === 'internet') return true;
+  if (d.type === 'ap') return i.name === 'GigabitEthernet0';
   return false;
 }

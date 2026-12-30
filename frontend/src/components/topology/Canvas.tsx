@@ -1,3 +1,5 @@
+import { PX } from '../../engine/radio';
+import { wlcOf } from '../../engine/wlc';
 import { usePhone } from '../../lib/usePhone';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
@@ -303,6 +305,7 @@ const CABLE_STYLE: Record<CableType, { color: string; dash?: string; width: numb
   wireless: { color: '#3a9e4f', dash: '3 5', width: 1.5, label: 'Wireless association' },
 };
 export const CABLES = CABLE_STYLE;
+const TUNNEL_STYLE = { color: '#8b5cf6', dash: '1 6', width: 2, label: 'CAPWAP tunnel' };
 
 const DOT: Record<EndState, string> = { up: '#2fbf55', down: '#ef5350', blocked: '#e0a030', wait: '#e0a030', err: '#ef5350' };
 
@@ -363,7 +366,7 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
   const y1 = a.y + ny;
   const x2 = b.x + nx;
   const y2 = b.y + ny;
-  const st = CABLE_STYLE[data.link.cable];
+  const st = data.link.id.startsWith('cap-') ? TUNNEL_STYLE : CABLE_STYLE[data.link.cable];
   const portA = shortIfName(data.link.a.iface);
   const portB = shortIfName(data.link.b.iface);
   const dceA = data.link.dce === data.link.a.device ? ' DCE' : '';
@@ -733,10 +736,24 @@ export function buildFlow(
   }));
   // drawings lie behind everything; only their outline and text take the mouse
   nodes.unshift(...(topo.shapes || []).map((s): ShapeNode => ({ id: s.id, type: 'shape', position: { x: s.x, y: s.y }, width: s.w, height: s.h, zIndex: -2, connectable: false, style: { pointerEvents: 'none' }, data: { shape: s, locked: opts.exam } })));
+  // reach of access points with a limited range
+  nodes.unshift(
+    ...Object.values(topo.devices)
+      .filter((d) => d.ssids && d.radio?.range && !st.off.has(d.id))
+      .map((d): ShapeNode => {
+        const r = d.radio!.range! * PX;
+        return { id: `range-${d.id}`, type: 'shape', position: { x: d.x + 38 - r, y: d.y + 37 - r }, width: 2 * r, height: 2 * r, zIndex: -2, connectable: false, draggable: false, selectable: false, style: { pointerEvents: 'none' }, data: { shape: { id: `range-${d.id}`, kind: 'ellipse', x: 0, y: 0, w: 2 * r, h: 2 * r, color: '#3a9e4f', dash: true }, locked: true } };
+      }),
+  );
   for (const n of topo.notes || []) nodes.push({ id: n.id, type: 'note', position: { x: n.x, y: n.y }, zIndex: -1, data: { note: n } });
   const groups = new Map<string, Link[]>();
   const consoles = topo.links.filter((l) => isConsoleCable(l.cable) && topo.devices[l.a.device] && topo.devices[l.b.device]);
-  for (const l of [...st.links, ...consoles]) {
+  // CAPWAP tunnels between access points and their controller
+  const tunnels: Link[] = Object.values(topo.devices).flatMap((d) => {
+    const w = wlcOf(topo, d);
+    return w ? [{ id: `cap-${d.id}`, a: { device: d.id, iface: 'CAPWAP' }, b: { device: w.id, iface: 'CAPWAP' }, cable: 'wireless' as const, derived: true }] : [];
+  });
+  for (const l of [...st.links, ...consoles, ...tunnels]) {
     const k = [l.a.device, l.b.device].sort().join('~');
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(l);
@@ -853,6 +870,8 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         if (d) {
           d.x = Math.round(n.position.x);
           d.y = Math.round(n.position.y);
+          // another place: another signal, perhaps another access point
+          if (d.wifi || d.ssids) topo.rev++;
         }
         const note = topo.notes?.find((x) => x.id === n.id);
         if (note) {

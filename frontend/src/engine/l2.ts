@@ -7,6 +7,8 @@ import type { DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
 import { wildMatch } from './ip';
 import { logMessage } from './console';
+import { ssidOf } from './wifi';
+import { apsOf, wlcOf } from './wlc';
 import { netTime } from './time';
 import { timerOf } from './stp';
 import { portTimers, secondsLeft } from './stptime';
@@ -320,18 +322,29 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         if (port === 'Radio0') {
           const client = otherEnd(item.link, end.device, port);
           const cd = topo.devices[client.device];
-          const ssid = d.ssids?.find((s) => s.ssid === cd?.wifi?.ssid);
+          const ssid = ssidOf(topo, d, cd);
+          if (ssid?.tunnel) {
+            const w = wlcOf(topo, d)!;
+            path[path.length - 1].vlan = ssid.vlan;
+            capwap(d.id, w.id, ssid.vlan, path, item.link.id);
+            return;
+          }
           const vlan = ssid ? ssid.vlan : native;
           path[path.length - 1].vlan = vlan;
+          if (vlan === native && findIface(d, 'GigabitEthernet0')?.ip) endpoint(d.id, 'GigabitEthernet0', path);
           emit(d.id, 'GigabitEthernet0', vlan === native ? null : vlan, path);
           apToClients(d, vlan, path, item.link.id);
         } else {
           const vlan = tag === null ? native : tag;
           path[path.length - 1].vlan = vlan;
+          if (vlan === native && ifc.ip) endpoint(d.id, port, path);
           apToClients(d, vlan, path, null);
         }
         return;
       }
+      case 'wlc':
+        wlcBridge(d, tag ?? 0, path, 'lan');
+        return;
       case 'wrouter':
         if (port === 'Internet' && tag === null) endpoint(d.id, port, path);
         return;
@@ -361,12 +374,43 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     }
   };
 
-  const apToClients = (ap: Device, vlan: number, path: L2Hop[], excludeLink: string | null) => {
+  /** the controller: frames of the clients leave the tunnel here, in the VLAN of the WLAN (0 = untagged) */
+  const wlcBridge = (w: Device, vlan: number, path: L2Hop[], from: 'lan' | 'air' | 'self', fromLink?: string) => {
+    const bk = `${w.id}|w${vlan}`;
+    if (visitedBridge.has(bk)) return;
+    visitedBridge.add(bk);
+    path[path.length - 1].vlan = vlan;
+    if (from !== 'self') for (const i of w.interfaces) if (i.kind === 'vlan' && (i.vlanId ?? 0) === vlan) endpoint(w.id, i.name, path.slice());
+    if (from !== 'lan') {
+      const p = w.interfaces.find((i) => i.kind === 'eth' && portUp(st, w.id, i.name));
+      if (p) emit(w.id, p.name, vlan || null, path);
+    }
+    for (const ap of apsOf(topo, w)) if (wlcOf(topo, ap) && linksAt(st, ap.id, 'Radio0').some((l) => l.id !== fromLink && inTunnel(ap, l, vlan))) capwap(w.id, ap.id, vlan, path, fromLink);
+  };
+  const inTunnel = (ap: Device, l: Link, vlan: number) => {
+    const s = ssidOf(topo, ap, topo.devices[otherEnd(l, ap.id, 'Radio0').device]);
+    return !!s?.tunnel && s.vlan === vlan;
+  };
+  /** a frame in the CAPWAP tunnel between an access point and its controller */
+  const capwap = (a: string, b: string, vlan: number, path: L2Hop[], fromLink?: string) => {
+    const x = topo.devices[a].wlc ? b : a;
+    const id = `cap-${x}`;
+    const p = path.slice();
+    p[p.length - 1] = { ...p[p.length - 1], outPort: 'CAPWAP', linkId: id, tag: null };
+    sent.push({ linkId: id, from: a, port: 'CAPWAP', to: b, toPort: 'CAPWAP', tag: null, vlan, wave: p.length });
+    p.push({ device: b, inPort: 'CAPWAP', vlan });
+    const to = topo.devices[b];
+    if (to.wlc) wlcBridge(to, vlan, p, 'air', fromLink);
+    else apToClients(to, vlan, p, fromLink ?? null, true);
+  };
+
+  const apToClients = (ap: Device, vlan: number, path: L2Hop[], excludeLink: string | null, tunnel = false) => {
     for (const link of linksAt(st, ap.id, 'Radio0')) {
       if (link.id === excludeLink) continue;
       const c = otherEnd(link, ap.id, 'Radio0');
       const cd = topo.devices[c.device];
-      const ssid = ap.ssids?.find((s) => s.ssid === cd?.wifi?.ssid);
+      const ssid = ssidOf(topo, ap, cd);
+      if (!!ssid?.tunnel !== tunnel) continue;
       if ((ssid?.vlan ?? ap.apNativeVlan ?? 1) !== vlan) continue;
       emit(ap.id, 'Radio0', null, path, link);
     }
@@ -378,6 +422,8 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     const voice = st.voice.get(devId) ?? null;
     emit(devId, 'Switch', voice, startPath);
     if (voice === null) emit(devId, 'PC', null, startPath);
+  } else if (startDev.type === 'wlc' && start.kind === 'vlan') {
+    wlcBridge(startDev, start.vlanId ?? 0, startPath, 'self');
   } else if (start.kind === 'vlan') {
     bridge(devId, start.vlanId!, null, null, [{ device: devId, vlan: start.vlanId }]);
   } else if (start.kind === 'subif') {

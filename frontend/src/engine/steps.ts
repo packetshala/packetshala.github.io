@@ -124,6 +124,8 @@ export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o:
     if (i === 0) Object.assign(s, o.first ?? { text: `Frame sent out ${shortIfName(h.outPort || '')} to ${next.name}${h.tag ? `, tagged VLAN ${h.tag}` : ''}` });
     else if (d.type === 'hub') s.text = `Hub repeats the frame out of ALL other ports${copies.length ? ` (${copies.map((c) => c.device.name).join(', ')} can see it too)` : ''}: ${h.inPort} -> ${h.outPort}`;
     else if (d.type === 'ipphone') s.text = `IP phone passes the frame of the ${h.inPort === 'PC' ? 'PC to the switch' : 'switch to the PC'} (untagged): ${h.inPort} -> ${h.outPort}`;
+    else if (h.outPort === 'CAPWAP') s.text = d.wlc ? `Controller sends the frame through the CAPWAP tunnel (UDP 5247) to ${next.name}` : `Access point packs the frame into the CAPWAP tunnel (UDP 5247) to the controller ${next.name}`;
+    else if (h.inPort === 'CAPWAP') s.text = d.wlc ? `Controller takes the frame out of the tunnel and sends it to the network ${h.tag ? `with the tag of VLAN ${h.tag}` : 'untagged'}: ${inOut}` : `Access point takes the frame out of the tunnel and sends it by radio to ${next.name}`;
     else if (d.type === 'cloud') s.text = `WAN cloud passes the frame on: ${inOut}`;
     else s.text = `${d.type === 'ap' ? 'Access point bridges the frame' : 'Switch forwards the frame'} in VLAN ${h.vlan ?? '-'}: ${inOut}${tagNote(path[i - 1].tag, h.tag)}${o.why && d.type !== 'ap' ? ` - ${o.why}` : ''}`;
     if (copies.length) {
@@ -203,6 +205,7 @@ export function showFlood(ctx: SimCtx, d: Device, fl: FloodResult, head: Partial
       if (x.type === 'hub') return `Hub repeats the ${o.word} out of ALL other ports: ${ports}`;
       if (x.type === 'ipphone') return `IP phone passes the ${o.word} on: ${ports}`;
       if (x.type === 'cloud') return `WAN cloud passes the ${o.word} on: ${ports}`;
+      if (x.type === 'wlc') return `Controller passes the ${o.word} on inside the VLAN of this WLAN: ${ports}`;
       if (x.type === 'ap') return `Access point sends the ${o.word} on: ${ports}`;
       const inc: SentFrame | undefined = fl.sent.find((f) => f.wave === w - 1 && f.to === id);
       const vlan = mine[0].vlan !== undefined ? ` of VLAN ${mine[0].vlan}` : '';

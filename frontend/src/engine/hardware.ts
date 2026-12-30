@@ -543,6 +543,8 @@ HW_MODELS.push(
   host({ id: 'AIR-AP2802I', type: 'ap', name: 'Cisco Aironet 2802i', series: 'Aironet 2800', year: 2016, era: 'Previous generation', body: 'ap', vendor: 'Cisco', summary: '802.11ac Wave 2 AP common in campus networks.', ports: [{ ...nic('Gi0 (PoE)', '100/1000/2500 Mbps', 'GigabitEthernet0'), bw: GE }, deadNic('Gi1 (aux)'), wifi('Radio0', '802.11ac Wave 2, 4x4', 'Radios (internal antennas)')], mgmt: ['Console (RJ-45)'], power: 'poe', specs: [['Wi-Fi', '802.11ac Wave 2, 4x4'], ['Uplink', 'mGig PoE + aux GbE'], ['Mount', 'Ceiling']] }),
   host({ id: 'C9120AXI', type: 'ap', name: 'Cisco Catalyst 9120AXI', series: 'Catalyst 9100', year: 2019, era: 'Current', body: 'ap', vendor: 'Cisco', summary: 'Wi-Fi 6 (802.11ax) campus AP.', ports: [{ ...nic('mGig (PoE)', '100 Mbps - 2.5 Gbps', 'GigabitEthernet0'), bw: GE }, wifi('Radio0', 'Wi-Fi 6 (802.11ax), 4x4', 'Radios (internal antennas)')], mgmt: ['Console (RJ-45)'], power: 'poe', specs: [['Wi-Fi', 'Wi-Fi 6, 4x4'], ['Uplink', '2.5 Gbps mGig, PoE+'], ['Mount', 'Ceiling']] }),
   host({ id: 'MR36', type: 'ap', name: 'Cisco Meraki MR36', series: 'Meraki MR', year: 2020, era: 'Current', body: 'ap', vendor: 'Cisco Meraki', summary: 'Cloud-managed Wi-Fi 6 AP (in real life managed from the Meraki dashboard).', ports: [{ ...nic('Gi0 (PoE)', '10/100/1000 Mbps', 'GigabitEthernet0'), bw: GE }, wifi('Radio0', 'Wi-Fi 6 (802.11ax), 2x2', 'Radios (internal antennas)')], power: 'poe', specs: [['Wi-Fi', 'Wi-Fi 6, 2x2'], ['Management', 'Meraki cloud dashboard'], ['Mount', 'Ceiling']] }),
+  // wireless LAN controllers
+  host({ id: 'WLC-3504', type: 'wlc', name: 'Cisco 3504 WLC', series: 'Wireless controller', year: 2017, era: 'Previous generation', body: 'home-router', vendor: 'Cisco', summary: 'Controller for up to 150 access points. Here: 4 ports, settings in the web browser.', ports: range(4, 1).map((i) => ({ ...nic(`Port ${i}`, '10/100/1000 Mbps', `GigabitEthernet${i}`), bw: GE })), mgmt: ['Console (RJ-45)'], power: 'dc', specs: [['Access points', 'up to 150'], ['Ports', '4 x GbE'], ['Management', 'Web page of the controller']] }),
   // wireless routers
   host({ id: 'WRT54G', type: 'wrouter', name: 'Linksys WRT54G', series: 'Home / SOHO router', year: 2002, era: 'Legacy', body: 'home-router', antennas: 2, vendor: 'Linksys', summary: 'The classic 802.11g home router: 1 Internet + 4 LAN ports (10/100).', ports: [{ ...nic('Internet', '10/100 Mbps', 'Internet') }, ...range(4, 1).map((i) => ({ ...nic(`LAN ${i}`, '10/100 Mbps', `Ethernet${i}`) })), wifi('Wireless', '802.11g (54 Mbps)', 'Wi-Fi radio')], aux: [{ type: 'reset', label: 'Reset' }], power: 'dc', specs: [['Wi-Fi', '802.11b/g'], ['Ports', '1 WAN + 4 LAN, 10/100']] }),
   host({ id: 'WRT300N', type: 'wrouter', name: 'Linksys WRT300N', series: 'Home / SOHO router', year: 2006, era: 'Legacy', body: 'home-router', antennas: 3, vendor: 'Linksys', summary: 'Draft-802.11n home router: 1 Internet + 4 LAN ports.', ports: [{ ...nic('Internet', '10/100 Mbps', 'Internet') }, ...range(4, 1).map((i) => ({ ...nic(`LAN ${i}`, '10/100 Mbps', `Ethernet${i}`) })), wifi('Wireless', '802.11n draft', 'Wi-Fi radio')], aux: [{ type: 'reset', label: 'Reset' }], power: 'dc', specs: [['Wi-Fi', '802.11n (draft)'], ['Ports', '1 WAN + 4 LAN']] }),
@@ -658,6 +660,7 @@ export const DEFAULT_MODEL: Record<HwType, string> = {
   printer: 'LJProM404dn',
   ipcam: 'HikDS2CD2143',
   ap: 'AIR-AP2802I',
+  wlc: 'WLC-3504',
   wrouter: 'WRT300N',
   cloud: 'CarrierCloud',
   internet: 'InternetEdge',
@@ -674,6 +677,7 @@ export const TYPE_LABEL: Record<HwType, string> = {
   firewall: 'Firewalls',
   wrouter: 'Wireless routers',
   ap: 'Access points',
+  wlc: 'WLAN controllers',
   pc: 'PCs',
   laptop: 'Laptops',
   server: 'Servers',

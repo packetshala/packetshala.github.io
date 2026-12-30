@@ -10,7 +10,7 @@ import type { OwnPacket } from '../engine/own';
 import { netTime } from '../engine/time';
 import { readPref, savePref } from './prefs';
 import type { OwnLab } from '../engine/ownlab';
-import { createDevice, emptyTopology, findIface, isIosDevice, newId } from '../engine/devices';
+import { createDevice, emptyTopology, findIface, isIosDevice, newId, mkIface } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
 import { announce, watch } from '../engine/events';
 import { powerCycleAll, tick } from '../engine/live';
@@ -493,7 +493,7 @@ export const useSim = create<SimState>((set, get) => ({
     copy.x = fresh.x;
     copy.y = fresh.y;
     copy.interfaces.forEach((i: { mac: string; ip?: string }, k: number) => {
-      i.mac = fresh.interfaces[k]?.mac ?? i.mac;
+      i.mac = (fresh.interfaces[k] ?? mkIface(t, 'x', 'eth', 1)).mac;
       if (src.type !== 'switch') i.ip = undefined;
     });
     copy.runtime = fresh.runtime;
@@ -577,7 +577,7 @@ export const useSim = create<SimState>((set, get) => ({
       copy.x = Math.round(fresh.x);
       copy.y = Math.round(fresh.y);
       copy.interfaces.forEach((i, k) => {
-        i.mac = fresh.interfaces[k]?.mac ?? i.mac;
+        i.mac = (fresh.interfaces[k] ?? mkIface(t, 'x', 'eth', 1)).mac;
         if (src.type !== 'switch') i.ip = undefined; // avoid duplicate IP addresses
       });
       copy.runtime = fresh.runtime;

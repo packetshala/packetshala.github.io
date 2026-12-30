@@ -10,6 +10,7 @@ import { newMsg, pduOf, sameWay, showFlood, showPath, step, type SimCtx } from '
 import { debugging, debugLine, logMessage } from './console';
 import { record } from './talk';
 import { netTime } from './time';
+import { option43 } from './wlc';
 
 export interface DhcpResult {
   ok: boolean;
@@ -27,6 +28,7 @@ interface Offer {
   dnsMore?: string[];
   domain?: string;
   tftp?: string;
+  opt43?: string[];
   wins?: string[];
   node?: string;
   secs?: number; // lease time (undefined = without an end)
@@ -64,6 +66,7 @@ function allocate(topo: Topology, server: Device, mac: string, candidates: strin
   return undefined;
 }
 
+const broadcastNum = (i: Iface) => ipToInt(broadcastOf(i.ip!, i.mask!));
 function ciscoCandidates(server: Device, network: string, mask: string): string[] {
   const out: string[] = [];
   const ex = server.ios!.dhcpExcluded;
@@ -86,6 +89,7 @@ function offerFrom(topo: Topology, server: Device, giaddrOrIface: string, mac: s
       dnsMore: p.dnsMore,
       domain: p.domain,
       tftp: p.tftp,
+      opt43: p.options?.map((o) => /^(?:option )?43 (?:hex|ip) (.+)$/i.exec(o)?.[1]).filter((x): x is string => !!x).flatMap(option43),
       wins: p.netbios,
       node: p.nodeType,
       secs: p.leaseForever ? undefined : p.leaseTime ? p.leaseTime[0] * 86400 + p.leaseTime[1] * 3600 + p.leaseTime[2] * 60 : (p.lease ?? 1) * 86400,
@@ -105,6 +109,13 @@ function offerFrom(topo: Topology, server: Device, giaddrOrIface: string, mac: s
     const ip = allocate(topo, server, mac, ciscoCandidates(server, pool.network!, pool.mask!).filter((x) => !fixed.has(x)), pool.name);
     if (!ip) return { error: `${server.name}: DHCP pool ${pool.name} has no free addresses (check excluded-address ranges)` };
     return { server, ip, mask: pool.mask!, ...more(pool), poolName: pool.name, via, path };
+  }
+  // the provider gives one address of the line to its customer
+  if (server.type === 'internet') {
+    const i = server.interfaces.find((x) => x.ip === giaddrOrIface);
+    if (!i?.mask) return { error: `${server.name} has no address on this line` };
+    const ip = allocate(topo, server, mac, Array.from({ length: Math.min(256, broadcastNum(i) - ipToInt(networkOf(i.ip!, i.mask)) - 1) }, (_, k) => intToIp(ipToInt(networkOf(i.ip!, i.mask!)) + k + 1)).filter((x) => x !== i.ip), i.name);
+    return ip ? { server, ip, mask: i.mask, gateway: i.ip, dns: server.publicHosts?.find((h) => h.services.includes('dns'))?.ip, secs: 86400, poolName: i.name, via, path } : { error: `${server.name}: no free address on this line` };
   }
   // server-style DHCP service
   if (server.services?.dhcp.enabled) {
@@ -136,7 +147,7 @@ function snoopingBlocks(topo: Topology, path: L2Hop[]): { reason: string; at: De
 }
 
 const serves = (p: DhcpPool, ip: string) => (p.network ? inPrefix(ip, p.network, p.mask!) : !!p.host && inPrefix(ip, networkOf(p.host.ip, p.host.mask), p.host.mask));
-const isServer = (ed: Device, ei: Iface) => !!((ed.services?.dhcp.enabled && ei.ip) || (ed.ios && !ed.ios.noDhcpService && ei.ip && ed.ios.dhcpPools.some((p) => serves(p, ei.ip!))));
+const isServer = (ed: Device, ei: Iface) => !!((ed.type === 'internet' && ei.ip) || (ed.services?.dhcp.enabled && ei.ip) || (ed.ios && !ed.ios.noDhcpService && ei.ip && ed.ios.dhcpPools.some((p) => serves(p, ei.ip!))));
 const isRelay = (ed: Device, ei: Iface) => !!(ed.ios && !ed.ios.noDhcpService && !ed.ios.noForwardUdp?.includes(67) && ei.helpers && ei.helpers.length && ei.ip);
 /** the network card a host uses for DHCP */
 const clientNic = (topo: Topology, d: Device): Iface | undefined => (d.type === 'ipphone' ? d.interfaces.find((i) => i.kind === 'vlan') : d.interfaces.find((i) => i.kind === 'eth' && isUp(getState(topo), d.id, i.name)) || d.interfaces.find((i) => isUp(getState(topo), d.id, i.name)) || d.interfaces[0]);
@@ -155,6 +166,12 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
       nic.ip = undefined;
       nic.mask = undefined;
       delete nic.lease;
+      topo.rev++;
+      say(d, `DHCP failed: ${why}`, 'drop');
+      return { ok: false, message: `DHCP request failed: ${why}`, steps };
+    }
+    if (d.type === 'ap') {
+      nic.ip = nic.mask = d.apGateway = undefined;
       topo.rev++;
       say(d, `DHCP failed: ${why}`, 'drop');
       return { ok: false, message: `DHCP request failed: ${why}`, steps };
@@ -294,6 +311,10 @@ export function dhcpRenew(topo: Topology, devId: string, ifName?: string): DhcpR
     d.host.lease = { server: from, from: now, end, domain: offer.domain, wins: offer.wins, node: offer.node };
     if (d.type === 'ipphone') d.host.tftp = offer.tftp;
     d.host.apipa = false;
+  } else if (d.lwap) {
+    d.apGateway = offer.gateway;
+    Object.assign(d.lwap, { opt43: offer.opt43, dns: offer.dns, domain: offer.domain });
+    nic.lease = { server: from, gateway: offer.gateway, dns: offer.dns, domain: offer.domain, end, secs: offer.secs };
   } else if (d.ios) {
     nic.lease = { server: from, gateway: offer.gateway, dns: offer.dns, domain: offer.domain, end, secs: offer.secs };
   }
@@ -382,9 +403,9 @@ export function dhcpTick(topo: Topology): boolean {
   let work = 2;
   let hit = false;
   const devs = Object.values(topo.devices);
-  const anyone = devs.some((d) => d.services?.dhcp.enabled || !!d.ios?.dhcpPools.length);
+  const anyone = devs.some((d) => d.type === 'internet' || d.services?.dhcp.enabled || !!d.ios?.dhcpPools.length);
   for (const d of devs) {
-    const nics = d.ios ? d.interfaces.filter((i) => i.dhcpClient && !i.shutdown) : d.host?.dhcp && d.type !== 'ipphone' ? [clientNic(topo, d)] : [];
+    const nics = d.lwap?.dhcp ? [d.interfaces[0]] : d.ios ? d.interfaces.filter((i) => i.dhcpClient && !i.shutdown) : d.host?.dhcp && d.type !== 'ipphone' ? [clientNic(topo, d)] : [];
     for (const nic of nics) {
       if (!nic) continue;
       const k = `${d.id}|${nic.name}`;
@@ -394,7 +415,7 @@ export function dhcpTick(topo: Topology): boolean {
       else if (t.link !== link) Object.assign(t, { link, at: now + 1000, n: 0, again: !!nic.ip });
       if (!link) continue;
       const has = !!nic.ip && !d.host?.apipa;
-      const lease = d.ios ? nic.lease : d.host?.lease;
+      const lease = d.ios || d.lwap ? nic.lease : d.host?.lease;
       if (has && !t.again) {
         if (lease?.end === undefined) continue;
         t.renew ??= lease.end - ((d.host?.lease ? lease.end - d.host.lease.from : (nic.lease?.secs ?? 86400) * 1000) / 2);

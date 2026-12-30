@@ -77,7 +77,7 @@ export function dnsView(d: Device, name: string, type: string, q: { ok: boolean;
 }
 
 /** devices that can start a test */
-export const canTest = (d: Device) => isHostType(d.type) || isIosDevice(d) || d.type === 'wrouter';
+export const canTest = (d: Device) => isHostType(d.type) || isIosDevice(d) || d.type === 'wrouter' || d.type === 'wlc' || (d.type === 'ap' && !!d.interfaces[0].ip);
 
 /** the address to use when a device is chosen as the destination: one in the network of the sender if there is one */
 export function addressOf(topo: Topology, d: Device, from?: Device): string | undefined {

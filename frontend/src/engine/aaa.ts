@@ -60,7 +60,7 @@ export interface ServerAnswer {
 
 /** one authentication request to one server */
 export function askServer(topo: Topology, d: Device, s: AaaServer, user: string, pw: string): ServerAnswer {
-  const a = d.ios!.aaa!;
+  const a: Partial<AaaConfig> = d.ios?.aaa ?? {}; // an access point has no AAA settings of its own
   const radius = s.kind === 'radius';
   const proto = radius ? 'RADIUS' : 'TACACS+';
   const ctr = ((d.runtime.aaa = d.runtime.aaa || {})[s.name] ??= { req: 0, ok: 0, no: 0, to: 0 });

@@ -129,7 +129,7 @@ const ribOf = (st: DerivedState, d: Device, vrf: string | undefined) => (vrf ? s
 
 function routeLookup(ctx: SimCtx, d: Device, dst: string, vrf?: string): Egress | { error: string; icmp?: boolean } {
   const st = ctx.st;
-  if (isHostType(d.type) || d.type === 'switch' || (d.type === 'l3switch' && !deviceRoutes(d))) {
+  if (isHostType(d.type) || d.type === 'ap' || d.type === 'wlc' || d.type === 'switch' || (d.type === 'l3switch' && !deviceRoutes(d))) {
     // host behaviour: own subnet or default gateway
     const ifs = l3Ifaces(d, st);
     if (!ifs.length) {
@@ -138,7 +138,7 @@ function routeLookup(ctx: SimCtx, d: Device, dst: string, vrf?: string): Egress 
       return { error: `${d.name}: interface ${shortIfName(any.name)} is down (check cable / VLAN / shutdown)` };
     }
     for (const i of ifs) if (sameSubnet(dst, i.ip!, i.mask!)) return { iface: i, nextHop: dst };
-    const gw = d.host ? d.host.gateway : d.ios?.defaultGateway;
+    const gw = d.host ? d.host.gateway : (d.ios?.defaultGateway ?? d.apGateway);
     if (!gw) return { error: `${d.name} has no default gateway configured, so it cannot reach ${dst} (a different subnet)` };
     const gi = ifs.find((i) => sameSubnet(gw, i.ip!, i.mask!));
     if (!gi) return { error: `${d.name}: default gateway ${gw} is not inside its own subnet (${ifs[0].ip}/${ifs[0].mask}) - check IP/mask/gateway` };
@@ -212,7 +212,7 @@ function natInsideToOutside(ctx: SimCtx, d: Device, pkt: Packet, egress: Iface):
     if (!r.permit || r.missing) continue;
     // existing translation for this flow
     const lp = `${pkt.src}:${pkt.sport ?? 0}`;
-    const existing = rt.nat.find((e) => !e.static && e.insideLocal === lp && e.proto === pkt.proto && e.outsideGlobal.startsWith(pkt.dst + ':'));
+    const existing = [...rt.nat, ...(d.wrouter?.dmz ? (ctx.pf ?? []) : [])].find((e) => !e.static && e.insideLocal === lp && e.proto === pkt.proto && e.outsideGlobal.startsWith(pkt.dst + ':'));
     if (existing) {
       if (ctx.commit) {
         existing.t = netTime(ctx.topo);
@@ -362,6 +362,15 @@ function natOutsideToInside(ctx: SimCtx, d: Device, pkt: Packet): Packet | null 
     }
     const [lip, lport] = e.insideLocal.split(':');
     return { ...pkt, dst: lip, dport: Number(lport) };
+  }
+  // home router: the DMZ host gets everything that has no other rule
+  const dmz = d.wrouter?.dmz;
+  if (dmz && !pkt.reply && pkt.dst === findIface(d, 'Internet')?.ip) {
+    const out = `${pkt.src}:${pkt.sport ?? 0}`;
+    const entry: NatEntry = { proto: pkt.proto, insideLocal: `${dmz}:${pkt.dport ?? 0}`, insideGlobal: `${pkt.dst}:${pkt.dport ?? 0}`, outsideLocal: out, outsideGlobal: out };
+    if (ctx.commit) d.runtime.nat.push({ ...entry, t: netTime(ctx.topo), made: netTime(ctx.topo) });
+    else (ctx.pf ??= []).push(entry);
+    return { ...pkt, dst: dmz };
   }
   return null;
 }
@@ -767,6 +776,8 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       }
     }
 
+    const site = d.wrouter?.blocked && inIf?.name === 'LAN' && pkt.http?.host ? d.wrouter.blocked.find((b) => pkt.http!.host!.toLowerCase().includes(b.toLowerCase())) : undefined;
+    if (site) return fail(`${d.name} blocks the website ${pkt.http!.host} (rule "${site}")`);
     const qo = isRouter && d.ios ? runPolicy(ctx, d, egress, 'out', pkt, inIf) : undefined;
     if (qo?.drop) return fail(qo.drop);
     if (qo) {
@@ -1072,14 +1083,14 @@ export interface AppResult {
   say?: (lines: Line[]) => void; // more messages in this connection
 }
 
-export function appRequest(topo: Topology, srcId: string, dst: string, proto: 'tcp' | 'udp', dport: number, app: string, opts: { source?: string; commit?: boolean } = {}): AppResult {
+export function appRequest(topo: Topology, srcId: string, dst: string, proto: 'tcp' | 'udp', dport: number, app: string, opts: { source?: string; commit?: boolean; http?: Packet['http'] } = {}): AppResult {
   const ctx = newCtx(topo, opts.commit ?? true);
   const src = topo.devices[srcId];
   let srcIp = '';
   if (opts.source) srcIp = (isIp(opts.source) ? opts.source : findIface(src, opts.source)?.ip) || '';
   const sport = 49152 + Math.floor(Math.random() * 1000);
   const tcp = proto === 'tcp';
-  const fwd = sendPacket(ctx, srcId, { src: srcIp, dst, proto, sport, dport, ttl: 128, app, flags: tcp ? 'SYN' : undefined });
+  const fwd = sendPacket(ctx, srcId, { src: srcIp, dst, proto, sport, dport, ttl: 128, app, http: opts.http, flags: tcp ? 'SYN' : undefined });
   if (!fwd.ok) return { ok: false, reason: fwd.reason, steps: ctx.steps, ask: fwd.msg };
   const target = fwd.device!;
   const listening = serviceListening(target, proto, fwd.pkt.dport ?? dport, fwd.pkt.dst); // port forwarding may have changed the port
@@ -1111,6 +1122,8 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
   }
   if (port === 162 && proto === 'udp' && isHostType(d.type)) return { ok: true }; // SNMP traps: every PC can show them
   if (proto === 'udp' && isHostType(d.type) && d.host && port === (d.host.flowPort ?? FLOW_PORT)) return { ok: true }; // NetFlow collector
+  if (d.wlc && proto === 'udp' && (port === 5246 || port === 5247)) return ip === d.interfaces.find((i) => i.name === 'management')?.ip ? { ok: true } : no(`${d.name}: only the management address answers access points`);
+  if (d.wrouter && proto === 'tcp' && (port === 80 || port === 443)) return ip === d.wrouter.lanIp || d.wrouter.remote ? { ok: true } : no(`${d.name}: the settings page is only for the LAN (Remote Management is off)`);
   if (d.services) {
     const s = d.services;
     const map: Record<number, boolean> = { 53: s.dns.enabled, 80: s.http.enabled, 443: s.http.enabled && s.http.https, 21: s.ftp.enabled, 69: s.tftp.enabled, 123: s.ntp.enabled, 514: s.syslog.enabled, 67: s.dhcp.enabled, 22: !!s.ssh?.enabled, 49: !!s.aaa?.enabled, 1645: !!s.aaa?.enabled, 1812: !!s.aaa?.enabled, 25: !!s.mail?.enabled, 110: !!s.mail?.enabled };

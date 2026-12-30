@@ -1,4 +1,14 @@
-**What is new in 2.9.0: full lines, QoS, and tools that watch the network**
+**What is new in 2.10.0: Wi-Fi like in an office**
+
+- **Wireless LAN Controller (WLC):** a new device. Access points in the mode *Lightweight* look for it by themselves: broadcast, DHCP option 43, the DNS name CISCO-CAPWAP-CONTROLLER, or an address that you type. When one does not join, it tells you why.
+- **The web page of the controller** opens in the browser of a PC: WLANs, interfaces and VLANs, access points, FlexConnect, RADIUS servers, MAC filtering, an own DHCP server. Channels 1, 6 and 11 are given automatically. Packet flow shows the CAPWAP tunnel.
+- **Security:** WEP, WPA and WPA2, with a password or as *Enterprise*. Then every user has an own login and the RADIUS server decides, over the real simulated network.
+- **Radio:** channels (neighbours on the same channel make each other slow), a limited range as a circle on the canvas, signal in dBm, hidden networks, and a MAC filter.
+- **Wi-Fi card** for PCs, servers and printers. The list of networks shows signal, channel and security. `netsh wlan show networks` is new too.
+- **Home router:** its settings page opens in the browser of a PC (login admin / admin): Internet address with DHCP, port forwarding, DMZ, blocked websites, remote management, factory defaults. The Internet cloud now gives its customers an address.
+- **Honest limits:** signal and speed come from the distance on the canvas. Walls, roaming times and WPA3 are not simulated, and the controller has a web page but no command line.
+
+**Also in 2.9.0: full lines, QoS, and tools that watch the network**
 
 - **Traffic that really runs:** every PC and server has a new tab **Tools**. The *Traffic generator* sends voice, video, downloads or a flood all the time. The canvas shows how full every cable is, and a ping on a full line is late or gets lost.
 - **QoS with effect:** class maps and policy maps with marking, `police`, `shape`, `priority` (LLQ), `bandwidth` (CBWFQ), `fair-queue` and `random-detect`, also one policy inside another. Start a voice call and a flood on a slow line: words are missing. Give the voice its priority queue, and it is good again. `show policy-map interface` counts every class.

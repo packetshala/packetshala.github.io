@@ -14,6 +14,7 @@ import { newCtx, sendPacket, serviceListening } from './sim';
 import { CLASS_DEFAULT, policyOf, qosCount, qosKey, servicePolicy, type PolicerHit } from './qos';
 import type { SimCtx } from './steps';
 import { voiceIf } from './telephony';
+import { channelOf, isAp, radioOf, wifiSpeed } from './wifi';
 import { flowEgress, flowIngress } from './netflow';
 
 /** one output port on the way of a flow */
@@ -93,6 +94,11 @@ export function capacity(topo: Topology, st: DerivedState, dev: string, iface: s
     const dce = !l?.dce ? undefined : l.dce === dev ? i : other;
     return ((dce?.clockRate ?? i.clockRate ?? other?.clockRate) || DEFAULT_CLOCK_RATE) / 1000;
   }
+  if (d.wifi && i.kind === 'wireless') {
+    const l = linksAt(st, dev, iface)[0];
+    if (l) return wifiSpeed(topo, d, topo.devices[l.b.device]) * 1000;
+  }
+  if (isAp(d) && iface === radioOf(d)) return (channelOf(d) >= 36 ? 300 : 130) * 1000;
   const p = st.phy.get(key(dev, iface));
   if (p) return p.speed * 1000;
   return i.bandwidth || 100_000;

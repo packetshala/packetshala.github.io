@@ -17,6 +17,8 @@ import { aclLogTick } from './dbg';
 import { dhcpTick } from './dhcp';
 import { ntpSync } from './services';
 import { slaTick } from './ipsla';
+import { wifiLogin } from './wifi';
+import { wlcTick } from './wlc';
 import { trafficTick } from './load';
 import { nextMoment, stepsOf } from './background';
 import { sniff, sniffers } from './sniff';
@@ -47,6 +49,8 @@ function second(topo: Topology, dt: number): boolean {
   if (restarts(topo, from, to)) topo.rev++;
   if (recover(topo, to)) topo.rev++;
   if (slaTick(topo, st)) topo.rev++;
+  wlcTick(topo);
+  wifiLogin(topo);
   trafficTick(topo, dt);
   sniffTick(topo, from, to);
   flowTick(topo);

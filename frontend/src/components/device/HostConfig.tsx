@@ -1,3 +1,4 @@
+import { SECURITY, addWifiCard, channelOf, dbm, isEnt, metres, removeWifiCard, scan, wifiLogin, wifiSpeed, wifiState } from '../../engine/wifi';
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useSim, useApp } from '../../lib/store';
@@ -123,7 +124,19 @@ export function HostConfig({ dev }: { dev: Device }) {
         </Select>
         <p className="text-xs text-muted">Only the commands of the Command Prompt change; the network settings stay the same. Type help there to see the list.</p>
       </section>}
-      {dev.type === 'laptop' && <WifiForm dev={dev} onApply={bump} />}
+      {(dev.type === 'laptop' || (dev.wifi && !isMobile(dev.type))) && <WifiForm dev={dev} onApply={bump} />}
+      {['pc', 'server', 'printer'].includes(dev.type) && (
+        <Button
+          size="sm"
+          onClick={() => {
+            const why = dev.wifi ? removeWifiCard(topo, dev) : addWifiCard(topo, dev);
+            if (why) toast(why, 'error');
+            bump();
+          }}
+        >
+          {dev.wifi ? 'Remove Wi-Fi card' : 'Install Wi-Fi card'}
+        </Button>
+      )}
     </div>
   );
 }
@@ -170,35 +183,56 @@ function NicForm({ dev, nic, disabled, onApply }: { dev: Device; nic: Iface; dis
 
 function WifiForm({ dev, onApply }: { dev: Device; onApply: () => void }) {
   const [ssid, setSsid] = useState(dev.wifi?.ssid || '');
+  const [user, setUser] = useState(dev.wifi?.user || '');
   const [pw, setPw] = useState(dev.wifi?.password || '');
   const topo = useSim((s) => s.topo);
-  const aps = Object.values(topo.devices).flatMap((d) => (d.ssids || []).map((s) => ({ dev: d.name, ...s })));
+  const heard = scan(topo, dev);
+  const shown = heard.filter((h, i) => !h.s.hidden && heard.findIndex((x) => x.s.ssid === h.s.ssid) === i);
+  const known = heard.find((h) => h.s.ssid === ssid);
+  const now = dev.wifi?.ssid ? wifiState(topo, dev) : null;
+  const ent = !!known && isEnt(known.s);
   return (
     <section className="space-y-2">
       <h4 className="font-semibold">Wi-Fi (Wireless0)</h4>
-      {aps.length > 0 && (
-        <div className="text-xs text-muted">
-          Networks in range:{' '}
-          {aps.map((a) => (
-            <button key={a.dev + a.ssid} className="mr-2 cursor-pointer text-accent underline" onClick={() => setSsid(a.ssid)}>
-              {a.ssid} ({a.security === 'open' ? 'open' : 'WPA2'})
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="space-y-1" data-testid="wifi-list">
+        {shown.map((h) => (
+          <button key={h.s.ssid} type="button" onClick={() => setSsid(h.s.ssid)} className={`flex w-full cursor-pointer items-center gap-2 rounded border px-2 py-1 text-left text-xs ${h.s.ssid === ssid ? 'border-accent' : 'border-line'}`}>
+            <span className="flex items-end gap-px" aria-hidden>
+              {[15, 40, 60, 80].map((n, i) => (
+                <span key={n} className={h.signal >= n ? 'bg-ok' : 'bg-line'} style={{ width: 3, height: 4 + i * 3 }} />
+              ))}
+            </span>
+            <b>{h.s.ssid}</b>
+            <span className="text-muted">
+              {SECURITY[h.s.security]}, channel {channelOf(h.ap)}, {dbm(h.signal)} dBm, {h.ap.name}
+            </span>
+          </button>
+        ))}
+        {!shown.length && <p className="text-xs text-muted">No network in range. A hidden network must be typed below.</p>}
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <Field label="SSID">
           <Input value={ssid} onChange={(e) => setSsid(e.target.value)} />
         </Field>
-        <Field label="WPA2 passphrase">
-          <Input value={pw} onChange={(e) => setPw(e.target.value)} type="password" />
-        </Field>
+        {ent && (
+          <Field label="User name">
+            <Input value={user} onChange={(e) => setUser(e.target.value)} />
+          </Field>
+        )}
+        {known?.s.security !== 'open' && (
+          <Field label={known?.s.security === 'wep' ? 'WEP key' : 'Wi-Fi password'}>
+            <Input value={pw} onChange={(e) => setPw(e.target.value)} type="password" />
+          </Field>
+        )}
       </div>
       <div className="flex gap-2">
         <Button
           size="sm"
           onClick={() => {
-            dev.wifi = ssid ? { ssid, password: pw } : {};
+            dev.wifi = ssid ? { ssid, password: pw, ...(ent && user ? { user } : {}) } : {};
+            topo.rev++;
+            delete dev.runtime.eap;
+            wifiLogin(topo, dev.id);
             onApply();
           }}
         >
@@ -216,7 +250,12 @@ function WifiForm({ dev, onApply }: { dev: Device; onApply: () => void }) {
           Disconnect
         </Button>
       </div>
-      <p className="text-xs text-muted">A wireless link appears on the canvas (dashed green) when the SSID and passphrase match an access point or wireless router. Then use DHCP or a static IP on Wireless0.</p>
+      {now?.on && (
+        <Callout tone="ok">
+          Connected to {now.on.ap.name}: {dbm(now.on.signal)} dBm, about {wifiSpeed(topo, dev, now.on.ap)} Mbit/s, {Math.round(metres(now.on.ap, dev))} m away.
+        </Callout>
+      )}
+      {now?.why && <Callout tone="warn">Not connected: {now.why}</Callout>}
     </section>
   );
 }

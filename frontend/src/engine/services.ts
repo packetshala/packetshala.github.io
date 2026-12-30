@@ -169,6 +169,7 @@ export interface HttpResult {
   steps: SimStep[];
   ip?: string;
   auth?: boolean; // the page asks for a login
+  router?: string; // settings page of this home router or controller
 }
 
 /** the page of a router or switch with "ip http server": it asks for the enable password or a local user */
@@ -210,7 +211,7 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
     return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps: r.steps, ip };
   }
   if (!dns.ok) return { ok: false, reason: `Cannot resolve ${host}: ${dns.reason}`, steps: dns.steps };
-  const r = appRequest(topo, devId, dns.ip!, 'tcp', port, https ? 'HTTPS' : 'HTTP');
+  const r = appRequest(topo, devId, dns.ip!, 'tcp', port, https ? 'HTTPS' : 'HTTP', { http: { host, ...(https ? {} : { url: page }) } });
   named(r);
   const steps = [...dns.steps, ...r.steps];
   if (!r.ok || !r.device) return { ok: false, reason: `Request timeout / connection failed: ${r.reason}`, steps, ip: dns.ip };
@@ -218,7 +219,8 @@ export function httpGet(topo: Topology, devId: string, url: string): HttpResult 
     const h = (r.device.publicHosts || []).find((x) => x.ip === dns.ip);
     return { ok: true, body: `<h1>${h?.name ?? dns.ip}</h1><p>Simulated public website on the Internet. If you can see this page, your DNS, routing and NAT are working.</p>`, steps, ip: dns.ip };
   }
-  if (r.device.ios && !r.device.services && r.device.type !== 'wrouter') return { ok: true, ...devicePage(r.device, login, page), steps, ip: dns.ip };
+  if (r.device.wrouter || r.device.wlc) return { ok: true, body: `<h2>${r.device.name}</h2><p>Settings page of the ${r.device.wlc ? 'wireless controller' : 'home router'}. Open it in the Web Browser tab of a PC.</p>`, router: r.device.id, steps, ip: dns.ip };
+  if (r.device.ios && !r.device.services) return { ok: true, ...devicePage(r.device, login, page), steps, ip: dns.ip };
   return { ok: true, body: r.device.services?.http.page ?? '<p>OK</p>', steps, ip: dns.ip };
 }
 

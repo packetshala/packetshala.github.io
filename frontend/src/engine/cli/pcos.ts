@@ -2,6 +2,7 @@
 // netstat / route print / getmac ..., and a Linux and a macOS style command line.
 // The host itself is the same simulated PC; only the commands and their output
 // follow the chosen operating system.
+import { SECURITY, channelOf, scan, signal, ssidOf, wifiSpeed, wifiState } from '../wifi';
 import { isMulticast, manyOut, manyView, pingMany } from '../many';
 import type { Device, DnsType, Iface } from '../types';
 import type { Session } from './session';
@@ -33,15 +34,15 @@ export function hostLink(s: Session, i: Iface): HostLink {
 }
 
 /** the radio link of a wireless host */
-export function wifiInfo(s: Session): { iface: Iface; ssid?: string; up: boolean; ap?: Device; radio?: string; auth?: string } | null {
+export function wifiInfo(s: Session): { iface: Iface; ssid?: string; up: boolean; ap?: Device; radio?: string; auth?: string; why?: string } | null {
   const i = s.d.interfaces.find((x) => x.kind === 'wireless');
   if (!i) return null;
   const st = getState(s.topo);
   const l = st.links.find((x) => x.cable === 'wireless' && (x.a.device === s.d.id || x.b.device === s.d.id));
   const ap = l && s.topo.devices[l.a.device === s.d.id ? l.b.device : l.a.device];
   const ssid = s.d.wifi?.ssid;
-  const net = ap?.ssids?.find((x) => x.ssid === ssid);
-  return { iface: i, ssid, up: hostLink(s, i).up, ap: ap || undefined, auth: net ? (net.security === 'open' ? 'Open' : 'WPA2-Personal') : ap?.wrouter ? 'WPA2-Personal' : undefined };
+  const net = ap ? ssidOf(s.topo, ap, s.d) : undefined;
+  return { iface: i, ssid, up: hostLink(s, i).up, ap: ap || undefined, auth: net ? SECURITY[net.security].replace(' ', '-') : undefined, why: wifiState(s.topo, s.d).why };
 }
 
 // ---------------------------------------------------------------------------
@@ -276,15 +277,26 @@ export function runWinExtra(s: Session, args: string[], out: string[]): boolean 
         const w = wifiInfo(s);
         if (!w) return !!out.push('There is no wireless interface on the system.');
         out.push('', 'There is 1 interface on the system:', '', `    Name                   : ${w.iface.name}`, '    Description            : PacketShala wireless adapter', `    Physical address       : ${macU(w.iface.mac)}`, `    State                  : ${w.up ? 'connected' : 'disconnected'}`);
-        if (w.up) out.push(`    SSID                   : ${w.ssid}`, `    BSSID                  : ${w.ap ? macU(w.ap.interfaces[0].mac) : '-'}`, '    Network type           : Infrastructure', `    Authentication         : ${w.auth ?? 'WPA2-Personal'}`, '    Profile                : ' + w.ssid);
-        else if (w.ssid) out.push(`! PacketShala hint: the profile "${w.ssid}" exists, but this laptop is not connected - compare the SSID name and the password with the access point`);
+        if (w.up) out.push(`    SSID                   : ${w.ssid}`, `    BSSID                  : ${w.ap ? macU(w.ap.interfaces[0].mac) : '-'}`, '    Network type           : Infrastructure', `    Authentication         : ${w.auth ?? 'WPA2-Personal'}`, '    Profile                : ' + w.ssid, `    Channel                : ${channelOf(w.ap!)}`, `    Receive rate (Mbps)    : ${wifiSpeed(s.topo, d, w.ap!)}`, `    Signal                 : ${signal(w.ap!, d)}%`);
+        else if (w.ssid) out.push(`! PacketShala hint: the profile "${w.ssid}" exists, but this laptop is not connected: ${w.why}`);
         return true;
       }
       if (/^(interface|int) (ip|ipv4) (show|sh) (config|conf|address)/.test(t)) {
         for (const i of d.interfaces) out.push('', `Configuration for interface "${i.name}"`, `    DHCP enabled:                         ${d.host?.dhcp ? 'Yes' : 'No'}`, `    IP Address:                           ${i.ip ?? '-'}`, `    Subnet Prefix:                        ${i.ip ? `${networkOf(i.ip, i.mask!)}/${maskToPrefix(i.mask!)} (mask ${i.mask})` : '-'}`, `    Default Gateway:                      ${d.host?.gateway ?? '-'}`, `    ${d.host?.dhcp ? 'DNS servers configured through DHCP:  ' : 'Statically Configured DNS Servers:    '}${d.host?.dns ?? 'None'}`);
         return true;
       }
-      return !!out.push('PacketShala supports: netsh wlan show interfaces, netsh interface ip show config');
+      if (/^wlan (show|sh) net/.test(t)) {
+        const w = scan(s.topo, d);
+        const names = [...new Set(w.filter((h) => !h.s.hidden).map((h) => h.s.ssid))];
+        out.push('', `Interface name : ${d.interfaces.find((i) => i.kind === 'wireless')?.name ?? '-'}`, `There are ${names.length} networks currently visible.`);
+        names.forEach((n, i) => {
+          const h = w.filter((x) => x.s.ssid === n);
+          out.push('', `SSID ${i + 1} : ${n}`, '    Network type            : Infrastructure', `    Authentication          : ${SECURITY[h[0].s.security].replace(' ', '-')}`);
+          h.forEach((x, k) => out.push(`    BSSID ${k + 1}                 : ${macU(x.ap.interfaces[0].mac)}`, `         Signal             : ${x.signal}%`, `         Channel            : ${channelOf(x.ap)}`));
+        });
+        return true;
+      }
+      return !!out.push('PacketShala supports: netsh wlan show interfaces, netsh wlan show networks, netsh interface ip show config');
     }
     case 'dir':
       out.push(` Directory of C:\\Users\\student`, '', ...pcFiles(d).map((f) => `${String(f.content.length).padStart(14)} ${f.name}`), `${String(pcFiles(d).length).padStart(6)} File(s)`);
