@@ -9,6 +9,7 @@ import { cx } from './components/ui';
 import { SimulatorPage } from './pages/Simulator';
 import { DashboardPage } from './pages/Dashboard';
 import { DevicesPage } from './pages/Devices';
+import { OpenPage } from './pages/Open';
 import { LabsPage, LabDetail } from './pages/Labs';
 import { LabMaker, MyLabsPage } from './pages/MyLabs';
 import { LearnPage, TopicPage } from './pages/Learn';
@@ -263,6 +264,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/simulator" element={<SimulatorPage />} />
+            <Route path="/open/:code" element={<OpenPage />} />
             <Route path="/devices" element={<DevicesPage />} />
             <Route path="/labs" element={<LabsPage />} />
             <Route path="/labs/my" element={<MyLabsPage />} />

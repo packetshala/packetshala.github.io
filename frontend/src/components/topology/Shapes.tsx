@@ -1,12 +1,12 @@
 // Drawings on the canvas (Packet Tracer "Draw" tools): areas, circles and lines behind the devices.
 import { memo, useEffect, useState } from 'react';
 import { NodeResizer, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
-import { FlipVertical2, PaintBucket, Trash2 } from 'lucide-react';
+import { Contrast, FlipVertical2, Lock, PaintBucket, Trash2 } from 'lucide-react';
 import { useSim } from '../../lib/store';
 import type { Shape } from '../../engine/types';
 import { cx } from '../ui';
 
-export type ShapeNode = Node<{ shape: Shape; locked?: boolean }, 'shape'>;
+export type ShapeNode = Node<{ shape: Shape; locked?: boolean; pic?: string }, 'shape'>;
 export const SHAPE_COLORS = ['#2f7fd6', '#1f9e55', '#d08a1d', '#d0453a', '#7b5bd6', '#64748b'];
 const COLOR_NAMES = ['blue', 'green', 'orange', 'red', 'purple', 'grey'];
 
@@ -30,6 +30,7 @@ export const ShapeNodeView = memo(function ShapeNodeView({ data, selected, width
   const w = width ?? s.w;
   const h = height ?? s.h;
   const line = s.kind === 'line';
+  const image = s.kind === 'image';
   const flat = h < 14;
   const [y1, y2] = flat ? [h / 2, h / 2] : s.up ? [h - 2, 2] : [2, h - 2];
   const style = { stroke: s.color, strokeWidth: selected ? 3 : 2, strokeDasharray: s.dash ? '8 6' : undefined, fill: line || !s.fill ? 'none' : s.color, fillOpacity: 0.13 };
@@ -55,10 +56,10 @@ export const ShapeNodeView = memo(function ShapeNodeView({ data, selected, width
           aria-label="Text of the drawing"
           className="w-40 rounded border border-line bg-panel2 px-1.5 py-0.5 text-xs outline-none focus:border-accent"
         />
-        {SHAPE_COLORS.map((c, i) => (
+        {!image && SHAPE_COLORS.map((c, i) => (
           <button key={c} onClick={() => change({ color: c })} aria-label={`Colour ${COLOR_NAMES[i]}`} title={COLOR_NAMES[i]} className={cx('h-5 w-5 cursor-pointer rounded-full border-2', s.color === c ? 'border-fg' : 'border-transparent')} style={{ background: c }} />
         ))}
-        {!line && (
+        {!line && !image && (
           <button onClick={() => change({ fill: !s.fill })} title="Fill" aria-label="Fill" className={cx('cursor-pointer rounded p-1 hover:bg-panel2', s.fill && 'bg-panel2 text-accent')}>
             <PaintBucket size={14} />
           </button>
@@ -68,17 +69,28 @@ export const ShapeNodeView = memo(function ShapeNodeView({ data, selected, width
             <FlipVertical2 size={14} />
           </button>
         )}
-        <button onClick={() => change({ dash: !s.dash })} title="Dashed" aria-label="Dashed" className={cx('cursor-pointer rounded px-1.5 py-0.5 text-xs font-bold hover:bg-panel2', s.dash && 'bg-panel2 text-accent')}>
+        {image && (
+          <button onClick={() => change({ fill: !s.fill })} title="Paler, so that the devices stand out" aria-label="Paler" className={cx('cursor-pointer rounded p-1 hover:bg-panel2', s.fill && 'bg-panel2 text-accent')}>
+            <Contrast size={14} />
+          </button>
+        )}
+        {image && (
+          <button onClick={() => change({ lock: true })} title="Background: it stays in place and lets the mouse through. Unlock it in the menu Draw." aria-label="Lock as background" className="cursor-pointer rounded p-1 hover:bg-panel2">
+            <Lock size={14} />
+          </button>
+        )}
+        {!image && <button onClick={() => change({ dash: !s.dash })} title="Dashed" aria-label="Dashed" className={cx('cursor-pointer rounded px-1.5 py-0.5 text-xs font-bold hover:bg-panel2', s.dash && 'bg-panel2 text-accent')}>
           - -
-        </button>
+        </button>}
         <button onClick={() => removeMany([], [], [s.id])} title="Delete the drawing (Del)" aria-label="Delete the drawing" className="cursor-pointer rounded p-1 text-bad hover:bg-panel2">
           <Trash2 size={14} />
         </button>
       </NodeToolbar>
-      <svg width={w} height={h} className="overflow-visible" style={{ display: 'block' }} data-testid={`shape-${s.kind}`}>
+      {image && data.pic && <img src={data.pic} alt={s.text ?? ''} draggable={false} className={cx('absolute inset-0 h-full w-full', selected && 'ring-2 ring-accent')} style={{ opacity: s.fill ? 0.35 : 1, pointerEvents: data.locked || s.lock ? 'none' : 'auto', cursor: 'move' }} data-testid="canvas-picture" />}
+      {!image && <svg width={w} height={h} className="overflow-visible" style={{ display: 'block' }} data-testid={`shape-${s.kind}`}>
         {shape(style)}
         {shape(hit)}
-      </svg>
+      </svg>}
       {s.text && (
         <div
           className={cx('absolute max-w-full truncate rounded bg-panel/80 px-1.5 text-[13px] font-semibold', line ? '-translate-x-1/2 -translate-y-1/2' : s.kind === 'ellipse' ? '-translate-x-1/2' : '')}

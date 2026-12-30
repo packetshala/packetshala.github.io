@@ -1397,6 +1397,7 @@ export interface Device {
   lwap?: { dhcp: boolean; primary?: string; opt43?: string[]; dns?: string; domain?: string }; // lightweight access point
   wlc?: WlcCfg;
   cloud?: CloudCfg;
+  icon?: string; // own picture on the canvas: key in Topology.pics
   tower?: boolean; // cell tower: works like a home router whose radio is the mobile network
   isp?: { pppoe?: { user: string; pw: string } }; // Internet: the provider asks for a PPPoE login
   ssids?: Ssid[]; // access point / wireless router SSIDs
@@ -1445,10 +1446,22 @@ export interface CanvasNote {
   text: string;
 }
 
+/** several devices that are drawn as one cloud */
+export interface Cluster {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  ids: string[];
+  open?: boolean;
+}
+
 /** a drawing on the canvas, behind the devices */
 export interface Shape {
   id: string;
-  kind: 'rect' | 'ellipse' | 'line';
+  kind: 'rect' | 'ellipse' | 'line' | 'image';
+  pic?: string; // image: key in Topology.pics
+  lock?: boolean; // image: a background that does not take the mouse
   x: number;
   y: number;
   w: number;
@@ -1465,6 +1478,8 @@ export interface Topology {
   links: Link[];
   notes: CanvasNote[];
   shapes?: Shape[];
+  pics?: Record<string, string>; // pictures as data URLs
+  clusters?: Cluster[];
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter
   time?: number; // simulated time in ms

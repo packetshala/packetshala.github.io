@@ -29,7 +29,8 @@ export function deviceColor(t: DeviceType) {
   return C[t];
 }
 
-export function DeviceIcon({ type, size = 44 }: { type: DeviceType; size?: number }) {
+export function DeviceIcon({ type, size = 44, pic }: { type: DeviceType; size?: number; pic?: string }) {
+  if (pic) return <img src={pic} alt="" draggable={false} style={{ width: size, height: size, objectFit: 'contain' }} data-testid="own-icon" />;
   const c = C[type];
   const s = { width: size, height: size };
   const W = '#fff';

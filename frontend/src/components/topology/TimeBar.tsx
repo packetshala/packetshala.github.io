@@ -78,7 +78,7 @@ export function TimeBar() {
   };
   const btn = 'flex h-full cursor-pointer items-center gap-1 px-2 hover:bg-panel2';
   return (
-    <div className="absolute bottom-[15px] left-[58px] z-[7] flex h-7 items-stretch rounded-md border border-line bg-panel text-xs shadow" data-testid="time-bar">
+    <div className="absolute bottom-[15px] left-[58px] z-[7] flex h-7 items-stretch rounded-md border border-line bg-panel text-xs shadow select-none" data-testid="time-bar">
       <span className="flex items-center gap-1.5 border-r border-line px-2 font-mono tabular-nums" title="Time of this network. It runs as long as PacketShala is open">
         {clockText(netTime(topo))}
       </span>

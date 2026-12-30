@@ -1,4 +1,17 @@
-**What is new in 2.13.0: firewalls and security**
+**What is new in 2.14.0: canvas and files**
+
+- **Clusters:** select several devices (Shift + drag) and press *Arrange → Group into a cluster*. They become one cloud; double-click it to open it again.
+- **Guides while dragging:** a device jumps into line with the others. *Arrange* also puts devices in a row, a column or a grid.
+- **Background picture** (*Draw → Picture*): a floor plan or a map behind the devices, paler and locked if you like. **Own icons** for devices (Info tab).
+- **Device templates:** save a finished device with its modules and configuration, and place it again in any network (Info tab → *Save as template*).
+- **Find a device** by name, IP or MAC address (Ctrl+F).
+- **Print** (*Picture → Print*): picture, tables of addresses and cables, and the configurations; also as a PDF.
+- **Share by link:** the whole network is inside the link, nothing is saved on a server. Whoever opens it gets an own copy.
+- **Configuration files:** export the running-config or startup-config as `.txt`, merge a file, load a file as startup-config, and factory reset (Config tab).
+- **Command line:** bigger or smaller letters, and four colour schemes.
+- **Honest limits:** a very big network makes a very long link; use the file (Export) then. Clusters cannot lie inside other clusters.
+
+**Also in 2.13.0: firewalls and security**
 
 - **Cisco ASA with its own commands:** `nameif`, `security-level`, `route outside 0 0`, `object network` and `object-group`, `nat (inside,outside)`, `access-list` with subnet masks, `access-group`, inspection (`inspect icmp`), `dhcpd`, management with `ssh` and `aaa`, its own `show running-config`, `show nat`, `show xlate`, `show nameif`. New model: ASA 5505 with switch ports.
 - **VPN:** site-to-site between an ASA and a router. **Remote access:** a PC has a VPN client, and a router (Easy VPN) or ASA lets it into the office, also from behind a home router, with split tunnel.

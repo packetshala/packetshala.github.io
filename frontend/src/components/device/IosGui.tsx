@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { useSim, useApp } from '../../lib/store';
 import { applyConfig } from '../../engine/scenario';
@@ -8,6 +8,7 @@ import { isPhysical } from '../../engine/devices';
 import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
 import type { Device, Iface } from '../../engine/types';
 import { Badge, Button, Callout, Code, Field, Input, Select, Toggle } from '../ui';
+import { ConfigFiles } from './ConfigFiles';
 import { saveStartup, isModified } from '../../engine/cli/ios';
 
 /** GUI configuration for IOS-style devices. Every change is applied by running
@@ -33,6 +34,7 @@ export function IosGui({ dev }: { dev: Device }) {
   };
 
   const [hostname, setHostname] = useState(dev.name);
+  useEffect(() => setHostname(dev.name), [dev.name]);
   const [ifName, setIfName] = useState(dev.interfaces.find((i) => isPhysical(i))?.name || dev.interfaces[0].name);
   const iface = dev.interfaces.find((i) => i.name === ifName);
   const [vlanId, setVlanId] = useState('');
@@ -74,6 +76,8 @@ export function IosGui({ dev }: { dev: Device }) {
           {isModified(dev) ? <Badge tone="warn">running-config not saved</Badge> : <Badge tone="ok">saved</Badge>}
         </div>
       </section>
+
+      <ConfigFiles key={dev.id} dev={dev} />
 
       <section className="space-y-2">
         <h4 className="font-semibold">Interface</h4>

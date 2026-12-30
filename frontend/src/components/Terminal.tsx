@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { getSession, useSim } from '../lib/store';
 import { usePhone } from '../lib/usePhone';
 import { usePref } from '../lib/prefs';
@@ -19,6 +19,14 @@ const MAX_LINES = 3000;
 /** pause between two pieces of the text of a starting device */
 const BOOT_MS = 450;
 
+/** colours of the command line; all readable (contrast 7:1 or more) */
+const LOOKS: Record<string, { name: string; bg: string; fg: string }> = {
+  green: { name: 'Green on black', bg: '#000000', fg: '#3dff6e' },
+  amber: { name: 'Amber on black', bg: '#120a00', fg: '#ffb429' },
+  white: { name: 'White on black', bg: '#000000', fg: '#ffffff' },
+  blue: { name: 'White on blue', bg: '#0b2a5b', fg: '#ffffff' },
+};
+
 const KEYS = [
   { id: 'tab', label: 'Tab', name: 'Tab: complete', ios: false },
   { id: 'help', label: '?', name: 'Help', ios: true },
@@ -38,6 +46,8 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const [value, setValue] = useState('');
   const [guideOn, setGuideOn] = usePref('cli.portguide', true);
   const [pages, setPages] = usePref('cli.more', true);
+  const [size, setSize] = usePref('cli.size', 13);
+  const [look, setLook] = usePref('cli.look', 'normal');
   const leave = useRef(false); // Ctrl+Shift+6 was pressed: the next key is x
   const phone = usePhone();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -119,7 +129,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
     const l = text ? text.split('\n') : [];
     const el = scrollRef.current;
     const s = session.active;
-    const own = s.termLen !== 24 ? s.termLen : Math.max(12, Math.floor((el?.clientHeight ?? 400) / 17.55) - 1);
+    const own = s.termLen !== 24 ? s.termLen : Math.max(12, Math.floor((el?.clientHeight ?? 400) / (size * 1.35)) - 1);
     if (!paged || !pages || s.isPc || !own || l.length <= own) return push(text);
     push(l.slice(0, own - 1).join('\n'));
     rest.set(session, l.slice(own - 1));
@@ -128,7 +138,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
   const more = (k: 'page' | 'line' | 'stop') => {
     const l = rest.get(session);
     if (!l) return;
-    const n = k === 'page' ? Math.max(10, Math.floor((scrollRef.current?.clientHeight ?? 400) / 17.55) - 2) : 1;
+    const n = k === 'page' ? Math.max(10, Math.floor((scrollRef.current?.clientHeight ?? 400) / (size * 1.35)) - 2) : 1;
     if (k !== 'stop') push(l.splice(0, n).join('\n'));
     if (k === 'stop' || !l.length) rest.delete(session);
     force((x) => x + 1);
@@ -285,7 +295,8 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
 
   return (
     <div
-      className={cx('flex min-h-0 flex-col overflow-hidden rounded-md bg-term font-mono text-[13px] leading-[1.35] text-termfg', className)}
+      className={cx('flex min-h-0 flex-col overflow-hidden rounded-md bg-term font-mono leading-[1.35] text-termfg', className)}
+      style={{ fontSize: size, ...(LOOKS[look] ? ({ '--color-term': LOOKS[look].bg, '--color-termfg': LOOKS[look].fg } as CSSProperties) : {}) }}
       onMouseUp={() => {
         if (!window.getSelection()?.toString()) inputRef.current?.focus();
       }}
@@ -305,7 +316,7 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
             autoCapitalize="off"
             aria-label="Command line"
             type={secret ? 'password' : 'text'}
-            className={cx('min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[13px] text-termfg caret-termfg outline-none', (secret || waiting) && 'text-transparent')}
+            className={cx('min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[length:inherit] text-termfg caret-termfg outline-none', (secret || waiting) && 'text-transparent')}
           />
         </div>
       </div>
@@ -347,6 +358,22 @@ export function Terminal({ deviceId, className, autoFocus = true }: { deviceId: 
             --More--: {pages ? 'on' : 'off'}
           </button>
         )}
+        <span className="flex items-center gap-1" title="Size of the letters">
+          <button type="button" className="rounded px-1 text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-30" disabled={size <= 10} onClick={() => setSize(size - 1)} aria-label="Smaller letters">
+            A-
+          </button>
+          <button type="button" className="rounded px-1 text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-30" disabled={size >= 26} onClick={() => setSize(size + 1)} aria-label="Bigger letters">
+            A+
+          </button>
+        </span>
+        <select value={LOOKS[look] ? look : 'normal'} onChange={(e) => setLook(e.target.value)} aria-label="Colours of the command line" className="cursor-pointer rounded bg-transparent text-white/60 hover:text-white">
+          <option value="normal" className="bg-black text-white">Colours: normal</option>
+          {Object.entries(LOOKS).map(([k, v]) => (
+            <option key={k} value={k} className="bg-black text-white">
+              {v.name}
+            </option>
+          ))}
+        </select>
         <span>Enter: run</span>
         {!session.isPc && <span>?: help</span>}
         {!session.isPc && <span>Tab: complete</span>}

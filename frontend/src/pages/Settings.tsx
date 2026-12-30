@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, RotateCcw, Moon, Sun, RefreshCw, CloudDownload, ExternalLink, MessageSquareWarning, ShieldCheck } from 'lucide-react';
 import { useApp } from '../lib/store';
+import { readPref, savePref } from '../lib/prefs';
 import { api, download, type AiStatus, type UpdateCheck } from '../lib/api';
 import { PRIVACY_URL, ISSUES_URL } from '../lib/links';
 import { useAssistant } from '../components/Assistant';
@@ -21,6 +22,7 @@ export function SettingsPage() {
     try {
       const b = (await api.backup()) as Record<string, unknown>;
       b.workspace = JSON.parse(localStorage.getItem('netlab.workspace') || 'null');
+      b.templates = readPref('templates', []);
       download(`packetshala-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(b, null, 2));
       toast('Backup downloaded', 'ok');
     } catch (e) {
@@ -32,6 +34,7 @@ export function SettingsPage() {
       const b = JSON.parse(await f.text());
       if (!confirm('Importing replaces your current progress, projects, notes and history with the backup. Continue?')) return;
       const r = await api.importBackup(b);
+      if (Array.isArray(b.templates)) savePref('templates', b.templates);
       if (b.workspace) localStorage.setItem('netlab.workspace', JSON.stringify(b.workspace));
       await refreshProgress();
       toast(`Backup imported (${Object.entries(r.imported).map(([k, v]) => `${v} ${k}`).join(', ')}). Reloading…`, 'ok');

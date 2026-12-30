@@ -4,8 +4,8 @@ import { CABLE_CHOICES, autoConnection } from '../engine/cables';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Camera, Circle, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
-import { useSim, useApp } from '../lib/store';
+import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
+import { fileTopo, useSim, useApp } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
 import { emptyTopology } from '../engine/devices';
@@ -25,7 +25,10 @@ import { PowerCycle, TimeBar } from '../components/topology/TimeBar';
 import { usePref } from '../lib/prefs';
 import { usePhone } from '../lib/usePhone';
 import { useMenu } from '../components/menuStore';
-import { canvasPicture, saveBlob } from '../lib/picture';
+import { ArrangeMenu, FindDevice, PictureMenu, ShareButton, ToolMenu } from '../components/topology/CanvasTools';
+import { addPic, readPicture } from '../lib/pics';
+import { useTemplates } from '../lib/templates';
+import { newId } from '../engine/devices';
 import { importLab, labFromSimulator } from '../lib/ownlabs';
 
 export function validateTopology(t: unknown): t is Topology {
@@ -147,7 +150,7 @@ function Simulator() {
           {placing && (
             <div className="absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:whitespace-nowrap">
               <MousePointerClick size={14} className="mr-1 inline text-accent" />
-              Click the canvas to place <b>{placing.type === 'note' ? 'a note' : placing.type === 'rect' ? 'an area' : placing.type === 'ellipse' ? 'a circle' : placing.type === 'line' ? 'a line' : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
+              Click the canvas to place <b>{placing.type === 'note' ? 'a note' : placing.type === 'rect' ? 'an area' : placing.type === 'ellipse' ? 'a circle' : placing.type === 'line' ? 'a line' : placing.tpl ? useTemplates.getState().list.find((x) => x.id === placing.tpl)?.name : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
               {placing.sticky ? <span className="text-muted max-md:hidden"> · keeps placing until Esc or right-click</span> : <span className="text-muted max-md:hidden"> · Ctrl+click the palette to place many</span>} ·{' '}
               <button className="cursor-pointer text-accent underline" onClick={() => set({ placing: null })}>
                 {placing.sticky ? 'done (Esc)' : 'cancel'}
@@ -156,7 +159,7 @@ function Simulator() {
           )}
           {link && <LinkPanel link={link} />}
           {devCount > 0 && <TimeBar />}
-          <div className="absolute top-2 left-2 flex gap-1">
+          <div className="absolute top-2 left-2 flex gap-1 select-none">
             <Button size="sm" variant={showIps ? 'primary' : 'default'} onClick={() => set({ showIps: !showIps })} title="Show IP addresses">
               {showIps ? <Eye size={13} /> : <EyeOff size={13} />} IPs
             </Button>
@@ -170,7 +173,9 @@ function Simulator() {
               <Mail size={13} /> <span className="max-md:hidden">Send packet</span>
             </Button>
             <DrawMenu />
-            <PictureButton />
+            <ArrangeMenu />
+            <PictureMenu />
+            <FindDevice />
             <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)" className="max-md:hidden">
               <Keyboard size={13} />
             </Button>
@@ -226,68 +231,59 @@ function Simulator() {
 
 const PICK_NAME: Partial<Record<TestType, string>> = { own: 'Own packet', nbr: 'Router neighbours', trace: 'Traceroute', http: 'Web page', ssh: 'SSH', telnet: 'Telnet' };
 
-const DRAW = [
-  { id: 'rect', label: 'Area (rectangle)', icon: Square },
-  { id: 'ellipse', label: 'Circle', icon: Circle },
-  { id: 'line', label: 'Line', icon: Minus },
-] as const;
-
-/** drawings behind the devices: areas for VLANs and buildings, circles, lines */
+/** drawings behind the devices: areas for VLANs and buildings, circles, lines, pictures */
 function DrawMenu() {
+  const rf = useReactFlow();
   const set = useSim((s) => s.set);
   const placing = useSim((s) => s.placing);
-  const [open, setOpen] = useState(false);
-  const on = DRAW.some((d) => d.id === placing?.type);
-  return (
-    <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as globalThis.Node | null) && setOpen(false)}>
-      <Button size="sm" variant={on ? 'primary' : 'default'} onClick={() => (on ? set({ placing: null }) : setOpen(!open))} title="Draw areas, circles and lines behind the devices" aria-expanded={open} aria-label="Draw" className="h-full">
-        <Shapes size={13} /> <span className="max-md:hidden">Draw</span>
-      </Button>
-      {open && (
-        <div className="absolute top-full left-0 z-20 mt-1 w-44 rounded-md border border-line bg-panel p-1 shadow-lg">
-          {DRAW.map((d) => (
-            <button
-              key={d.id}
-              className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-panel2"
-              onClick={() => {
-                set({ placing: { type: d.id, sticky: false }, pendingConnect: null });
-                setOpen(false);
-              }}
-            >
-              <d.icon size={14} /> {d.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PictureButton() {
-  const rf = useReactFlow();
+  const locked = useSim((s) => (s.topo.shapes ?? []).filter((x) => x.lock).length);
   const toast = useApp((s) => s.toast);
-  const name = useSim((s) => s.projectName);
-  const set = useSim((s) => s.set);
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    setBusy(true);
-    set({ selected: null, selectedLink: null, clean: true });
-    rf.setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
-    await new Promise((r) => setTimeout(r, 120));
+  const file = useRef<HTMLInputElement>(null);
+  const draw = (id: 'rect' | 'ellipse' | 'line', label: string, icon: ReactNode) => ({ label, icon, run: () => set(placing?.type === id ? { placing: null } : { placing: { type: id, sticky: false }, pendingConnect: null }), on: placing?.type === id });
+  const add = async (f: File) => {
     try {
-      const file = `${(name || 'network').replace(/[^\w.-]+/g, '_')}.png`;
-      saveBlob(file, await canvasPicture(rf.getNodes()));
-      toast(`Picture saved: ${file}`, 'ok');
+      const p = await readPicture(f, 1600);
+      const box = document.querySelector('.react-flow')!.getBoundingClientRect();
+      const c = rf.screenToFlowPosition({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      const s = useSim.getState();
+      s.snapshot();
+      s.mutate((t) => {
+        const pic = addPic(t, p.data);
+        (t.shapes ??= []).push({ id: newId(t, 's'), kind: 'image', pic, x: Math.round(c.x - p.w / 2), y: Math.round(c.y - p.h / 2), w: p.w, h: p.h, color: '#2f7fd6' });
+      });
+      toast('Picture added behind the devices. Click it to change its size or to lock it as background.', 'ok');
     } catch (e) {
       toast((e as Error).message, 'error');
     }
-    set({ clean: false });
-    setBusy(false);
   };
   return (
-    <Button size="sm" onClick={save} disabled={busy} title="Save the whole network as a PNG picture" aria-label="Save picture">
-      <Camera size={13} /> <span className="max-md:hidden">Picture</span>
-    </Button>
+    <>
+      <ToolMenu
+        label="Draw"
+        title="Draw areas, circles, lines and pictures behind the devices"
+        icon={<Shapes size={13} />}
+        active={placing?.type === 'rect' || placing?.type === 'ellipse' || placing?.type === 'line'}
+        items={[
+          draw('rect', 'Area (rectangle)', <Square size={14} />),
+          draw('ellipse', 'Circle', <Circle size={14} />),
+          draw('line', 'Line', <Minus size={14} />),
+          { label: 'Picture (floor plan, map)…', icon: <ImageIcon size={14} />, run: () => file.current?.click() },
+          ...(locked ? [{ label: 'Unlock the background', icon: <LockOpen size={14} />, run: () => useSim.getState().mutate((t) => t.shapes!.forEach((x) => delete x.lock)) }] : []),
+        ]}
+      />
+      <input
+        ref={file}
+        type="file"
+        accept="image/*"
+        hidden
+        aria-label="Picture file"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void add(f);
+        }}
+      />
+    </>
   );
 }
 
@@ -310,8 +306,10 @@ const SHORTCUTS: [string, string][] = [
   ['Arrow keys, Space', 'packet flow: step back and forward, play or pause'],
   ['Alt + D', 'fast forward 30 seconds: amber lights turn green'],
   ['Alt + S', 'power cycle all devices'],
+  ['Ctrl + F', 'find a device by name, IP or MAC address'],
+  ['Arrange', 'group selected devices into a cluster, or put them in a row, column or grid'],
   ['N', 'place a note'],
-  ['Draw', 'areas, circles and lines behind the devices; click the outline to change one'],
+  ['Draw', 'areas, circles, lines and pictures behind the devices; click the outline to change one'],
   ['F', 'fit the whole network on screen'],
   ['Esc', 'cancel the current tool / clear the selection'],
 ];
@@ -471,6 +469,44 @@ function DeviceButton({ t, small, onHover }: { t: DeviceType; small?: boolean; o
   );
 }
 
+/** devices saved with "Save as template" */
+function TemplateButtons({ row }: { row?: boolean }) {
+  const { list, save } = useTemplates();
+  const placing = useSim((s) => s.placing);
+  const set = useSim((s) => s.set);
+  const locked = useSim((s) => s.mission?.kind === 'exam');
+  if (!list.length) return row ? <p className="p-2 text-xs text-muted">No templates yet. Set a device up, then press "Save as template" in its Info tab.</p> : null;
+  return (
+    <div className={row ? 'flex gap-1' : 'mb-2'}>
+      {!row && <div className="mb-1 px-1 text-[10px] font-semibold tracking-wide text-muted uppercase">My templates</div>}
+      <div className={row ? 'flex gap-1' : 'grid grid-cols-2 gap-1'}>
+        {list.map((x) => (
+          <div key={x.id} className="group/t relative">
+            <button
+              disabled={locked}
+              onClick={(e) => set(placing?.tpl === x.id ? { placing: null } : { placing: { type: x.dev.type, sticky: e.ctrlKey || e.metaKey, tpl: x.id }, pendingConnect: null })}
+              aria-pressed={placing?.tpl === x.id}
+              title={`${x.name}: a ${x.dev.type} with its modules and configuration. Click, then click the canvas.`}
+              className={cx('flex w-full cursor-pointer flex-col items-center rounded-md border p-1 hover:border-line hover:bg-panel2 disabled:opacity-40', row && 'w-[68px]', placing?.tpl === x.id ? 'border-accent bg-accent/15' : 'border-transparent')}
+            >
+              <DeviceIcon type={x.dev.type} size={row ? 28 : 34} pic={x.pic} />
+              <span className="line-clamp-2 text-center text-[10.5px] leading-tight break-words hyphens-auto">{x.name}</span>
+            </button>
+            <button
+              onClick={() => confirm(`Delete the template "${x.name}"?`) && save(list.filter((y) => y.id !== x.id))}
+              aria-label={`Delete the template ${x.name}`}
+              title="Delete the template"
+              className="absolute top-0 right-0 hidden cursor-pointer rounded bg-panel p-0.5 text-muted group-hover/t:block hover:text-bad"
+            >
+              <X size={11} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PaletteMoveButton({ to, onClick }: { to: 'left' | 'bottom'; onClick: () => void }) {
   return (
     <button
@@ -486,7 +522,7 @@ function PaletteMoveButton({ to, onClick }: { to: 'left' | 'bottom'; onClick: ()
 
 function Palette({ onMove }: { onMove: () => void }) {
   return (
-    <aside className="w-[148px] shrink-0 overflow-y-auto border-r border-line bg-panel p-2">
+    <aside className="w-[148px] shrink-0 overflow-y-auto border-r border-line bg-panel p-2 select-none">
       <div className="-mb-5 flex justify-end">
         <PaletteMoveButton to="bottom" onClick={onMove} />
       </div>
@@ -501,17 +537,19 @@ function Palette({ onMove }: { onMove: () => void }) {
           </div>
         </div>
       ))}
+      <TemplateButtons />
       <ModelPicker />
       <p className="px-1 text-[10.5px] leading-snug text-muted">Click a device, then the canvas. Ctrl+click = place many. Del deletes, Ctrl+Z undoes.</p>
     </aside>
   );
 }
 
-const BOTTOM_TABS = ['Connections', ...GROUPS.map((g) => g.title), 'Models'] as const;
+const BOTTOM_TABS = ['Connections', ...GROUPS.map((g) => g.title), 'My templates', 'Models'] as const;
 type BottomTab = (typeof BOTTOM_TABS)[number];
 
 function TabIcon({ tab }: { tab: BottomTab }) {
   if (tab === 'Connections') return <CableIcon id="auto" />;
+  if (tab === 'My templates') return <Bookmark size={20} className="text-muted" />;
   if (tab === 'Models') return <Cpu size={20} className="text-muted" />;
   const g = GROUPS.find((x) => x.title === tab)!;
   return <DeviceIcon type={g.types[0]} size={24} />;
@@ -560,6 +598,7 @@ function BottomPalette({ onMove }: { onMove: () => void }) {
         <div className="flex min-h-0 flex-1 items-start gap-1 overflow-x-auto p-1">
           {cur === 'Connections' && <CableButtons onHover={setHover} row />}
           {GROUPS.filter((g) => g.title === cur).flatMap((g) => g.types.map((t) => <DeviceButton key={t} t={t} small onHover={setHover} />))}
+          {cur === 'My templates' && <TemplateButtons row />}
           {cur === 'Models' && <ModelPicker compact />}
         </div>
         <div className="truncate border-t border-line px-2 py-0.5 text-center text-[11px] text-muted">{chosen}</div>
@@ -715,7 +754,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
   const save = async (asNew: boolean, nm = projectName) => {
     if (!backendOk) return toast('Backend not running - use Export to save a file instead', 'error');
     try {
-      const data = JSON.parse(JSON.stringify(topo));
+      const data = fileTopo(topo);
       if (projectId && !asNew) {
         await api.updateProject(projectId, { name: nm, data });
         setProject(projectId, nm);
@@ -749,7 +788,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panel px-3 py-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-1.5">
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panel px-3 py-1.5 select-none max-md:flex-nowrap max-md:overflow-x-auto max-md:px-1.5">
       <button className="hidden shrink-0 cursor-pointer rounded-md p-1.5 text-muted max-md:block" aria-label="Menu" onClick={() => useMenu.getState().setOpen(true)}>
         <Menu size={20} />
       </button>
@@ -774,7 +813,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
       <Button size="sm" onClick={() => (setName(projectName + ' copy'), setSaveAs(true))} title="Save as a new project">
         <SaveAll size={14} /> <span className="max-md:hidden">Save as</span>
       </Button>
-      <Button size="sm" onClick={() => download(`${projectName.replace(/[^\w-]+/g, '_')}.packetshala.json`, JSON.stringify({ app: 'PacketShala', type: 'topology', name: projectName, topology: topo }, null, 1))} title="Export to a .json file">
+      <Button size="sm" onClick={() => download(`${projectName.replace(/[^\w-]+/g, '_')}.packetshala.json`, JSON.stringify({ app: 'PacketShala', type: 'topology', name: projectName, topology: fileTopo(topo) }, null, 1))} title="Export to a .json file">
         <Download size={14} /> <span className="max-md:hidden">Export</span>
       </Button>
       <Button size="sm" onClick={() => fileRef.current?.click()} title="Import a PacketShala .json file (Packet Tracer .pkt files cannot be opened)">
@@ -814,6 +853,7 @@ function Toolbar({ onFlow, flowOpen }: { onFlow: () => void; flowOpen: boolean }
           }
         }}
       />
+      {!mission && <ShareButton />}
       {!mission && (
         <Button
           size="sm"

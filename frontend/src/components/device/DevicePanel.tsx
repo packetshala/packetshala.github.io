@@ -1,5 +1,7 @@
-import { useEffect, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { Copy, Globe, Power, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { Bookmark, Copy, Globe, Image as ImageIcon, Power, Trash2, X } from 'lucide-react';
+import { addPic, readPicture } from '../../lib/pics';
+import { saveTemplate, useTemplates } from '../../lib/templates';
 import { hasHardware } from '../../engine/hardware';
 import { powerOn } from '../../engine/hwops';
 import { consoleTarget } from '../../engine/cables';
@@ -166,7 +168,7 @@ function Header({ dev, onClose, compact, headerProps, actions }: { dev: Device; 
   };
   return (
     <div {...headerProps} className={cx('flex items-center gap-2 border-b border-line px-3 py-2', headerProps?.className)}>
-      <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={compact ? 28 : 34} />
+      <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={compact ? 28 : 34} pic={dev.icon && topo.pics?.[dev.icon]} />
       <div className="min-w-0 flex-1">
         <input
           value={name}
@@ -391,6 +393,75 @@ const HOST_INFO = {
   macos: ['ifconfig', 'netstat -rn', 'arp -a', 'scutil --dns'],
 };
 
+/** own picture instead of the icon, and the device as a template */
+function OwnLook({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const mutate = useSim((s) => s.mutate);
+  const snapshot = useSim((s) => s.snapshot);
+  const exam = useSim((s) => s.mission?.kind === 'exam');
+  const toast = useApp((s) => s.toast);
+  const file = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState<string | null>(null);
+  const templates = useTemplates((s) => s.list);
+  if (exam) return null;
+  const pick = async (f: File) => {
+    try {
+      const p = await readPicture(f, 128, true);
+      snapshot();
+      mutate((t) => void (t.devices[dev.id].icon = addPic(t, p.data)));
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+  const keep = () => {
+    const n = name!.trim().slice(0, 30);
+    if (!n) return;
+    if (templates.some((x) => x.name === n) && !confirm(`Replace the template "${n}"?`)) return;
+    saveTemplate(topo, dev, n);
+    setName(null);
+    toast(`Template "${n}" saved: you find it below the devices, in "My templates".`, 'ok');
+  };
+  return (
+    <section className="space-y-2">
+      <h4 className="font-semibold">Icon and template</h4>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={() => file.current?.click()} title="Show an own picture on the canvas">
+          <ImageIcon size={14} /> Own icon…
+        </Button>
+        {dev.icon && (
+          <Button size="sm" onClick={() => (snapshot(), mutate((t) => void delete t.devices[dev.id].icon))}>
+            Normal icon
+          </Button>
+        )}
+        {name === null ? (
+          <Button size="sm" onClick={() => setName(dev.name)} title="Save this device with its modules and configuration, to place it again in any network">
+            <Bookmark size={14} /> Save as template
+          </Button>
+        ) : (
+          <span className="flex gap-1">
+            <Input value={name} autoFocus onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && keep()} aria-label="Name of the template" className="!w-40" />
+            <Button size="sm" variant="primary" onClick={keep} disabled={!name.trim()}>
+              Save
+            </Button>
+          </span>
+        )}
+        <input
+          ref={file}
+          type="file"
+          accept="image/*"
+          hidden
+          aria-label="Icon file"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void pick(f);
+          }}
+        />
+      </div>
+    </section>
+  );
+}
+
 function Info({ dev }: { dev: Device }) {
   const topo = useSim((s) => s.topo);
   const version = useSim((s) => s.version);
@@ -448,6 +519,7 @@ function Info({ dev }: { dev: Device }) {
           <pre tabIndex={0} className="max-h-[420px] overflow-auto rounded-md bg-term p-3 font-mono text-xs leading-snug text-termfg">{output || '(no output)'}</pre>
         </div>
       )}
+      <OwnLook dev={dev} />
       {st.warnings.length > 0 && (
         <Callout tone="warn" title="Simulator warnings">
           <ul>

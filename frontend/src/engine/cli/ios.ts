@@ -33,6 +33,7 @@ import { registerQos } from './qos';
 import { registerWan } from './wan';
 import { registerSecurity } from './security';
 import { registerAsa } from './asa';
+import { defaultAsa, isAsaModel } from '../asa';
 import { registerFlow } from './flowcmd';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
@@ -1117,6 +1118,7 @@ export function restoreStartup(topo: Topology, d: Device, merge: boolean, ignore
   } else if (!merge) {
     const macs = new Map(d.interfaces.map((i) => [i.name, i.mac]));
     d.ios = defaultIos(d.type);
+    if (d.type === 'firewall' && isAsaModel(d.hw?.model)) d.ios.asa = defaultAsa();
     d.hostname = factoryName(d.type);
     d.interfaces = buildInterfaces(topo, d.type, d.hw);
     for (const i of d.interfaces) if (macs.has(i.name)) i.mac = macs.get(i.name)!;

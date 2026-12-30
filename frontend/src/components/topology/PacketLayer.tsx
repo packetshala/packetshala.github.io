@@ -7,6 +7,7 @@ import { isCalm } from '../../lib/usePhone';
 import { devicesOf, marksOf, momentOf, wiresOf, type Mark, type SimView } from '../../engine/flow';
 import type { SimStep, SimWire } from '../../engine/types';
 import { center, ICON_BOX } from './geometry';
+import { shownAs } from '../../engine/clusters';
 import { kindLabel, shortLabel, stepColor, stepTime } from './flowStyle';
 
 /** parallel cables lie side by side: how far each one is moved, seen from its first end */
@@ -24,16 +25,19 @@ export function EnvelopeIcon({ color, size = 28, className }: { color: string; s
 const pill = 'absolute rounded px-1 text-[10px] leading-[14px] font-bold whitespace-nowrap text-white shadow';
 
 function Envelope({ wire, lanes, color, label, side = 0 }: { wire: SimWire; lanes: Lanes; color: string; label?: string; side?: number }) {
-  const a = useInternalNode(wire.from);
-  const b = useInternalNode(wire.to);
-  if (!a || !b) return null;
+  // the devices of a closed cluster are drawn as its cloud
+  const from1 = useSim((s) => shownAs(s.topo, wire.from));
+  const to1 = useSim((s) => shownAs(s.topo, wire.to));
+  const a = useInternalNode(from1);
+  const b = useInternalNode(to1);
+  if (!a || !b || from1 === to1) return null;
   const p = center(a);
   const q = center(b);
   const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
   const ux = (q.x - p.x) / len;
   const uy = (q.y - p.y) / len;
   const lane = lanes.get(wire.linkId);
-  const off = (lane ? lane.off * (lane.a === wire.from ? 1 : -1) : 0) + side;
+  const off = (lane ? lane.off * (lane.a === from1 ? 1 : -1) : 0) + side;
   // from the edge of one icon to the edge of the other
   const gap = Math.min(ICON_BOX / 2 + 4, len / 3);
   const stop = Math.min(ICON_BOX / 2 + 18, len / 3); // a little earlier: its label must not cover the receiver
@@ -69,7 +73,7 @@ function Envelope({ wire, lanes, color, label, side = 0 }: { wire: SimWire; lane
 }
 
 function DeviceMark({ id, mark, color, text, late }: { id: string; mark: Mark; color: string; text?: string; late?: boolean }) {
-  const n = useInternalNode(id);
+  const n = useInternalNode(useSim((s) => shownAs(s.topo, id)));
   if (!n) return null;
   const c = center(n);
   const tone = mark === 'drop' ? 'var(--c-bad)' : mark === 'done' ? 'var(--nl-done)' : mark === 'ignore' ? '#64748b' : color;
@@ -198,7 +202,7 @@ export function useFollowPacket(area: RefObject<HTMLDivElement | null>, width: n
       if (!r) return;
       if (seen.current.sim !== sim) seen.current = { sim, at: Date.now() };
       const zoom = rf.getZoom();
-      const there = (ids: string[]) => ids.filter((id) => rf.getInternalNode(id));
+      const there = (ids: string[]) => [...new Set(ids.map((id) => shownAs(useSim.getState().topo, id)))].filter((id) => rf.getInternalNode(id));
       // the small map covers a corner: devices below it count as hidden, and the view keeps clear of it
       const m = area.current?.querySelector('.react-flow__minimap')?.getBoundingClientRect();
       const low = !!m && m.height / r.height <= m.width / r.width;

@@ -12,6 +12,7 @@ import {
   Position,
   ConnectionMode,
   EdgeLabelRenderer,
+  ViewportPortal,
   useInternalNode,
   useReactFlow,
   type Node,
@@ -30,9 +31,12 @@ import type { CableType, CanvasNote, Device, DeviceType, Link, Topology } from '
 import { DeviceIcon } from '../DeviceIcon';
 import { isConsoleCable, isSerialCable } from '../../engine/cables';
 import { cx } from '../ui';
-import { usePref } from '../../lib/prefs';
+import { readPref, usePref } from '../../lib/prefs';
 import { DeviceHoverCard } from './DeviceHoverCard';
 import { ShapeNodeView, type ShapeNode } from './Shapes';
+import { ClusterNodeView, type ClusterNode } from './Clusters';
+import { clusterBox, moveCluster, shownAs } from '../../engine/clusters';
+import { snapTo, type Snap } from '../../lib/arrange';
 import { endState, maskBits, type EndState } from './deviceInfo';
 import { momentOf } from '../../engine/flow';
 import { edgeLayout, midLabelOffset } from './edgeLabels';
@@ -58,14 +62,19 @@ const NO_OFF = { dx: 0, dy: 0 };
 const MAP_MIN = 100;
 const MAP_MAX = 420;
 
-export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean; off?: boolean; tel?: { num?: string; call?: 'calling' | 'ringing' | 'talking' } }, 'device'>;
+export type DevNode = Node<{ dev: Device; ips: string[]; showIps: boolean; problem: boolean; connecting: boolean; off?: boolean; pic?: string; tel?: { num?: string; call?: 'calling' | 'ringing' | 'talking' } }, 'device'>;
 export type NoteNode = Node<{ note: CanvasNote }, 'note'>;
-type AnyNode = DevNode | NoteNode | ShapeNode;
+type AnyNode = DevNode | NoteNode | ShapeNode | ClusterNode;
 export type LinkEdge = Edge<
   {
     link: Link;
+    /** names of the devices at both ends */
+    ownA: string;
+    ownB: string;
     idx: number;
     total: number;
+    /** distance of parallel cables */
+    gap: number;
     aState: EndState;
     bState: EndState;
     showPorts: boolean;
@@ -88,7 +97,7 @@ export type LinkEdge = Edge<
 const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<DevNode>) {
   const portLit = usePortHover((st) => !!st.k && st.k.startsWith(`${id}|`));
   const sender = useSim((s) => s.pduPick?.from === id);
-  const { dev, ips, showIps, connecting, off, tel } = data;
+  const { dev, ips, showIps, connecting, off, tel, pic } = data;
   const [hover, setHover] = useState<DOMRect | null>(null);
   const [editing, setEditing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -142,7 +151,7 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
         )}
       >
         <div className={off ? 'opacity-35 grayscale' : undefined}>
-          <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={46} />
+          <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={46} pic={pic} />
         </div>
         {off && <span className="absolute top-0 right-0 rounded bg-bad px-1 text-[9px] font-bold whitespace-nowrap text-white">{dev.hw?.off ? 'OFF' : 'NO POWER'}</span>}
         {!off && tel?.call && (
@@ -362,7 +371,7 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
   const ux = dx / len;
   const uy = dy / len;
   // offset parallel links
-  const off = (data.idx - (data.total - 1) / 2) * 12;
+  const off = (data.idx - (data.total - 1) / 2) * data.gap;
   const nx = -uy * off;
   const ny = ux * off;
   const x1 = a.x + nx;
@@ -503,8 +512,8 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
       )}
       {data.showPorts && data.link.cable !== 'wireless' && (
         <EdgeLabelRenderer>
-          <PortLabel x={posA.x} y={posA.y} linkId={data.link.id} end="a" off={offA} port={portA + dceA} ip={ipA} k={keyA} owner={sn.data && 'dev' in sn.data ? (sn.data as { dev: Device }).dev.name : ''} full={data.link.a.iface} lit={hoverK === keyA} />
-          <PortLabel x={posB.x} y={posB.y} linkId={data.link.id} end="b" off={offB} port={portB + dceB} ip={ipB} k={keyB} owner={tn.data && 'dev' in tn.data ? (tn.data as { dev: Device }).dev.name : ''} full={data.link.b.iface} lit={hoverK === keyB} />
+          <PortLabel x={posA.x} y={posA.y} linkId={data.link.id} end="a" off={offA} port={portA + dceA} ip={ipA} k={keyA} owner={data.ownA} full={data.link.a.iface} lit={hoverK === keyA} />
+          <PortLabel x={posB.x} y={posB.y} linkId={data.link.id} end="b" off={offB} port={portB + dceB} ip={ipB} k={keyB} owner={data.ownB} full={data.link.b.iface} lit={hoverK === keyB} />
         </EdgeLabelRenderer>
       )}
       {data.load && (
@@ -669,7 +678,7 @@ function PortLabel({
   );
 }
 
-const nodeTypes = { device: DeviceNode, note: NoteNodeView, shape: ShapeNodeView };
+const nodeTypes = { device: DeviceNode, note: NoteNodeView, shape: ShapeNodeView, cluster: ClusterNodeView };
 const edgeTypes = { link: LinkEdgeView };
 
 // ---------------------------------------------------------------------------
@@ -730,19 +739,29 @@ export function buildFlow(
     const { e, p } = best;
     return { pct: Math.round((p.offered / p.cap) * 100), text: `${topo.devices[e.device].name} ${shortIfName(e.iface)} sends ${rateText(p.sent)} of ${rateText(p.cap)}${p.offered > p.sent * 1.001 ? `; ${rateText(p.offered)} want to go out` : ''}` };
   };
-  const nodes: AnyNode[] = Object.values(topo.devices).map((d) => ({
+  const nodes: AnyNode[] = Object.values(topo.devices).filter((d) => shownAs(topo, d.id) === d.id).map((d) => ({
     id: d.id,
     type: 'device',
     position: { x: d.x, y: d.y },
     selected: d.id === opts.selected,
-    data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting, off: st.off.has(d.id), ...(d.type === 'ipphone' ? { tel: { num: regs?.get(d.id)?.number, call: d.runtime.call?.state } } : {}) },
+    data: { dev: d, ips: deviceIps(d, onCable), showIps: opts.showIps, problem: false, connecting: opts.connecting, off: st.off.has(d.id), pic: d.icon && topo.pics?.[d.icon], ...(d.type === 'ipphone' ? { tel: { num: regs?.get(d.id)?.number, call: d.runtime.call?.state } } : {}) },
   }));
   // drawings lie behind everything; only their outline and text take the mouse
-  nodes.unshift(...(topo.shapes || []).map((s): ShapeNode => ({ id: s.id, type: 'shape', position: { x: s.x, y: s.y }, width: s.w, height: s.h, zIndex: -2, connectable: false, style: { pointerEvents: 'none' }, data: { shape: s, locked: opts.exam } })));
+  nodes.unshift(...(topo.shapes || []).map((s): ShapeNode => ({ id: s.id, type: 'shape', position: { x: s.x, y: s.y }, width: s.w, height: s.h, zIndex: s.kind === 'image' ? -3 : -2, connectable: false, draggable: !s.lock, selectable: !s.lock, style: { pointerEvents: 'none' }, data: { shape: s, locked: opts.exam, pic: s.pic && topo.pics?.[s.pic] } })));
+  for (const c of topo.clusters ?? []) {
+    const count = c.ids.filter((i) => topo.devices[i]).length;
+    if (!count) continue;
+    const b = clusterBox(topo, c);
+    nodes.push(
+      c.open
+        ? { id: c.id, type: 'cluster', position: { x: b.x, y: b.y }, width: b.w, height: b.h, zIndex: -2, connectable: false, draggable: false, selectable: false, deletable: false, style: { pointerEvents: 'none' }, data: { cluster: c, count, locked: opts.exam } }
+        : { id: c.id, type: 'cluster', position: { x: c.x, y: c.y }, connectable: false, data: { cluster: c, count, locked: opts.exam } },
+    );
+  }
   // reach of access points with a limited range
   nodes.unshift(
     ...Object.values(topo.devices)
-      .filter((d) => d.ssids && d.radio?.range && !st.off.has(d.id))
+      .filter((d) => d.ssids && d.radio?.range && !st.off.has(d.id) && shownAs(topo, d.id) === d.id)
       .map((d): ShapeNode => {
         const r = d.radio!.range! * PX;
         return { id: `range-${d.id}`, type: 'shape', position: { x: d.x + 38 - r, y: d.y + 37 - r }, width: 2 * r, height: 2 * r, zIndex: -2, connectable: false, draggable: false, selectable: false, style: { pointerEvents: 'none' }, data: { shape: { id: `range-${d.id}`, kind: 'ellipse', x: 0, y: 0, w: 2 * r, h: 2 * r, color: '#3a9e4f', dash: true }, locked: true } };
@@ -757,7 +776,9 @@ export function buildFlow(
     return w ? [{ id: `cap-${d.id}`, a: { device: d.id, iface: 'CAPWAP' }, b: { device: w.id, iface: 'CAPWAP' }, cable: 'wireless' as const, derived: true }] : [];
   });
   for (const l of [...st.links, ...consoles, ...tunnels]) {
-    const k = [l.a.device, l.b.device].sort().join('~');
+    const [a, b] = [shownAs(topo, l.a.device), shownAs(topo, l.b.device)];
+    if (a === b) continue; // inside a closed cluster
+    const k = [a, b].sort().join('~');
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(l);
   }
@@ -767,8 +788,8 @@ export function buildFlow(
       edges.push({
         id: l.id,
         type: 'link',
-        source: l.a.device,
-        target: l.b.device,
+        source: shownAs(topo, l.a.device),
+        target: shownAs(topo, l.b.device),
         sourceHandle: 'c',
         targetHandle: 'c',
         selected: l.id === opts.selectedLink,
@@ -776,8 +797,12 @@ export function buildFlow(
         deletable: !l.derived,
         data: {
           link: l,
+          ownA: topo.devices[l.a.device]?.name ?? '',
+          ownB: topo.devices[l.b.device]?.name ?? '',
           idx,
           total: list.length,
+          // cables to different devices of a cluster: room for their port names
+          gap: shownAs(topo, l.a.device) !== l.a.device || shownAs(topo, l.b.device) !== l.b.device ? Math.min(44, 160 / list.length) : 12,
           aState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.a.device, l.a.iface),
           bState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.b.device, l.b.iface),
           showPorts: opts.showPorts,
@@ -830,7 +855,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [topo, version, showIps, showPorts, selected, selectedLink, connecting, picking, exam],
   );
-  const lanes = useMemo<Lanes>(() => new Map(flow.edges.map((e) => [e.id, { a: e.source, off: (e.data!.idx - (e.data!.total - 1) / 2) * 12 }])), [flow]);
+  const lanes = useMemo<Lanes>(() => new Map(flow.edges.map((e) => [e.id, { a: e.source, off: (e.data!.idx - (e.data!.total - 1) / 2) * e.data!.gap }])), [flow]);
   const [nodes, setNodes] = useState<AnyNode[]>(flow.nodes);
   // a new network state keeps the selected notes and drawings selected
   const fresh = useRef<string | null>(null);
@@ -862,13 +887,45 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
     }
   }, [topo, rf]);
 
-  const onNodesChange = useCallback((changes: NodeChangeset<AnyNode>) => {
-    setNodes((ns) => changes.applyTo(ns));
+  // a dragged device jumps into line with the others
+  const [guide, setGuide] = useState<Snap | null>(null);
+  const snapped = useRef<{ id: string; at: Snap } | null>(null);
+  const [guides, setGuides] = useState(() => readPref('canvas.guides', true));
+  useEffect(() => {
+    const on = () => setGuides(readPref('canvas.guides', true));
+    window.addEventListener('packetshala-guides', on);
+    return () => window.removeEventListener('packetshala-guides', on);
   }, []);
+  const nodesNow = useRef(nodes);
+  nodesNow.current = nodes;
+  const onNodesChange = useCallback(
+    (changes: NodeChangeset<AnyNode>) => {
+      const next = changes.applyTo(nodesNow.current);
+      const drag = guides ? next.filter((n) => n.dragging) : [];
+      let shown = next;
+      if (drag.length === 1 && (drag[0].type === 'device' || drag[0].type === 'cluster')) {
+        const box = (n: AnyNode) => ({ id: n.id, x: n.position.x, y: n.position.y, w: n.measured?.width ?? 60 });
+        const at = snapTo(box(drag[0]), next.filter((n) => n.id !== drag[0].id && (n.type === 'device' || (n.type === 'cluster' && n.draggable !== false))).map(box));
+        snapped.current = { id: drag[0].id, at };
+        shown = next.map((n) => (n.id === drag[0].id ? { ...n, position: { x: at.x, y: at.y } } : n));
+        setGuide(at.gx !== undefined || at.gy !== undefined ? at : null);
+      }
+      nodesNow.current = shown;
+      setNodes(shown);
+    },
+    [guides],
+  );
 
   const onDragStop = useCallback(
     (_: unknown, node: AnyNode, dragged: AnyNode[]) => {
-      for (const n of dragged?.length ? dragged : [node]) {
+      setGuide(null);
+      const list = dragged?.length ? dragged : [node];
+      const snap = list.length === 1 && snapped.current?.id === list[0].id ? snapped.current.at : null;
+      snapped.current = null;
+      for (const m of list) {
+        const n = snap ? { ...m, position: { x: snap.x, y: snap.y } } : m;
+        const cl = topo.clusters?.find((x) => x.id === n.id);
+        if (cl) moveCluster(topo, cl, n.position.x, n.position.y);
         const d = topo.devices[n.id];
         if (d) {
           d.x = Math.round(n.position.x);
@@ -895,7 +952,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
   const onConnect = useCallback(
     (c: Connection) => {
       if (readOnly || !c.source || !c.target || c.source === c.target) return;
-      if (!topo.devices[c.source] || !topo.devices[c.target]) return;
+      if (!topo.devices[c.source] || !topo.devices[c.target]) return useApp.getState().toast('Open the cluster first (double-click the cloud), then connect the device inside.', 'info');
       onRequestConnect(c.source, c.target);
     },
     [onRequestConnect, readOnly, topo],
@@ -911,7 +968,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         select(null);
         fresh.current = useSim.getState().addShape(pl.type, p.x, p.y);
       } else {
-        addDevice(pl.type, Math.round(p.x - 30), Math.round(p.y - ICON_BOX / 2));
+        addDevice(pl.type as DeviceType, Math.round(p.x - 30), Math.round(p.y - ICON_BOX / 2), pl.tpl);
         // sticky mode (Ctrl+click in the palette): keep placing, don't open each new device
         if (pl.sticky) set({ selected: null });
       }
@@ -999,6 +1056,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         }
         onNodeClick={(e, n) => {
           if (placing) return placeAt(e.clientX, e.clientY);
+          if (n.type === 'cluster' && (cableMode || picking)) return useApp.getState().toast('Open the cluster first (double-click the cloud), then click the device inside.', 'info');
           if (n.type !== 'device') return;
           if (picking) return useSim.getState().pickPdu(n.id);
           if (cableMode) {
@@ -1037,13 +1095,19 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         proOptions={{ hideAttribution: true }}
       >
         <PacketLayer lanes={lanes} />
+        {guide && (
+          <ViewportPortal>
+            {guide.gx !== undefined && <div className="pointer-events-none absolute w-px bg-accent" style={{ left: guide.gx, top: guide.y - 3000, height: 6000 }} data-testid="guide" />}
+            {guide.gy !== undefined && <div className="pointer-events-none absolute h-px bg-accent" style={{ top: guide.gy, left: guide.x - 4000, width: 8000 }} data-testid="guide" />}
+          </ViewportPortal>
+        )}
         <Background gap={24} size={1} color="var(--c-line)" />
         <Controls showInteractive={false}>
           {!phone && <ControlButton onClick={() => setMapOn(!mapOn)} title={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-label={mapOn ? 'Hide the overview map' : 'Show the overview map'} aria-pressed={mapOn}>
             <MapIcon size={14} />
           </ControlButton>}
         </Controls>
-        {mapOn && !phone && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'note' ? '#e3cf5a' : n.type === 'shape' ? 'var(--c-panel2)' : 'var(--c-accent)')} maskColor="rgba(0,0,0,.25)" style={{ background: 'var(--c-panel)', width: mapW, height: mapH }} />}
+        {mapOn && !phone && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'note' ? '#e3cf5a' : n.type === 'cluster' && n.width ? 'transparent' : n.type === 'shape' ? 'var(--c-panel2)' : 'var(--c-accent)')} maskColor="rgba(0,0,0,.25)" style={{ background: 'var(--c-panel)', width: mapW, height: mapH }} />}
       </ReactFlow>
       {mapOn && !phone && (
         <div
@@ -1065,7 +1129,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       )}
       {placing && ghost && (
         <div className="pointer-events-none absolute z-10 opacity-60" style={{ left: ghost.x - 23, top: ghost.y - 23 }}>
-          {placing.type === 'note' ? <div className="rounded border border-[#e3cf5a] bg-[#fff6b3] px-2 py-1 text-[11px] text-[#3b3200]">Note</div> : placing.type === 'rect' || placing.type === 'ellipse' || placing.type === 'line' ? <div className={cx('border-2 border-accent', placing.type === 'line' ? 'mt-6 w-24 border-b-0' : 'h-14 w-20', placing.type === 'ellipse' ? 'rounded-[50%]' : 'rounded-md')} /> : <DeviceIcon type={placing.type} size={46} />}
+          {placing.type === 'note' ? <div className="rounded border border-[#e3cf5a] bg-[#fff6b3] px-2 py-1 text-[11px] text-[#3b3200]">Note</div> : placing.type === 'rect' || placing.type === 'ellipse' || placing.type === 'line' ? <div className={cx('border-2 border-accent', placing.type === 'line' ? 'mt-6 w-24 border-b-0' : 'h-14 w-20', placing.type === 'ellipse' ? 'rounded-[50%]' : 'rounded-md')} /> : <DeviceIcon type={placing.type as DeviceType} size={46} />}
         </div>
       )}
     </div>

@@ -9,6 +9,9 @@ import { nextJob } from '../engine/cli/session';
 import type { OwnPacket } from '../engine/own';
 import { netTime } from '../engine/time';
 import { readPref, savePref } from './prefs';
+import { addPic, tidyPics } from './pics';
+import { fromTemplate, useTemplates } from './templates';
+import { tidyClusters } from '../engine/clusters';
 import type { OwnLab } from '../engine/ownlab';
 import { createDevice, emptyTopology, findIface, isIosDevice, newId, mkIface } from '../engine/devices';
 import { bootPhones } from '../engine/telephony';
@@ -224,7 +227,7 @@ interface SimState {
   cable: CableType | 'auto';
   pendingConnect: { a: string; b: string; sticky?: boolean } | null;
   /** palette tool: click the canvas to place this device (sticky = Ctrl+click, keeps placing) */
-  placing: { type: DeviceType | 'note' | Shape['kind']; sticky: boolean } | null;
+  placing: { type: DeviceType | 'note' | Shape['kind']; sticky: boolean; tpl?: string } | null;
   /** canvas-level undo / redo (JSON snapshots of the topology) */
   past: string[];
   future: string[];
@@ -247,7 +250,7 @@ interface SimState {
   during: <T>(f: () => T) => T;
   select: (id: string | null) => void;
   selectLink: (id: string | null) => void;
-  addDevice: (type: DeviceType, x: number, y: number) => string;
+  addDevice: (type: DeviceType, x: number, y: number, tpl?: string) => string;
   removeDevice: (id: string) => void;
   duplicateDevice: (id: string) => void;
   connect: (a: string, ai: string, b: string, bi: string, cable: CableType) => string | null;
@@ -298,7 +301,7 @@ function autosave(s: SimState) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
-      localStorage.setItem('netlab.workspace', JSON.stringify({ topo: s.topo, projectId: s.projectId, projectName: s.projectName, mission: s.mission }));
+      localStorage.setItem('netlab.workspace', JSON.stringify({ topo: fileTopo(s.topo), projectId: s.projectId, projectName: s.projectName, mission: s.mission }));
     } catch {
       /* storage full - ignore */
     }
@@ -307,12 +310,25 @@ function autosave(s: SimState) {
 
 /** from now on the time of this network runs; it starts with all ports and elections settled */
 function begin(t: Topology) {
+  tidyPics(t);
+  tidyClusters(t);
   t.live = true;
   t.quick = !readPref('live.waits', true);
   for (const d of Object.values(t.devices)) delete d.runtime.startsAt;
   t.rev++;
   watch(t);
 }
+
+/** a copy of the network for a file, a project or the workspace */
+export function fileTopo(t: Topology): Topology {
+  const c = JSON.parse(JSON.stringify(t)) as Topology;
+  tidyClusters(c);
+  tidyPics(c);
+  return c;
+}
+/** undo steps hold the network without its pictures: those are big, and never change */
+const pack = (t: Topology) => JSON.stringify({ ...t, pics: undefined });
+const unpack = (s: string, now: Topology): Topology => ({ ...(JSON.parse(s) as Topology), ...(now.pics ? { pics: now.pics } : {}) });
 
 const initial = loadWorkspace();
 begin(initial.topo);
@@ -459,10 +475,12 @@ export const useSim = create<SimState>((set, get) => ({
   },
   select: (id) => set({ selected: id, selectedLink: null }),
   selectLink: (id) => set({ selectedLink: id, selected: null }),
-  addDevice: (type, x, y) => {
+  addDevice: (type, x, y, tpl) => {
     get().snapshot();
     const t = get().topo;
-    const d = createDevice(t, type, { x, y, model: hasHardware(type) ? get().newModels[type] : undefined });
+    const own = tpl ? useTemplates.getState().list.find((k) => k.id === tpl) : undefined;
+    const d = own ? fromTemplate(t, own, x, y) : createDevice(t, type, { x, y, model: hasHardware(type) ? get().newModels[type] : undefined });
+    if (own?.pic) d.icon = addPic(t, own.pic);
     t.devices[d.id] = d;
     t.rev++;
     get().touch();
@@ -476,6 +494,7 @@ export const useSim = create<SimState>((set, get) => ({
     delete t.devices[id];
     t.links = t.links.filter((l) => l.a.device !== id && l.b.device !== id);
     if (t.traffic) t.traffic = t.traffic.filter((f) => f.from !== id);
+    tidyClusters(t);
     sessions.delete(id);
     t.rev++;
     set({ selected: null });
@@ -522,23 +541,23 @@ export const useSim = create<SimState>((set, get) => ({
     get().touch();
   },
   snapshot: () => {
-    const past = [...get().past, JSON.stringify(get().topo)];
+    const past = [...get().past, pack(get().topo)];
     if (past.length > HISTORY) past.shift();
     set({ past, future: [] });
   },
   undo: () => {
     const { past, future, topo } = get();
     if (!past.length) return false;
-    const prev = JSON.parse(past[past.length - 1]) as Topology;
-    set({ past: past.slice(0, -1), future: [...future, JSON.stringify(topo)] });
+    const prev = unpack(past[past.length - 1], topo);
+    set({ past: past.slice(0, -1), future: [...future, pack(topo)] });
     restore(prev);
     return true;
   },
   redo: () => {
     const { past, future, topo } = get();
     if (!future.length) return false;
-    const next = JSON.parse(future[future.length - 1]) as Topology;
-    set({ future: future.slice(0, -1), past: [...past, JSON.stringify(topo)] });
+    const next = unpack(future[future.length - 1], topo);
+    set({ future: future.slice(0, -1), past: [...past, pack(topo)] });
     restore(next);
     return true;
   },
@@ -601,7 +620,8 @@ export const useSim = create<SimState>((set, get) => ({
   },
   removeMany: (deviceIds, linkIds, noteIds = []) => {
     const t = get().topo;
-    const dev = new Set(deviceIds.filter((i) => t.devices[i]));
+    // a closed cluster stands for its devices
+    const dev = new Set([...deviceIds, ...(t.clusters ?? []).filter((c) => noteIds.includes(c.id) && !c.open).flatMap((c) => c.ids)].filter((i) => t.devices[i]));
     const lnk = new Set(linkIds);
     const nts = new Set(noteIds);
     const hits = dev.size + t.links.filter((l) => lnk.has(l.id)).length + (t.notes || []).filter((n) => nts.has(n.id)).length;
@@ -614,6 +634,7 @@ export const useSim = create<SimState>((set, get) => ({
     t.links = t.links.filter((l) => !lnk.has(l.id) && !dev.has(l.a.device) && !dev.has(l.b.device));
     t.notes = (t.notes || []).filter((n) => !nts.has(n.id));
     if (t.shapes) t.shapes = t.shapes.filter((x) => !nts.has(x.id));
+    tidyClusters(t);
     t.rev++;
     set({ selected: null, selectedLink: null });
     get().touch();

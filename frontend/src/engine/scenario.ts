@@ -40,7 +40,7 @@ export interface ScenarioSpec {
   notes?: { x: number; y: number; text: string }[];
 }
 
-export const ERR = /^Bad mask|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inconsistent|Command rejected|Unrecognized)|overlaps with|^Command rejected|Internal simulator error|is not a valid|does not exist on/i;
+export const ERR = /^Bad mask|^ERROR:|^%\s*(Invalid|Incomplete|Ambiguous|Bad|Unknown|Inconsistent|Command rejected|Unrecognized)|overlaps with|^Command rejected|Internal simulator error|is not a valid|does not exist on/i;
 
 /** Run a configuration script (global config mode) on a device. Returns error lines. */
 export function applyConfig(topo: Topology, deviceId: string, script: string): string[] {

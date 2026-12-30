@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useEffect, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useEffect, type ReactNode, type ButtonHTMLAttributes, type ComponentProps, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { X, CheckCircle2, XCircle, AlertTriangle, Info } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { ALL_NAV } from './nav';
@@ -67,7 +67,7 @@ export function Status({ ok, warn, children }: { ok: boolean; warn?: boolean; ch
   );
 }
 
-export function Input({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...p }: ComponentProps<'input'>) {
   return <input {...p} className={cx('w-full rounded-md border border-line bg-panel2 px-2 py-1.5 text-sm outline-none focus:border-accent', className)} />;
 }
 export function Textarea({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
