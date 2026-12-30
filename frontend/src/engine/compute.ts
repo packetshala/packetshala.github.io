@@ -413,7 +413,7 @@ export function computeState(topo: Topology): DerivedState {
   // ---- physical / loopback / sub-interface status
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
-      if (i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless' || i.kind === 'modem' || i.kind === 'coax') {
+      if (i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless' || i.kind === 'modem' || i.kind === 'coax' || i.kind === 'pin') {
         const admin = !i.shutdown;
         const err = errOf(d, i);
         let line = false;

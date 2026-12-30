@@ -28,7 +28,8 @@ import { getState } from '../../engine/compute';
 import { phoneRegs } from '../../engine/telephony';
 import { shortIfName, isIosDevice } from '../../engine/devices';
 import type { CableType, CanvasNote, Device, DeviceType, Link, Topology } from '../../engine/types';
-import { DeviceIcon } from '../DeviceIcon';
+import { DeviceIcon, iconOf } from '../DeviceIcon';
+import { brief, pokeThing } from '../../engine/things';
 import { isConsoleCable, isSerialCable } from '../../engine/cables';
 import { cx } from '../ui';
 import { readPref, usePref } from '../../lib/prefs';
@@ -151,7 +152,7 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
         )}
       >
         <div className={off ? 'opacity-35 grayscale' : undefined}>
-          <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={46} pic={pic} />
+          <DeviceIcon {...iconOf(dev)} size={46} pic={pic} />
         </div>
         {off && <span className="absolute top-0 right-0 rounded bg-bad px-1 text-[9px] font-bold whitespace-nowrap text-white">{dev.hw?.off ? 'OFF' : 'NO POWER'}</span>}
         {!off && tel?.call && (
@@ -175,6 +176,7 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
           {dev.name}
         </div>
       )}
+      {dev.thing && !off && <div className="mt-px rounded bg-panel px-1 text-[10.5px] leading-tight font-semibold whitespace-nowrap text-accent" data-testid={`thing-${dev.name}`}>{brief(dev)}</div>}
       {showIps && (ips.length > 0 || tel?.num) && (
         <div className="mt-px flex flex-col items-center rounded bg-panel px-1">
           {tel?.num && <div className="font-mono text-[10.5px] leading-tight font-bold whitespace-nowrap text-accent">Tel. {tel.num}</div>}
@@ -313,6 +315,7 @@ const CABLE_STYLE: Record<CableType, { color: string; dash?: string; width: numb
   'usb-console': { color: '#a78bfa', width: 1.8, label: 'USB console' },
   phone: { color: '#c9a227', width: 1.8, label: 'Phone line' },
   coax: { color: '#3b82f6', width: 2.6, label: 'Coaxial cable' },
+  iot: { color: '#e879a6', width: 1.8, label: 'IoT cable' },
   octal: { color: '#2dd4bf', dash: '8 3', width: 1.8, label: 'Octal cable (terminal server)' },
   wireless: { color: '#3a9e4f', dash: '3 5', width: 1.5, label: 'Wireless association' },
 };
@@ -986,7 +989,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       const type = e.dataTransfer.getData('application/packetshala-device') as DeviceType;
       if (!type || readOnly) return;
       const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      addDevice(type, Math.round(p.x - 30), Math.round(p.y - 25));
+      addDevice(type, Math.round(p.x - 30), Math.round(p.y - 25), undefined, e.dataTransfer.getData('application/packetshala-model') || undefined);
     },
     [rf, addDevice, readOnly],
   );
@@ -1058,6 +1061,8 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
           if (placing) return placeAt(e.clientX, e.clientY);
           if (n.type === 'cluster' && (cableMode || picking)) return useApp.getState().toast('Open the cluster first (double-click the cloud), then click the device inside.', 'info');
           if (n.type !== 'device') return;
+          const own = useSim.getState().topo.devices[n.id];
+          if (e.altKey && own?.thing && !own.remote) return useSim.getState().mutate((t) => pokeThing(t, t.devices[n.id]));
           if (picking) return useSim.getState().pickPdu(n.id);
           if (cableMode) {
             if (!cableMode.a) set({ pendingConnect: { a: n.id, b: '', sticky: cableMode.sticky } });
@@ -1129,7 +1134,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
       )}
       {placing && ghost && (
         <div className="pointer-events-none absolute z-10 opacity-60" style={{ left: ghost.x - 23, top: ghost.y - 23 }}>
-          {placing.type === 'note' ? <div className="rounded border border-[#e3cf5a] bg-[#fff6b3] px-2 py-1 text-[11px] text-[#3b3200]">Note</div> : placing.type === 'rect' || placing.type === 'ellipse' || placing.type === 'line' ? <div className={cx('border-2 border-accent', placing.type === 'line' ? 'mt-6 w-24 border-b-0' : 'h-14 w-20', placing.type === 'ellipse' ? 'rounded-[50%]' : 'rounded-md')} /> : <DeviceIcon type={placing.type as DeviceType} size={46} />}
+          {placing.type === 'note' ? <div className="rounded border border-[#e3cf5a] bg-[#fff6b3] px-2 py-1 text-[11px] text-[#3b3200]">Note</div> : placing.type === 'rect' || placing.type === 'ellipse' || placing.type === 'line' ? <div className={cx('border-2 border-accent', placing.type === 'line' ? 'mt-6 w-24 border-b-0' : 'h-14 w-20', placing.type === 'ellipse' ? 'rounded-[50%]' : 'rounded-md')} /> : <DeviceIcon type={placing.type as DeviceType} thing={placing.model?.replace('T-', '')} size={46} />}
         </div>
       )}
     </div>

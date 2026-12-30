@@ -8,9 +8,10 @@ import { dhcpRenew } from '../../engine/services';
 import { isIp, isValidMask } from '../../engine/ip';
 import type { Device, WRouterCfg } from '../../engine/types';
 import { Button, Callout, Field, Input, Select, Tabs, Toggle } from '../ui';
+import { IotService } from './ThingTab';
 import { ApClients, ChannelField, MacFilter, RangeField, SecurityFields, useBump } from './WifiParts';
 
-type Tab = 'setup' | 'wireless' | 'access' | 'apps' | 'admin' | 'status';
+type Tab = 'setup' | 'wireless' | 'access' | 'apps' | 'admin' | 'status' | 'iot';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'setup', label: 'Setup' },
   { id: 'wireless', label: 'Wireless' },
@@ -18,11 +19,12 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'apps', label: 'Applications & Gaming' },
   { id: 'admin', label: 'Administration' },
   { id: 'status', label: 'Status' },
+  { id: 'iot', label: 'IoT' },
 ];
 
 export function RouterPage({ dev, onSaved }: { dev: Device; onSaved?: () => void }) {
   const [tab, setTab] = useState<Tab>('setup');
-  const tabs = dev.tower ? TABS.filter((t) => !['access', 'admin'].includes(t.id)) : TABS;
+  const tabs = TABS.filter((t) => (t.id === 'iot' ? !!dev.iot : !dev.tower || !['access', 'admin'].includes(t.id)));
   const bump0 = useBump();
   const bump = () => (bump0(), onSaved?.());
   return (
@@ -33,6 +35,7 @@ export function RouterPage({ dev, onSaved }: { dev: Device; onSaved?: () => void
       {tab === 'access' && <Access dev={dev} bump={bump} />}
       {tab === 'apps' && <Apps dev={dev} bump={bump} />}
       {tab === 'admin' && <Admin dev={dev} bump={bump} />}
+      {tab === 'iot' && <IotService dev={dev} bump={bump} />}
       {tab === 'status' && <StatusTab dev={dev} bump={bump} />}
     </div>
   );

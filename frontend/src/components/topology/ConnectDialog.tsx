@@ -7,7 +7,7 @@ import { Button, Callout, Field, Modal, Select } from '../ui';
 
 function freePorts(d: Device, links: Link[]) {
   const used = new Set(links.flatMap((l) => [l.a, l.b]).filter((e) => e.device === d.id).map((e) => e.iface));
-  return d.interfaces.filter((i) => (['eth', 'serial', 'modem', 'coax', 'async'].includes(i.kind)) && !used.has(i.name));
+  return d.interfaces.filter((i) => (['eth', 'serial', 'modem', 'coax', 'async', 'pin'].includes(i.kind)) && !used.has(i.name));
 }
 
 /** Ports of a device that can take this cable. */
@@ -15,6 +15,7 @@ function portsFor(d: Device, list: Iface[], cable: CableType) {
   if (isSerialCable(cable)) return list.filter((i) => i.kind === 'serial');
   if (cable === 'phone') return list.filter((i) => i.kind === 'modem');
   if (cable === 'coax') return list.filter((i) => i.kind === 'coax');
+  if (cable === 'iot') return list.filter((i) => i.kind === 'pin');
   if (cable === 'octal') {
     const a = list.filter((i) => i.kind === 'async');
     return a.length || !hasConsolePort(d, 'console') ? a : [{ name: 'Console', kind: 'async' } as Iface];
@@ -32,7 +33,7 @@ export function recommendedCable(a: Device, b: Device, serial: boolean): CableTy
   return (ia && ib && correctCopper(a, ia, b, ib)) || 'copper-straight';
 }
 
-const SELECTABLE: CableType[] = ['console', 'usb-console', 'copper-straight', 'copper-cross', 'fiber-sm', 'fiber-mm', 'serial-dce', 'serial-dte', 'phone', 'coax', 'octal'];
+const SELECTABLE: CableType[] = ['console', 'usb-console', 'copper-straight', 'copper-cross', 'fiber-sm', 'fiber-mm', 'serial-dce', 'serial-dte', 'phone', 'coax', 'iot', 'octal'];
 
 export function ConnectDialog({ a, b, cable: initial, onClose }: { a: string; b: string; cable?: CableType; onClose: () => void }) {
   const topo = useSim((s) => s.topo);
@@ -134,6 +135,7 @@ export function ConnectDialog({ a, b, cable: initial, onClose }: { a: string; b:
             {isSerialCable(cable) && ' Add a serial module (HWIC-2T / NIM-2T) in the Physical tab with the power off.'}
             {cable === 'phone' && ' It needs a modem card (WIC-1AM in a router, Dial-up tool of a PC), a DSL modem or a WAN cloud.'}
             {cable === 'coax' && ' It goes from a cable modem to a WAN cloud.'}
+            {cable === 'iot' && ' It goes from a pin of a board to the pin D0 of a thing.'}
             {cable === 'octal' && ' It goes from a router with an HWIC-8A card to a console port.'}
             {isFiberCable(cable) && ' Fibre needs SFP ports (switch uplinks such as Gi1/1/x, or an SFP module).'}
           </Callout>

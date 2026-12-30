@@ -1,4 +1,14 @@
-**What is new in 2.19.0: physical view and more devices**
+**What is new in 2.20.0: Internet of Things and Python**
+
+- **Smart home:** 19 smart things (lamp, fan, air conditioner, heater, window, door, garage door, motion, smoke, temperature, humidity, light and water sensors, sprinkler, siren, webcam, coffee maker, fire for tests ...). They join the Wi-Fi of the new **Home Gateway** by themselves and register there, or at a server with the IoT service (user and password).
+- **IoT Monitor** on phones, tablets and PCs (Tools): see and switch everything, and make **rules** ("if smoke is over 15 %, siren on and window open").
+- **A real room:** temperature, humidity, light, smoke and water. Heater and air conditioner change it slowly, an open window lets the smoke out, a sprinkler puts the fire out. Button with the temperature above the canvas.
+- Alt + click on a thing switches it.
+- **Boards (MCU and SBC) with pins** and an IoT cable: LED, push button, potentiometer, servo motor, buzzer, LCD, and all smart things.
+- **Python 3** on boards, PCs and servers with editor, examples, input() and error messages with the line number. Modules: gpio, time, json, re, math, random, **netmiko** (SSH to the simulated routers: show commands and configuration) and **requests**.
+- **Honest limits:** Python runs without pip and without file writing; JavaScript and Blockly programs of Packet Tracer are not included; no sound.
+
+**Also in 2.19.0: physical view and more devices**
 
 - **Physical view** (button above the canvas): a world map with cities, buildings, rooms and racks. Drag things around, double-click to go inside, use your own map or floor plan as background. Switches, routers and servers stand in a rack with 42 units and show their real front with lights.
 - **Distances count:** the cables get the length of their real way. A PC in the next building (over 100 m of copper) has no link any more, and Wi-Fi reaches as far as in the building.

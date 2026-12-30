@@ -1,4 +1,5 @@
 // Hardware operations: change model, insert / remove modules, power on / off.
+import { newIot } from './thingkinds';
 import type { Device, Topology } from './types';
 import { ifaceMaker, isIosDevice } from './devices';
 import { hwModel, hwModule, hwOf, moduleFits, reconcileInterfaces } from './hardware';
@@ -28,8 +29,12 @@ export function powerOn(topo: Topology, d: Device) {
 export function changeModel(topo: Topology, d: Device, modelId: string): string[] {
   const m = hwModel(modelId);
   const hw = hwOf(d);
-  if (!m || !hw || m.type !== d.type) return [];
+  if (!m || !hw || m.type !== d.type || d.thing) return []; // another thing is another device
   d.hw = { model: m.id, modules: { ...(m.defaultModules || {}) }, off: hw.off };
+  if (d.type === 'wrouter') {
+    if (m.id === 'HOME-GATEWAY') d.iot ??= newIot(true);
+    else delete d.iot;
+  }
   const removed = reconcileInterfaces(topo, d, ifaceMaker(topo, d.type));
   topo.rev++;
   return removed;

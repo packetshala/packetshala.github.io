@@ -83,7 +83,7 @@ describe('models for every device type', () => {
     const ids = HW_MODELS.map((m) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const [t, id] of Object.entries(DEFAULT_MODEL)) {
-      const list = modelsFor(t === 'celltower' ? 'wrouter' : (t as never)); // a cell tower is built like a home router
+      const list = modelsFor(t === 'celltower' || t === 'homegateway' ? 'wrouter' : (t as never)); // a cell tower is built like a home router
       expect(list.some((m) => m.id === id)).toBe(true);
       if (!portsDriven(t as never)) for (const m of list) expect(m.body, m.id).toBeTruthy();
     }

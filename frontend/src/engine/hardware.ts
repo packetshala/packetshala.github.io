@@ -7,9 +7,10 @@
 // not photos, and the behaviour behind every model is the same PacketShala logical
 // engine - picking a model changes ports and slots, not the IOS feature set.
 import type { Device, DeviceType, Iface, Topology } from './types';
+import { THINGS } from './thingkinds';
 
 export type HwType = DeviceType;
-export type Connector = 'RJ-45' | 'SFP' | 'Smart Serial' | 'DB-60' | 'Antenna' | 'RJ-11' | 'F-type';
+export type Connector = 'RJ-45' | 'SFP' | 'Smart Serial' | 'DB-60' | 'Antenna' | 'RJ-11' | 'F-type' | 'Pin';
 export type Body = 'rack' | 'firewall' | 'tower' | 'sff' | 'tiny' | 'laptop' | 'server' | 'tower-server' | 'printer' | 'dome' | 'bullet' | 'ap' | 'home-router' | 'cloud' | 'globe' | 'hub' | 'deskphone' | 'mobile' | 'tablet';
 export type PowerStyle = 'rocker' | 'cord' | 'iec' | 'dc' | 'poe' | 'psu2' | 'battery' | 'none';
 export type AuxType = 'usb' | 'usbc' | 'hdmi' | 'dp' | 'vga' | 'audio' | 'serial' | 'console' | 'rj45' | 'reset' | 'usbb' | 'wps';
@@ -25,7 +26,7 @@ export type PortType = 'Serial' | 'GigabitEthernet' | 'FastEthernet' | 'Modem' |
 
 export interface PortSpec {
   name: string;
-  kind: 'eth' | 'serial' | 'wireless' | 'modem' | 'coax' | 'async';
+  kind: 'eth' | 'serial' | 'wireless' | 'modem' | 'coax' | 'async' | 'pin';
   sw?: boolean; // switch port of a router card
   label?: string; // text printed on the real device ("LAN 1", "NIC 1", "WAN")
   simulated?: boolean; // false = drawn for realism only, cannot take a cable
@@ -525,6 +526,8 @@ const nic = (label = 'NIC (RJ-45)', speed = '10/100/1000 Mbps', name = 'FastEthe
 const deadNic = (label: string, speed = '1 Gbps'): PortSpec => ({ name: label, kind: 'eth', bw: GE, connector: 'RJ-45', speed, label, simulated: false });
 const wifi = (name: string, std: string, label = 'Wi-Fi'): PortSpec => ({ name, kind: 'wireless', bw: 54000, connector: 'Antenna', speed: std, label });
 const host = (m: Partial<HwModel> & Pick<HwModel, 'id' | 'type' | 'name' | 'series' | 'year' | 'era' | 'summary' | 'ports' | 'body'>): HwModel => ({ slots: [], mgmt: [], powerSwitch: false, power: 'iec', ...m });
+const pin = (name: string): PortSpec => ({ name, kind: 'pin', bw: 0, connector: 'Pin', speed: name.startsWith('A') ? 'analog' : 'digital', label: name });
+const BOARD_PINS = ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'A0', 'A1', 'A2', 'A3'];
 const PC_IO: AuxSpec[] = [
   { type: 'usb', label: 'USB 3.2' },
   { type: 'usb', label: 'USB 3.2' },
@@ -583,6 +586,25 @@ HW_MODELS.push(
   host({ id: 'iPad10', type: 'tablet', name: 'Apple iPad (10th generation)', series: 'Tablet', year: 2022, era: 'Current', body: 'tablet', vendor: 'Apple', summary: 'Tablet with Wi-Fi 6.', ports: [wifi('Wireless0', 'Wi-Fi 6 (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'iPadOS'], ['Wireless', 'Wi-Fi 6, Bluetooth']] }),
   host({ id: 'GalaxyTabS9', type: 'tablet', name: 'Samsung Galaxy Tab S9', series: 'Tablet', year: 2023, era: 'Current', body: 'tablet', vendor: 'Samsung', summary: 'Android tablet with Wi-Fi 6E.', ports: [wifi('Wireless0', 'Wi-Fi 6E (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'Android'], ['Wireless', 'Wi-Fi 6E, Bluetooth']] }),
   // logical WAN objects
+  ...THINGS.map((k) =>
+    host({
+      id: `T-${k.id}`,
+      type: 'thing',
+      name: k.label,
+      series: k.part ? 'Part for a board' : 'Smart home',
+      year: 2020,
+      era: 'Generic',
+      body: k.part ? 'hub' : 'home-router',
+      vendor: 'Generic',
+      summary: k.about,
+      ports: [...(k.part ? [] : [wifi('Wireless0', '802.11n (Wi-Fi 4)', 'Wi-Fi'), nic('Ethernet', '10/100 Mbps')]), pin('D0')],
+      power: k.part ? 'none' : 'dc',
+      specs: [['Kind', k.part ? 'part, only a pin' : 'smart thing, Wi-Fi or Ethernet'], ['Values', k.props.map((p) => p.label).join(', ')]],
+    }),
+  ),
+  host({ id: 'MCU', type: 'mcu', name: 'Microcontroller board', series: 'Boards', year: 2015, era: 'Generic', body: 'hub', vendor: 'Generic', summary: 'Pins for sensors and motors, and a Python program. No network.', ports: BOARD_PINS.map(pin), power: 'dc', specs: [['Pins', '6 digital, 4 analog'], ['Program', 'Python 3']] }),
+  host({ id: 'SBC', type: 'sbc', name: 'Single-board computer', series: 'Boards', year: 2019, era: 'Generic', body: 'hub', vendor: 'Generic', summary: 'Pins like the MCU, and also Ethernet and Wi-Fi.', ports: [nic('Ethernet', '10/100 Mbps', 'Ethernet0'), wifi('Wireless0', 'Wi-Fi 5 (802.11ac)'), ...BOARD_PINS.map(pin)], power: 'dc', specs: [['Pins', '6 digital, 4 analog'], ['Program', 'Python 3'], ['Network', 'Ethernet, Wi-Fi']] }),
+  host({ id: 'HOME-GATEWAY', type: 'wrouter', name: 'Home gateway', series: 'Smart home', year: 2016, era: 'Current', body: 'home-router', antennas: 2, vendor: 'Generic', summary: 'Wi-Fi router with an IoT server: smart things register here and rules switch them.', ports: [nic('Internet', '10/100 Mbps', 'Internet'), ...range(4, 1).map((i) => nic(`LAN ${i}`, '10/100 Mbps', `Ethernet${i}`)), wifi('Wireless', '802.11n (Wi-Fi 4)', 'Wi-Fi radio')], power: 'dc', specs: [['LAN', '192.168.25.1, DHCP'], ['Wi-Fi', 'HomeGateway'], ['IoT', 'registration and rules']] }),
   host({ id: 'CELL-TOWER', type: 'wrouter', name: '4G cell tower', series: 'Mobile network', year: 2012, era: 'Current', body: 'home-router', antennas: 3, vendor: 'Generic', summary: 'Tower of a mobile network with its office behind it: gives phones and 4G routers an address and brings them into the Internet.', ports: [nic('Backbone', '10/100 Mbps', 'Internet'), ...range(4, 1).map((i) => nic(`Office ${i}`, '10/100 Mbps', `Ethernet${i}`)), wifi('Wireless', '4G LTE', 'Mobile radio')], power: 'dc', specs: [['Radio', '4G LTE'], ['Clients', 'Phones, tablets, routers with a 4G card']] }),
   host({ id: 'CarrierCloud', type: 'cloud', name: 'Carrier Ethernet cloud', series: 'Logical WAN', year: 2024, era: 'Logical', body: 'cloud', power: 'none', summary: 'A provider network drawn as a cloud. It passes Ethernet frames between its 6 ports. Not a physical product.', ports: [...range(6).map((i) => ({ ...nic(`Port ${i}`, '1 Gbps', `Ethernet${i}`), bw: GE })), ...range(4).map((i): PortSpec => ({ name: `Serial${i}`, kind: 'serial', bw: T1, connector: 'Smart Serial', speed: 'Frame Relay', label: `S${i}` })), ...range(2).map((i): PortSpec => ({ name: `Modem${i}`, kind: 'modem', bw: 8000, connector: 'RJ-11', speed: 'Phone line', label: `M${i}` })), ...range(2).map((i): PortSpec => ({ name: `Coaxial${i}`, kind: 'coax', bw: FE, connector: 'F-type', speed: 'TV cable', label: `C${i}` }))] }),
   host({ id: 'DSL-MODEM', type: 'dslmodem', name: 'DSL modem', series: 'Provider equipment', year: 2010, era: 'Current', body: 'home-router', vendor: 'Generic', summary: 'Turns the DSL signal of the phone line into Ethernet.', ports: [{ name: 'Phone0', kind: 'modem', bw: 8000, connector: 'RJ-11', speed: 'DSL', label: 'DSL' }, nic('Ethernet', '10/100 Mbps', 'Ethernet0')], power: 'dc', specs: [['Line', 'Phone line (RJ-11)'], ['LAN', '1 x Ethernet']] }),
@@ -694,6 +716,10 @@ export const DEFAULT_MODEL: Record<HwType, string> = {
   celltower: 'CELL-TOWER',
   internet: 'InternetEdge',
   hub: 'DS108',
+  thing: 'T-lamp',
+  mcu: 'MCU',
+  sbc: 'SBC',
+  homegateway: 'HOME-GATEWAY',
   repeater: 'REPEATER',
   bridge: 'BRIDGE',
   sniffer: 'SNIFFER',
@@ -725,6 +751,10 @@ export const TYPE_LABEL: Record<HwType, string> = {
   celltower: 'Cell towers',
   internet: 'Internet',
   hub: 'Hubs',
+  thing: 'Smart things',
+  mcu: 'Boards (MCU)',
+  sbc: 'Boards (SBC)',
+  homegateway: 'Home gateways',
   repeater: 'Repeaters',
   bridge: 'Bridges',
   sniffer: 'Sniffers',

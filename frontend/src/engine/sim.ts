@@ -23,6 +23,7 @@ import { glbpPick } from './fhrp';
 import { policyFor } from './pbr';
 import { runPolicy, servicePolicy, sizeOf, trustPath } from './qos';
 import { meets } from './load';
+import { IOT_PORT } from './thingkinds';
 import { listening } from './sniff';
 import { FLOW_PORT, flowEgress, flowIngress } from './netflow';
 import { sendPacket6 } from './sim6';
@@ -1191,6 +1192,7 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
   if (port === 162 && proto === 'udp' && isHostType(d.type)) return { ok: true }; // SNMP traps: every PC can show them
   if (proto === 'udp' && isHostType(d.type) && d.host && port === (d.host.flowPort ?? FLOW_PORT)) return { ok: true }; // NetFlow collector
   if (d.wlc && proto === 'udp' && (port === 5246 || port === 5247)) return ip === d.interfaces.find((i) => i.name === 'management')?.ip ? { ok: true } : no(`${d.name}: only the management address answers access points`);
+  if (proto === 'tcp' && port === IOT_PORT && (d.wrouter || d.type === 'server')) return d.iot?.on ? { ok: true } : no(`${d.name}: no IoT service runs here`);
   if (d.wrouter && proto === 'tcp' && (port === 80 || port === 443)) return ip === d.wrouter.lanIp || d.wrouter.remote ? { ok: true } : no(`${d.name}: the settings page is only for the LAN (Remote Management is off)`);
   if (d.services) {
     const s = d.services;

@@ -1,4 +1,6 @@
-import type { DeviceType } from '../engine/types';
+import { AirVent, AlarmSmoke, AppWindow, CircleDot, Coffee, DoorClosed, DoorOpen, Droplet, Droplets, Fan, Flame, Footprints, Gauge, Heater, LampDesk, Lightbulb, RotateCw, ShowerHead, Siren, Sun, Thermometer, Tv, Volume2, Warehouse, Waves, Webcam, type LucideIcon } from 'lucide-react';
+import type { Device, DeviceType } from '../engine/types';
+import { lively } from '../engine/things';
 
 // Original, simplified network symbols drawn as inline SVG (no external assets).
 const C = {
@@ -20,6 +22,10 @@ const C = {
   celltower: '#c2566f',
   internet: '#3e6fb0',
   hub: '#b0752a',
+  homegateway: '#8e5bd0',
+  thing: '#8e5bd0',
+  mcu: '#1f7a8c',
+  sbc: '#2e7d32',
   repeater: '#b0752a',
   bridge: '#1f9e89',
   sniffer: '#c2566f',
@@ -36,12 +42,51 @@ export function deviceColor(t: DeviceType) {
   return C[t];
 }
 
-export function DeviceIcon({ type, size = 44, pic }: { type: DeviceType; size?: number; pic?: string }) {
+const GLYPH: Record<string, LucideIcon> = {
+  lamp: Lightbulb, fan: Fan, ac: AirVent, heater: Heater, humidifier: Droplets, window: AppWindow, door: DoorClosed, garage: Warehouse, motion: Footprints, smoke: AlarmSmoke, thermometer: Thermometer, hygrometer: Droplet, lightsensor: Sun, waterlevel: Waves,
+  sprinkler: ShowerHead, siren: Siren, webcam: Webcam, coffee: Coffee, fire: Flame, led: LampDesk, button: CircleDot, dial: Gauge, servo: RotateCw, buzzer: Volume2, lcd: Tv,
+};
+const GLOW: Record<string, string> = { fire: '#e5532d', siren: '#ef4444', smoke: '#ef4444', led: '#ef4444', fan: '#38bdf8', ac: '#38bdf8', sprinkler: '#38bdf8', heater: '#f97316', window: '#38bdf8', door: '#b0752a', garage: '#b0752a' };
+/** what stands on the canvas for this device */
+export const iconOf = (d: Device): { type: DeviceType; thing?: string; on?: boolean } => ({ type: d.tower ? 'celltower' : d.type === 'wrouter' && d.iot ? 'homegateway' : d.type, thing: d.thing?.kind, on: lively(d) });
+
+function ThingGlyph({ kind, on, size }: { kind: string; on?: boolean; size: number }) {
+  const G = kind === 'door' && on ? DoorOpen : (GLYPH[kind] ?? Lightbulb);
+  const c = on ? (GLOW[kind] ?? '#e9b949') : '#7d8ea3';
+  const moves = on && (kind === 'fan' || kind === 'siren' || kind === 'fire');
+  return (
+    <span className="flex items-center justify-center rounded-lg border-2" style={{ width: size, height: size, borderColor: c, background: on ? `${c}33` : 'var(--c-panel)' }}>
+      <G size={size * 0.6} color={c} fill={on && (kind === 'lamp' || kind === 'led') ? c : 'none'} className={moves ? (kind === 'fan' ? 'motion-safe:animate-spin' : 'motion-safe:animate-pulse') : undefined} />
+    </span>
+  );
+}
+
+export function DeviceIcon({ type, size = 44, pic, thing, on }: { type: DeviceType; size?: number; pic?: string; thing?: string; on?: boolean }) {
   if (pic) return <img src={pic} alt="" draggable={false} style={{ width: size, height: size, objectFit: 'contain' }} data-testid="own-icon" />;
   const c = C[type];
   const s = { width: size, height: size };
   const W = '#fff';
   switch (type) {
+    case 'thing':
+      return <ThingGlyph kind={thing ?? 'lamp'} on={on} size={size * 0.94} />;
+    case 'homegateway':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <path d="M5 24L24 8l19 16h-5v15H10V24z" fill={c} />
+          <path d="M17 27a10 10 0 0 1 14 0M20 31a5.500 5.500 0 0 1 8 0" stroke={W} strokeWidth="2.200" fill="none" strokeLinecap="round" />
+          <circle cx="24" cy="34.500" r="1.800" fill={W} />
+        </svg>
+      );
+    case 'mcu':
+    case 'sbc':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="7" y="12" width="34" height="24" rx="2.500" fill={c} />
+          <rect x="19" y="19" width="10" height="10" fill="#10151b" />
+          <path d="M11 9v5M16 9v5M21 9v5M26 9v5M31 9v5M36 9v5M11 34v5M16 34v5M21 34v5M26 34v5M31 34v5M36 34v5" stroke="#d9b44a" strokeWidth="2" />
+          {type === 'sbc' && <rect x="33" y="20" width="9" height="8" fill="#cbd5e1" />}
+        </svg>
+      );
     case 'router':
       return (
         <svg viewBox="0 0 48 48" style={s}>

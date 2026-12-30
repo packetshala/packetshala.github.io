@@ -31,13 +31,17 @@ export type DeviceType =
   | 'tv'
   | 'analogphone'
   | 'homevoip'
+  | 'homegateway'
+  | 'thing'
+  | 'mcu'
+  | 'sbc'
   | 'ipphone'
   | 'smartphone'
   | 'tablet';
 
-export type CableType = 'copper-straight' | 'copper-cross' | 'fiber' | 'fiber-sm' | 'fiber-mm' | 'serial' | 'serial-dce' | 'serial-dte' | 'console' | 'usb-console' | 'wireless' | 'phone' | 'coax' | 'octal';
+export type CableType = 'copper-straight' | 'copper-cross' | 'fiber' | 'fiber-sm' | 'fiber-mm' | 'serial' | 'serial-dce' | 'serial-dte' | 'console' | 'usb-console' | 'wireless' | 'phone' | 'coax' | 'octal' | 'iot';
 
-export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 'subif' | 'portchannel' | 'tunnel' | 'modem' | 'coax' | 'async' | 'dialer';
+export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 'subif' | 'portchannel' | 'tunnel' | 'modem' | 'coax' | 'async' | 'dialer' | 'pin';
 
 export type SwMode = 'access' | 'trunk' | 'dynamic auto' | 'dynamic desirable';
 export type ChannelMode = 'on' | 'active' | 'passive' | 'desirable' | 'auto';
@@ -1406,6 +1410,10 @@ export interface Device {
   cloud?: CloudCfg;
   remote?: string; // multiuser: a copy of a device of this user
   icon?: string; // own picture on the canvas: key in Topology.pics
+  thing?: { kind: string; v: Record<string, ThingVal>; until?: number }; // smart thing; until = network time when a pressed button is released
+  iotReg?: { to: 'gateway' | 'server'; ip?: string; user?: string; pw?: string };
+  iot?: IotServer; // home gateway, or the IoT service of a server
+  board?: Board;
   tower?: boolean; // cell tower: works like a home router whose radio is the mobile network
   isp?: { pppoe?: { user: string; pw: string } }; // Internet: the provider asks for a PPPoE login
   ssids?: Ssid[]; // access point / wireless router SSIDs
@@ -1455,6 +1463,39 @@ export interface CanvasNote {
   text: string;
 }
 
+// ---- Internet of Things
+export type ThingVal = boolean | number | string;
+export interface IotRule {
+  id: string;
+  name: string;
+  on: boolean;
+  any?: boolean; // one condition is enough
+  if: { dev: string; prop: string; op: string; val: ThingVal }[];
+  then: { dev: string; prop: string; val: ThingVal }[];
+  active?: boolean; // the conditions hold now
+}
+export interface IotServer {
+  on: boolean;
+  users: { name: string; pw: string }[];
+  rules: IotRule[];
+}
+/** the room of the smart things; out = the weather */
+export interface Env {
+  temp: number;
+  humidity: number;
+  light: number;
+  smoke: number;
+  water: number;
+  out: { temp: number; humidity: number };
+  t: number;
+}
+/** a board with pins that runs a program */
+export interface Board {
+  run?: string; // the file that is running
+  net?: boolean;
+  out?: Record<string, number | string>; // what the program has written to its pins
+  mode?: Record<string, 'in' | 'out'>;
+}
 /** the physical view: a city, building, room or rack; sizes and positions in metres inside the parent */
 export type PlaceKind = 'city' | 'building' | 'room' | 'rack';
 export interface Place {
@@ -1504,6 +1545,7 @@ export interface Topology {
   shapes?: Shape[];
   pics?: Record<string, string>; // pictures as data URLs
   clusters?: Cluster[];
+  env?: Env;
   phys?: { places: Place[]; at: Record<string, { place: string; x: number; y: number }>; count?: boolean }; // count: cables are as long as the distance
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter

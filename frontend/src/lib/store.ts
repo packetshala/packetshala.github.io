@@ -17,6 +17,7 @@ import { measure } from '../engine/places';
 import type { OwnLab } from '../engine/ownlab';
 import { LOCKS, type LabResult, type Lock } from '../engine/teacher';
 import { createDevice, emptyTopology, findIface, isIosDevice, newId, mkIface } from '../engine/devices';
+import { bootThings } from '../engine/things';
 import { bootPhones } from '../engine/telephony';
 import { announce, watch } from '../engine/events';
 import { powerCycleAll, tick } from '../engine/live';
@@ -444,6 +445,7 @@ export const useSim = create<SimState>((set, get) => ({
   touch: () => {
     const t = get().topo;
     if (t.phys?.count) measure(t);
+    bootThings(t);
     bootPhones(t);
     // links, neighbours and spanning tree may have changed: the devices write their messages
     get().during(() => announce(t));
@@ -464,6 +466,7 @@ export const useSim = create<SimState>((set, get) => ({
     return result;
   },
   pulse: () => {
+    bootThings(get().topo);
     bootPhones(get().topo);
     announce(get().topo);
     set({ version: get().version + 1 });

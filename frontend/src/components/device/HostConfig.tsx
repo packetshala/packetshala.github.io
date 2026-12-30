@@ -46,8 +46,8 @@ export function HostConfig({ dev }: { dev: Device }) {
     setDns(dev.host?.dns || '');
     bump();
   };
-  const phone = dev.type === 'ipphone';
-  const nics = phone ? dev.interfaces.filter((i) => i.kind === 'vlan') : dev.interfaces.filter((i) => i.kind !== 'dialer' && i.kind !== 'modem'); // the two ports of a phone are a switch
+  const phone = dev.type === 'ipphone' || !!dev.thing;
+  const nics = dev.type === 'ipphone' ? dev.interfaces.filter((i) => i.kind === 'vlan') : dev.interfaces.filter((i) => i.kind !== 'dialer' && i.kind !== 'modem' && i.kind !== 'pin'); // the two ports of a phone are a switch
   const dhcpNic = h.dhcp ? clientNic(topo, dev)?.name : undefined;
   const firstIp = nics.find((i) => i.ip);
   const gwWarn = gw && firstIp?.ip && firstIp.mask && isIp(gw) && !sameSubnet(gw, firstIp.ip, firstIp.mask);

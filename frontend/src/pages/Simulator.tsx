@@ -4,13 +4,15 @@ import { CABLE_CHOICES, autoConnection } from '../engine/cables';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { Building2, Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
+import { Building2, ChevronDown, Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
 import { fileTopo, isLocked, useLocked, useSim, useApp } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
 import { emptyTopology } from '../engine/devices';
 import type { CableType, DeviceType, Topology } from '../engine/types';
 import type { TestType } from '../engine/flow';
+import { THINGS, type ThingKind } from '../engine/thingkinds';
+import { EnvButton } from '../components/device/ThingTab';
 import { TopologyCanvas } from '../components/topology/Canvas';
 import { ConnectDialog } from '../components/topology/ConnectDialog';
 import { PacketFlow } from '../components/topology/PacketFlow';
@@ -155,7 +157,7 @@ function Simulator() {
           {placing && (
             <div className="absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-accent bg-panel px-3 py-1.5 text-sm shadow max-md:whitespace-nowrap">
               <MousePointerClick size={14} className="mr-1 inline text-accent" />
-              Click the canvas to place <b>{placing.type === 'note' ? 'a note' : placing.type === 'rect' ? 'an area' : placing.type === 'ellipse' ? 'a circle' : placing.type === 'line' ? 'a line' : placing.tpl ? useTemplates.getState().list.find((x) => x.id === placing.tpl)?.name : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
+              Click the canvas to place <b>{placing.type === 'note' ? 'a note' : placing.type === 'rect' ? 'an area' : placing.type === 'ellipse' ? 'a circle' : placing.type === 'line' ? 'a line' : placing.tpl ? useTemplates.getState().list.find((x) => x.id === placing.tpl)?.name : placing.model ? THINGS.find((x) => `T-${x.id}` === placing.model)?.label : DEVICE_TEMPLATES.find((x) => x.type === placing.type)?.label}</b>
               {placing.sticky ? <span className="text-muted max-md:hidden"> · keeps placing until Esc or right-click</span> : <span className="text-muted max-md:hidden"> · Ctrl+click the palette to place many</span>} ·{' '}
               <button className="cursor-pointer text-accent underline" onClick={() => set({ placing: null })}>
                 {placing.sticky ? 'done (Esc)' : 'cancel'}
@@ -183,6 +185,7 @@ function Simulator() {
             <DrawMenu />
             <ArrangeMenu />
             <PictureMenu />
+            <EnvButton />
             <FindDevice />
             <Button size="sm" onClick={() => setKeysOpen(true)} title="Keyboard shortcuts (?)" className="max-md:hidden">
               <Keyboard size={13} />
@@ -420,11 +423,16 @@ function Resizer({ width, setWidth }: { width: number; setWidth: (n: number) => 
   );
 }
 
-const GROUPS: { title: string; types: DeviceType[] }[] = [
+/** the things of a smart home, in the order of the palette */
+const HOME = THINGS.filter((k) => !k.part);
+const PARTS = THINGS.filter((k) => k.part);
+const GROUPS: { title: string; types: DeviceType[]; things?: ThingKind[] }[] = [
   { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall', 'bridge', 'repeater', 'sniffer'] },
   { title: 'Wireless', types: ['wrouter', 'ap', 'wlc'] },
   { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipphone', 'smartphone', 'tablet', 'ipcam', 'tv', 'analogphone', 'homevoip'] },
   { title: 'WAN', types: ['cloud', 'internet', 'dslmodem', 'cablemodem', 'splitter', 'celltower'] },
+  { title: 'Smart home (IoT)', types: ['homegateway'], things: HOME },
+  { title: 'Boards', types: ['mcu', 'sbc'], things: PARTS },
 ];
 
 type PalettePos = 'auto' | 'left' | 'bottom';
@@ -443,35 +451,38 @@ function usePalettePos(): { bottom: boolean; pos: PalettePos; setPos: (p: Palett
 }
 const NARROW_PX = 1000;
 
-function DeviceButton({ t, small, onHover }: { t: DeviceType; small?: boolean; onHover?: (label: string | null) => void }) {
+function DeviceButton({ t, small, onHover, thing }: { t: DeviceType; thing?: ThingKind; small?: boolean; onHover?: (label: string | null) => void }) {
   const placing = useSim((s) => s.placing);
   const set = useSim((s) => s.set);
   const locked = useLocked('devices');
-  const tp = DEVICE_TEMPLATES.find((x) => x.type === t)!;
+  const tp = thing ? { label: thing.label, description: thing.about } : DEVICE_TEMPLATES.find((x) => x.type === t)!;
+  const model = thing && `T-${thing.id}`;
+  const chosen = placing?.type === t && placing.model === model;
   return (
     <button
       draggable={!locked}
       disabled={locked}
       onDragStart={(e) => {
         e.dataTransfer.setData('application/packetshala-device', t);
+        if (model) e.dataTransfer.setData('application/packetshala-model', model);
         e.dataTransfer.effectAllowed = 'move';
       }}
       onClick={(e) => {
         const sticky = e.ctrlKey || e.metaKey;
-        if (placing?.type === t && placing.sticky === sticky) return set({ placing: null });
-        set({ placing: { type: t, sticky }, pendingConnect: null });
+        if (chosen && placing.sticky === sticky) return set({ placing: null });
+        set({ placing: { type: t, sticky, model }, pendingConnect: null });
       }}
       onMouseEnter={() => onHover?.(`${tp.label}: ${tp.description}`)}
       onMouseLeave={() => onHover?.(null)}
-      aria-pressed={placing?.type === t}
+      aria-pressed={chosen}
       title={`${tp.label}: ${tp.description}\nClick, then click the canvas. Ctrl+click to place many. Or drag onto the canvas.`}
       className={cx(
         'flex shrink-0 cursor-pointer flex-col items-center rounded-md border p-1 hover:border-line hover:bg-panel2 disabled:opacity-40',
         small && 'w-[62px]',
-        placing?.type === t ? 'border-accent bg-accent/15' : 'border-transparent',
+        chosen ? 'border-accent bg-accent/15' : 'border-transparent',
       )}
     >
-      <DeviceIcon type={t} size={small ? 28 : 34} />
+      <DeviceIcon type={t} thing={thing?.id} size={small ? 28 : 34} />
       <span className="text-center text-[10.5px] leading-tight">{tp.label}</span>
     </button>
   );
@@ -529,6 +540,7 @@ function PaletteMoveButton({ to, onClick }: { to: 'left' | 'bottom'; onClick: ()
 }
 
 function Palette({ onMove }: { onMove: () => void }) {
+  const [iot, setIot] = usePref('palette.iot', false);
   return (
     <aside className="w-[148px] shrink-0 overflow-y-auto border-r border-line bg-panel p-2 select-none">
       <div className="-mb-5 flex justify-end">
@@ -536,14 +548,18 @@ function Palette({ onMove }: { onMove: () => void }) {
       </div>
       <CablePicker />
       {GROUPS.map((g) => (
-        <div key={g.title} className="mb-2">
-          <div className="mb-1 px-1 text-[10px] font-semibold tracking-wide text-muted uppercase">{g.title}</div>
+        <details key={g.title} className="group/g mb-2" open={!g.things || iot} onToggle={(e) => g.things && e.currentTarget.open && setIot(true)}>
+          <summary className={cx('mb-1 list-none px-1 text-[10px] font-semibold tracking-wide text-muted uppercase', g.things ? 'flex cursor-pointer items-center justify-between hover:text-fg' : 'pointer-events-none')} tabIndex={g.things ? 0 : -1}>
+            {g.title}
+            {g.things && <ChevronDown size={12} className="group-open/g:rotate-180" />}
+          </summary>
           <div className="grid grid-cols-2 gap-1">
             {g.types.map((t) => (
               <DeviceButton key={t} t={t} />
             ))}
+            {g.things?.map((k) => <DeviceButton key={k.id} t="thing" thing={k} />)}
           </div>
-        </div>
+        </details>
       ))}
       <TemplateButtons />
       <ModelPicker />
@@ -605,7 +621,7 @@ function BottomPalette({ onMove }: { onMove: () => void }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 items-start gap-1 overflow-x-auto p-1">
           {cur === 'Connections' && <CableButtons onHover={setHover} row />}
-          {GROUPS.filter((g) => g.title === cur).flatMap((g) => g.types.map((t) => <DeviceButton key={t} t={t} small onHover={setHover} />))}
+          {GROUPS.filter((g) => g.title === cur).flatMap((g) => [...g.types.map((t) => <DeviceButton key={t} t={t} small onHover={setHover} />), ...(g.things ?? []).map((k) => <DeviceButton key={k.id} t="thing" thing={k} small onHover={setHover} />)])}
           {cur === 'My templates' && <TemplateButtons row />}
           {cur === 'Models' && <ModelPicker compact />}
         </div>
@@ -660,6 +676,7 @@ function CableIcon({ id }: { id: CableType | 'auto' }) {
         <circle cx={21} cy={7} r={3.2} stroke="currentColor" strokeWidth={1.2} fill="none" />
       </>
     ),
+    iot: <path d="M4 21c4 0 4-14 9-14s4 12 10 12" stroke="#e879a6" strokeWidth={2.4} fill="none" />,
     octal: <path d="M4 14 H12 M12 14 L23 5 M12 14 L24 11 M12 14 L24 17 M12 14 L23 23" stroke="#2dd4bf" strokeWidth={1.6} fill="none" />,
   };
   return (

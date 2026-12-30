@@ -6,6 +6,7 @@
 import type { CableType, Device, Iface, Link, Topology } from './types';
 import { findIface, isHostType, isIosDevice, isShared, isSwitchType, passes } from './devices';
 import { hwOf, hwModel, portSpec } from './hardware';
+import { kindOf } from './thingkinds';
 
 export interface CableInfo {
   id: CableType | 'auto';
@@ -27,6 +28,7 @@ export const CABLE_CHOICES: CableInfo[] = [
   { id: 'serial-dte', label: 'Serial DTE', short: 'Serial DTE', help: 'Serial WAN cable. The first device you click gets the DTE end; the SECOND device is DCE and provides the clock (default 2000000 bps, or "clock rate").' },
   { id: 'phone', label: 'Phone line', short: 'Phone', help: 'Modem, DSL modem or analog phone -> modem port of a WAN cloud. Dial-up needs a modem card (WIC-1AM in a router, modem card in a PC).' },
   { id: 'coax', label: 'Coaxial', short: 'Coax', help: 'TV cable: cable modem, TV or splitter -> coaxial port of a WAN cloud.' },
+  { id: 'iot', label: 'IoT cable', short: 'IoT', help: 'A pin of a board (MCU, SBC) -> the pin D0 of a smart thing, sensor, LED or motor.' },
   { id: 'octal', label: 'Octal (terminal server)', short: 'Octal', help: 'Async port of a router with an HWIC-8A -> console port of another device. Then "telnet ROUTER 2003" opens this console from far away.' },
 ];
 
@@ -43,7 +45,8 @@ export const isCopperCable = (c: CableType) => c === 'copper-straight' || c === 
 const LEGACY_FE_ROUTERS = new Set(['2621XM', '1841', '2811']);
 
 /** RJ-45, SFP or 'any' (carrier clouds accept anything). */
-export function connectorOf(d: Device, ifName: string): 'RJ-45' | 'SFP' | 'serial' | 'any' {
+export function connectorOf(d: Device, ifName: string): 'RJ-45' | 'SFP' | 'serial' | 'any' | 'pin' {
+  if (findIface(d, ifName)?.kind === 'pin') return 'pin';
   if (d.type === 'cloud' || d.type === 'internet') return 'any';
   const sp = portSpec(d, ifName);
   if (sp) return sp.kind === 'serial' ? 'serial' : sp.connector === 'SFP' ? 'SFP' : 'RJ-45';
@@ -158,6 +161,11 @@ export function validateConnection(topo: Topology, a: string, ai: string, b: str
     return null;
   }
   if (sa || sb) return 'Serial interfaces need a serial DCE/DTE cable.';
+  if (ia.kind === 'pin' || ib.kind === 'pin' || cable === 'iot') {
+    if (ia.kind !== 'pin' || ib.kind !== 'pin') return 'An IoT cable goes from a pin of a board (D0 to D5, A0 to A3) to the pin D0 of a thing.';
+    if (!da.board === !db.board) return 'One end of an IoT cable is a board (MCU or SBC), the other end a thing.';
+    return cable === 'iot' ? null : 'These pins need an IoT cable.';
+  }
   const need = (k: string) => (k === 'modem' ? 'phone' : k === 'coax' ? 'coax' : undefined);
   const [na, nb] = [need(ia.kind), need(ib.kind)];
   if (na || nb || cable === 'phone' || cable === 'coax') {
@@ -199,6 +207,13 @@ export function autoConnection(topo: Topology, a: string, b: string): { ai: stri
     if (!bothCopperFree && sfpA && sfpB) return { ai: sfpA.name, bi: sfpB.name, cable: 'fiber-mm' };
     const want = correctCopper(da, cuA, db, cuB) ?? 'copper-straight';
     return { ai: cuA.name, bi: cuB.name, cable: want };
+  }
+  if (!!da.board !== !!db.board && (da.thing || db.thing)) {
+    // sensors with values go to an analog pin
+    const [bd, th] = da.board ? [da, db] : [db, da];
+    const pins = free(bd, 'pin');
+    const p = pins.find((i) => i.name.startsWith(kindOf(th)?.io === 'ain' ? 'A' : 'D')) ?? pins[0];
+    if (p && free(th, 'pin').length) return bd === da ? { ai: p.name, bi: 'D0', cable: 'iot' } : { ai: 'D0', bi: p.name, cable: 'iot' };
   }
   const sa = free(da, 'serial');
   const sb = free(db, 'serial');

@@ -20,6 +20,8 @@ import { slaTick } from './ipsla';
 import { wifiLogin } from './wifi';
 import { dot1xTick } from './security';
 import { vpnTick } from './vpnclient';
+import { iotTick } from './things';
+import { boardTick } from './board';
 import { wlcTick } from './wlc';
 import { trafficTick } from './load';
 import { nextMoment, stepsOf } from './background';
@@ -55,6 +57,8 @@ function second(topo: Topology, dt: number): boolean {
   wifiLogin(topo);
   dot1xTick(topo, getState(topo));
   vpnTick(topo);
+  const lives = iotTick(topo, dt);
+  boardTick(topo);
   trafficTick(topo, dt);
   sniffTick(topo, from, to);
   flowTick(topo);
@@ -72,7 +76,7 @@ function second(topo: Topology, dt: number): boolean {
   }
   if (idleSessions(topo)) seen = true;
   runJobs(topo); // the terminal looks for this text by itself
-  return seen || topo.rev !== rev || feedCount() !== lines;
+  return seen || lives || topo.rev !== rev || feedCount() !== lines;
 }
 
 /** a sniffer also sees what the devices send by themselves: BPDUs, hellos, updates */

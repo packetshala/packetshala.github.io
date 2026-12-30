@@ -5,11 +5,13 @@ import { isIp, isValidMask } from '../../engine/ip';
 import { parse6, parseCidr6 } from '../../engine/ip6';
 import { netTime } from '../../engine/time';
 import { WebFiles } from './WebFiles';
+import { newIot } from '../../engine/thingkinds';
+import { IotService } from './ThingTab';
 import { emptyMail } from '../../engine/mail';
 import type { Device, DnsType, FileEntry } from '../../engine/types';
 import { Button, Field, Input, Select, Tabs, Textarea, Toggle } from '../ui';
 
-type Svc = 'dhcp' | 'dhcp6' | 'dns' | 'http' | 'mail' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog';
+type Svc = 'dhcp' | 'dhcp6' | 'dns' | 'http' | 'mail' | 'aaa' | 'ssh' | 'ftp' | 'tftp' | 'ntp' | 'syslog' | 'iot';
 const TABS: [Svc, string][] = [
   ['dhcp', 'DHCP'],
   ['dhcp6', 'DHCPv6'],
@@ -22,6 +24,7 @@ const TABS: [Svc, string][] = [
   ['tftp', 'TFTP'],
   ['ntp', 'NTP'],
   ['syslog', 'Syslog'],
+  ['iot', 'IoT'],
 ];
 
 export function ServerServices({ dev }: { dev: Device }) {
@@ -40,15 +43,17 @@ export function ServerServices({ dev }: { dev: Device }) {
     topo.rev++;
     touch();
   };
-  const now = tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : tab === 'mail' ? mail : tab === 'dhcp6' ? sv.dhcp6 : sv[tab];
+  const iot = (dev.iot ??= newIot(false));
+  const now = tab === 'iot' ? { get enabled() { return iot.on; }, set enabled(v: boolean) { iot.on = v; } } : tab === 'ssh' ? ssh : tab === 'aaa' ? aaa : tab === 'mail' ? mail : tab === 'dhcp6' ? sv.dhcp6 : sv[tab];
   const label = TABS.find((t) => t[0] === tab)![1];
   return (
     <div className="space-y-3 text-sm">
-      <Tabs value={tab} onChange={setTab} className="gap-0 overflow-x-auto [&>button]:mb-0 [&>button]:shrink-0 [&>button]:px-2" tabs={TABS.map(([id, text]) => ({ id, label: <span className={sv[id]?.enabled ? '' : 'opacity-60'}>{text}</span> }))} />
+      <Tabs value={tab} onChange={setTab} className="gap-0 overflow-x-auto [&>button]:mb-0 [&>button]:shrink-0 [&>button]:px-2" tabs={TABS.map(([id, text]) => ({ id, label: <span className={(id === 'iot' ? iot.on : sv[id]?.enabled) ? '' : 'opacity-60'}>{text}</span> }))} />
       <Toggle checked={now.enabled} onChange={(v) => ((now.enabled = v), bump())} label={`${label} service ${now.enabled ? 'ON' : 'OFF'}`} />
       {tab === 'dhcp' && <DhcpPools dev={dev} bump={bump} />}
       {tab === 'dhcp6' && <Dhcp6Pools dev={dev} bump={bump} />}
       {tab === 'dns' && <DnsRecords dev={dev} bump={bump} />}
+      {tab === 'iot' && <IotService dev={dev} bump={bump} />}
       {tab === 'http' && <WebFiles dev={dev} bump={bump} />}
       {tab === 'mail' && (
         <div className="space-y-3">

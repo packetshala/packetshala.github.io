@@ -1,4 +1,5 @@
 import { defaultAsa, isAsaModel } from './asa';
+import { newIot, THINGS } from './thingkinds';
 import { defaultWlc, wlcServices } from './wlc';
 import { withImages } from './images';
 import { sameSubnet } from './ip';
@@ -13,6 +14,19 @@ export interface DeviceTemplate {
   ios: boolean; // has Cisco-style CLI
   description: string;
 }
+
+/** the program on a new board */
+const BOARD_START = `# D0 blinks. Connect an LED to D0 with an IoT cable, then press Run.
+from gpio import *
+from time import *
+
+pinMode(0, OUT)
+while True:
+    digitalWrite(0, HIGH)
+    sleep(1)
+    digitalWrite(0, LOW)
+    sleep(1)
+`;
 
 export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'router', label: 'Router', model: 'Cisco 2911 (default) - 9 models', prefix: 'Router', ios: true, description: 'Default 2911: 3x GigabitEthernet + HWIC-2T (2x Serial). Choose other models (2621XM ... Catalyst 8200) and add WIC/HWIC/NIM modules in the Physical tab. Routing, NAT, DHCP, ACL, OSPF.' },
@@ -42,6 +56,10 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'cablemodem', label: 'Cable Modem', model: 'Cable modem', prefix: 'CableModem', ios: false, description: 'TV cable (coaxial) to the provider (WAN cloud) on one side, Ethernet on the other side.' },
   { type: 'splitter', label: 'Coax Splitter', model: 'Coaxial splitter', prefix: 'Splitter', ios: false, description: 'One TV cable in, two out: a cable modem and a TV on the same line.' },
   { type: 'celltower', label: 'Cell Tower', model: '4G cell tower', prefix: 'Tower', ios: false, description: 'Mobile network (4G): phones, tablets and routers with a 4G card reach the Internet through it.' },
+  { type: 'homegateway', label: 'Home Gateway', model: 'Home gateway', prefix: 'HomeGateway', ios: false, description: 'Wi-Fi router for a smart home: things register here, and rules switch them. Its Wi-Fi is "HomeGateway", open.' },
+  { type: 'thing', label: 'Smart thing', model: 'Smart thing', prefix: 'Thing', ios: false, description: 'Lamp, fan, sensor, door ... over Wi-Fi or cable, or as a part of a board.' },
+  { type: 'mcu', label: 'Board (MCU)', model: 'Microcontroller board', prefix: 'MCU', ios: false, description: 'Small computer with pins D0 to D5 and A0 to A3. Runs a Python program that reads sensors and switches things.' },
+  { type: 'sbc', label: 'Board (SBC)', model: 'Single-board computer', prefix: 'SBC', ios: false, description: 'Like the MCU, but with network: Ethernet and Wi-Fi, so its Python program can also open web pages and APIs.' },
   { type: 'internet', label: 'Internet', model: 'Internet (ISP edge)', prefix: 'Internet', ios: false, description: 'Simulated Internet with public hosts (8.8.8.8, www.example.com).' },
 ];
 
@@ -71,7 +89,7 @@ export function hasMail(t: DeviceType) {
   return t === 'pc' || t === 'laptop' || isMobile(t);
 }
 export function isHostType(t: DeviceType) {
-  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || t === 'homevoip' || isMobile(t);
+  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || t === 'homevoip' || t === 'thing' || t === 'sbc' || isMobile(t);
 }
 /** boxes that pass every frame on without an address of their own: they only make the cable longer */
 export const passes = (t: DeviceType): boolean => t === 'hub' || t === 'repeater' || t === 'bridge' || t === 'sniffer' || t === 'splitter';
@@ -215,6 +233,14 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
     case 'homevoip':
       list.push(mkIface(topo, 'Ethernet0', 'eth', 100000), mkIface(topo, 'Phone0', 'modem', 8000));
       break;
+    case 'thing':
+      list.push(mkIface(topo, 'Wireless0', 'wireless', 54000), mkIface(topo, 'FastEthernet0', 'eth', 100000), mkIface(topo, 'D0', 'pin', 0));
+      break;
+    case 'mcu':
+    case 'sbc':
+      if (type === 'sbc') list.push(mkIface(topo, 'Ethernet0', 'eth', 100000), mkIface(topo, 'Wireless0', 'wireless', 54000));
+      list.push(...['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'A0', 'A1', 'A2', 'A3'].map((n) => mkIface(topo, n, 'pin', 0)));
+      break;
     case 'hub':
       for (let i = 1; i <= 8; i++) list.push(mkIface(topo, `Port${i}`, 'eth', 100000));
       break;
@@ -258,8 +284,7 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
   return list;
 }
 
-export function nextName(topo: Topology, type: DeviceType): string {
-  const prefix = template(type).prefix;
+export function nextName(topo: Topology, type: DeviceType, prefix = template(type).prefix): string {
   let i = 0;
   const names = new Set(Object.values(topo.devices).map((d) => d.name.toLowerCase()));
   while (names.has(`${prefix}${i}`.toLowerCase())) i++;
@@ -272,6 +297,14 @@ export function newId(topo: Topology, prefix = 'd'): string {
 }
 
 export function createDevice(topo: Topology, type: DeviceType, opts: { id?: string; name?: string; x?: number; y?: number; model?: string } = {}): Device {
+  // a home gateway is a home router with an IoT server
+  if (type === 'homegateway') {
+    const d = createDevice(topo, 'wrouter', { ...opts, name: opts.name || nextName(topo, 'homegateway'), model: 'HOME-GATEWAY' });
+    d.iot = newIot(true);
+    d.ssids = [{ ssid: 'HomeGateway', security: 'open', vlan: 1 }];
+    Object.assign(d.wrouter!, { wanMode: 'dhcp', lanIp: '192.168.25.1', dhcpStart: '192.168.25.100', dhcpMax: 50 });
+    return d;
+  }
   // a cell tower is a home router with another radio
   if (type === 'celltower') {
     const d = createDevice(topo, 'wrouter', { ...opts, name: opts.name || nextName(topo, 'celltower'), model: 'CELL-TOWER' });
@@ -299,6 +332,18 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
   }
   if (isHostType(type)) d.host = { dhcp: type === 'ipphone' || type === 'homevoip', ...(type === 'homevoip' ? { soft: { on: true } } : {}) };
   if (type === 'sniffer') d.runtime.sniff = true;
+  if (type === 'thing') {
+    const k = THINGS.find((x) => `T-${x.id}` === d.hw?.model) ?? THINGS[0];
+    if (!opts.name) d.name = nextName(topo, type, k.label.replace(/\W+/g, ''));
+    d.thing = { kind: k.id, v: { ...k.start } };
+    if (k.part) (d.interfaces = d.interfaces.filter((i) => i.kind === 'pin')), delete d.host;
+    else (d.host!.dhcp = true), (d.wifi = { ssid: 'HomeGateway' }), (d.iotReg = { to: 'gateway' });
+  }
+  if (type === 'mcu' || type === 'sbc') {
+    d.board = {};
+    d.flash = [{ name: 'main.py', content: BOARD_START }];
+    if (type === 'sbc') (d.board.net = true), (d.host!.dhcp = true), (d.wifi = {});
+  }
   if (type === 'laptop' || isMobile(type)) d.wifi = {};
   if (type === 'server') d.services = withImages(defaultServices());
   if (type === 'firewall') {
@@ -440,7 +485,7 @@ export function sortIfaces(list: Iface[]): Iface[] {
 
 /** the order of "show ip interface brief" and of the running-config: a sub-interface stands under its port */
 export function ifOrder(d: Device, list: Iface[] = d.interfaces): Iface[] {
-  const rank = { eth: 0, serial: 0, wireless: 0, subif: 0, portchannel: 1, loopback: 2, vlan: 3, tunnel: 4, modem: 0, coax: 0, async: 0, dialer: 5 };
+  const rank = { eth: 0, serial: 0, wireless: 0, subif: 0, portchannel: 1, loopback: 2, vlan: 3, tunnel: 4, modem: 0, coax: 0, async: 0, dialer: 5, pin: 9 };
   const at = new Map(list.map((i, k) => [i.name, k]));
   const num = (n: string) => Number(/(\d+)$/.exec(n)?.[1] ?? 0);
   return [...list].sort((a, b) => {
@@ -459,7 +504,7 @@ export const hasIp = (i: Iface | undefined, ip: string): boolean => !!i && (i.ip
 export const addrNear = (i: Iface, ip: string) => addrsOf(i).find((x) => sameSubnet(ip, x.ip, x.mask)) ?? (i.ip ? { ip: i.ip, mask: i.mask! } : undefined);
 
 export function isPhysical(i: Iface): boolean {
-  return i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless' || i.kind === 'modem' || i.kind === 'coax' || i.kind === 'async';
+  return i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless' || i.kind === 'modem' || i.kind === 'coax' || i.kind === 'async' || i.kind === 'pin';
 }
 
 export function isL3Iface(d: Device, i: Iface): boolean {

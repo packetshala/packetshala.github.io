@@ -10,7 +10,7 @@ import { isConsoleCable } from '../../engine/cables';
 import { addPlace, cableMetres, canGoInto, chain, furnish, insideOf, nice, placeOf, providerLine, putDevice, RACK_U, removePlace, setCount, shownIn, SIZE, unitsOf, WORLD } from '../../engine/places';
 import { DEVICE_TEMPLATES } from '../../engine/devices';
 import type { Device, DeviceType, Place, PlaceKind, Topology } from '../../engine/types';
-import { DeviceIcon } from '../DeviceIcon';
+import { DeviceIcon, iconOf } from '../DeviceIcon';
 import { panelOf } from '../device/PhysicalView';
 import { CABLES } from './Canvas';
 import { Button, Field, Input, Select, Toggle, cx } from '../ui';
@@ -374,7 +374,7 @@ function Map({ tools, topo, place, sel, setSel, go, locked, onOpen, onLink }: { 
               {r !== undefined && <circle cx={s.x} cy={s.y} r={r * k} fill="#3a9e4f" fillOpacity={0.1} stroke="#3a9e4f" strokeDasharray="4 4" />}
               <circle cx={s.x} cy={s.y} r={21} fill="var(--c-bg)" fillOpacity={0.6} stroke={sel?.id === d.id ? 'var(--c-accent)' : 'none'} strokeWidth={2} />
               <foreignObject x={s.x - 17} y={s.y - 17} width={34} height={34} className="pointer-events-none">
-                <DeviceIcon type={d.tower ? 'celltower' : d.type} size={34} pic={d.icon && topo.pics?.[d.icon]} />
+                <DeviceIcon {...iconOf(d)} size={34} pic={d.icon && topo.pics?.[d.icon]} />
               </foreignObject>
               <text x={s.x} y={s.y + 31} textAnchor="middle" className="fill-fg text-[11px]">
                 {d.name}

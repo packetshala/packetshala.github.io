@@ -7,14 +7,16 @@ import { powerOn } from '../../engine/hwops';
 import { consoleTarget } from '../../engine/cables';
 import { PhysicalTab } from './PhysicalView';
 import { useSim, useApp, useLocked, getSession } from '../../lib/store';
-import { passes, template, hasMail, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
+import { isMobile, passes, template, hasMail, isIosDevice, isHostType, shortIfName } from '../../engine/devices';
 import { httpGet } from '../../engine/services';
 import { getState } from '../../engine/compute';
 import { pdClass } from '../../engine/phy';
 import { key } from '../../engine/l2';
 import type { Device } from '../../engine/types';
 import { Terminal } from '../Terminal';
-import { DeviceIcon } from '../DeviceIcon';
+import { DeviceIcon, iconOf } from '../DeviceIcon';
+import { IotMonitor, ThingTab } from './ThingTab';
+import { PythonTab } from './PythonTab';
 import { Badge, Button, Callout, Field, Input, Select, Tabs, cx } from '../ui';
 import { IosGui } from './IosGui';
 import { HostConfig } from './HostConfig';
@@ -31,25 +33,28 @@ import { WlcPage } from './WlcPage';
 import { CloudConfig } from './WanTabs';
 import { Session } from '../../engine/cli/session';
 
-type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'sniffer' | 'tv' | 'info';
+type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'sniffer' | 'tv' | 'thing' | 'python' | 'iot' | 'info';
 
 export function tabsFor(d: Device): { id: Tab; label: string }[] {
   const t: { id: Tab; label: string }[] = [];
   if (isIosDevice(d)) t.push({ id: 'cli', label: 'CLI' });
   const unix = d.host?.os === 'linux' || d.host?.os === 'macos';
   const phone = d.type === 'ipphone' || d.type === 'homevoip';
+  if (d.thing) return [{ id: 'thing', label: 'Control' }, ...(d.host ? [{ id: 'config' as const, label: 'Config' }] : []), { id: 'physical', label: 'Physical' }, { id: 'info', label: 'Info' }];
+  if (d.board) t.push({ id: 'python', label: 'Program' });
   if (d.type === 'sniffer') t.push({ id: 'sniffer', label: 'Sniffer' });
   if (d.type === 'tv') t.push({ id: 'tv', label: 'Screen' });
   if (phone || d.type === 'analogphone') t.push({ id: 'phone', label: 'Phone' });
   if (isHostType(d.type) && !phone) t.push({ id: 'desktop', label: unix ? 'Shell' : 'Command Prompt' });
   if (hasHardware(d.type)) t.push({ id: 'physical', label: 'Physical' });
   if (d.type === 'pc' || d.type === 'laptop') t.push({ id: 'terminal', label: 'Terminal' });
-  if (!passes(d.type) && !['dslmodem', 'cablemodem', 'tv', 'analogphone'].includes(d.type)) t.push({ id: 'config', label: 'Config' });
+  if (!passes(d.type) && !['dslmodem', 'cablemodem', 'tv', 'analogphone', 'mcu'].includes(d.type)) t.push({ id: 'config', label: 'Config' });
   if (d.type === 'server') t.push({ id: 'services', label: 'Services' });
   if (d.type === 'firewall' && (!d.ios?.asa || d.firewall?.rules.length)) t.push({ id: 'rules', label: 'Firewall rules' });
   if (isHostType(d.type) && !phone) t.push({ id: 'browser', label: 'Web Browser' });
   if (hasMail(d.type)) t.push({ id: 'mail', label: 'Email' });
   if (['pc', 'laptop', 'server'].includes(d.type)) t.push({ id: 'tools', label: 'Tools' });
+  if (isMobile(d.type)) t.push({ id: 'iot', label: 'IoT Monitor' });
   if (unix && (d.type === 'pc' || d.type === 'laptop')) t.push({ id: 'ansible', label: 'Ansible' });
   t.push({ id: 'info', label: 'Info' });
   return t;
@@ -117,6 +122,9 @@ export function DevicePanel({
         {tab === 'phone' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : dev.type === 'analogphone' ? <AnalogPhone key={dev.id} dev={dev} /> : <PhoneTab key={dev.id} dev={dev} />)}
         {tab === 'ansible' && <AnsibleTab dev={dev} />}
         {tab === 'tools' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ToolsTab key={dev.id} dev={dev} />)}
+        {tab === 'thing' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ThingTab key={dev.id} dev={dev} />)}
+        {tab === 'python' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <PythonTab key={dev.id} dev={dev} />)}
+        {tab === 'iot' && <IotMonitor key={dev.id} dev={dev} />}
         {tab === 'sniffer' && <SnifferTab dev={dev} />}
         {tab === 'tv' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <TvTab dev={dev} />)}
         {tab === 'info' && <Info key={dev.host?.os} dev={dev} />}
@@ -191,7 +199,7 @@ function Header({ dev, onClose, compact, headerProps, actions }: { dev: Device; 
   };
   return (
     <div {...headerProps} className={cx('flex items-center gap-2 border-b border-line px-3 py-2', headerProps?.className)}>
-      <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={compact ? 28 : 34} pic={dev.icon && topo.pics?.[dev.icon]} />
+      <DeviceIcon {...iconOf(dev)} size={compact ? 28 : 34} pic={dev.icon && topo.pics?.[dev.icon]} />
       <div className="min-w-0 flex-1">
         <input
           value={name}
