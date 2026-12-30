@@ -418,7 +418,7 @@ const GROUPS: { title: string; types: DeviceType[] }[] = [
   { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall'] },
   { title: 'Wireless', types: ['wrouter', 'ap', 'wlc'] },
   { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipphone', 'smartphone', 'tablet', 'ipcam'] },
-  { title: 'WAN', types: ['cloud', 'internet'] },
+  { title: 'WAN', types: ['cloud', 'internet', 'dslmodem', 'cablemodem', 'celltower'] },
 ];
 
 type PalettePos = 'auto' | 'left' | 'bottom';
@@ -601,6 +601,19 @@ function CableIcon({ id }: { id: CableType | 'auto' }) {
       </>
     ),
     'serial-dte': <path d="M6 22 L14 14 L10 12 L20 5" stroke={red} strokeWidth={2.4} fill="none" />,
+    phone: (
+      <>
+        <path d="M5 22 Q12 4 22 9" stroke="#c9a227" strokeWidth={2.2} fill="none" />
+        <rect x={17} y={14} width={8} height={9} rx={1.5} stroke="currentColor" strokeWidth={1.2} fill="none" />
+      </>
+    ),
+    coax: (
+      <>
+        <path d="M5 23 L20 8" stroke="#3b82f6" strokeWidth={3} />
+        <circle cx={21} cy={7} r={3.2} stroke="currentColor" strokeWidth={1.2} fill="none" />
+      </>
+    ),
+    octal: <path d="M4 14 H12 M12 14 L23 5 M12 14 L24 11 M12 14 L24 17 M12 14 L23 23" stroke="#2dd4bf" strokeWidth={1.6} fill="none" />,
   };
   return (
     <svg viewBox="0 0 28 28" width={26} height={26} aria-hidden>

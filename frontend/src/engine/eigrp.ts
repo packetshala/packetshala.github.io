@@ -220,6 +220,7 @@ export function eigrpRoutes(topo: Topology, st: DerivedState, ext: Map<string, E
           return distAllows(topo.devices[id], proc(id).dist, dir, ifn, p, m);
         }
       : undefined,
+    noSplit: (id, ifn) => !!findIface(topo.devices[id], ifn)?.noSplitHorizon,
     order: (a, b) => ipToInt(a.split('/')[0]) - ipToInt(b.split('/')[0]),
   });
   const out = new Map<string, Route[]>();

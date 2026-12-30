@@ -1,5 +1,7 @@
 // Layer-3 packet simulation: routing decisions, ARP, NAT/PAT, ACLs, firewall
 // policy, ICMP errors. Used by ping, traceroute and application checks.
+import { ttyOf } from './cables';
+import { wanNext } from './wan';
 import type { Device, Iface, NatEntry, Packet, SimMsg, SimStep, Topology } from './types';
 import { getState, l3Ifaces, lpm, deviceRoutes, type DerivedState } from './compute';
 import { addrNear, addrsOf, findIface, hasIp, isHostType, shortIfName } from './devices';
@@ -129,6 +131,11 @@ const ribOf = (st: DerivedState, d: Device, vrf: string | undefined) => (vrf ? s
 
 function routeLookup(ctx: SimCtx, d: Device, dst: string, vrf?: string): Egress | { error: string; icmp?: boolean } {
   const st = ctx.st;
+  if (d.host?.pppGw && (d.host.pppoe?.on || d.host.dial?.on)) {
+    // a PC with a PPP connection sends everything there that is not in its own network
+    const p = d.interfaces.find((i) => (i.kind === 'dialer' || i.kind === 'modem') && i.ip && !!st.up.get(key(d.id, i.name))?.proto);
+    if (p && !l3Ifaces(d, st).some((i) => i !== p && sameSubnet(dst, i.ip!, i.mask!))) return { iface: p, nextHop: d.host.pppGw };
+  }
   if (isHostType(d.type) || d.type === 'ap' || d.type === 'wlc' || d.type === 'switch' || (d.type === 'l3switch' && !deviceRoutes(d))) {
     // host behaviour: own subnet or default gateway
     const ifs = l3Ifaces(d, st);
@@ -418,6 +425,9 @@ function arpResolve(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { d
 
 function arpAsk(ctx: SimCtx, d: Device, egress: Iface, nextHop: string): { dev: Device; iface: string; path: L2Hop[] } | { error: string } {
   const { topo, st } = ctx;
+  // Frame Relay, PPP: the interface knows its other ends
+  const w = wanNext(topo, st, d, egress, nextHop);
+  if (w) return w;
   // serial point-to-point: no ARP, frame goes to the other end
   if (egress.kind === 'serial') {
     const ls = st.byEnd.get(key(d.id, egress.name)) || [];
@@ -1140,6 +1150,7 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
       if (port === 22 && !d.ios.rsaBits) return no(`${d.name}: connection refused - SSH is not enabled (no RSA keys; use "crypto key generate rsa")`);
       return { ok: true };
     }
+    if (proto === 'tcp' && ttyOf(d).some((x) => x.no === port - 2000)) return { ok: true }; // terminal server
     if (port === 67 && d.ios.dhcpPools.length) return { ok: true };
     if (d.ios.tel?.on && (port === 69 || port === (d.ios.tel.port ?? 2000) || port === 1720)) return { ok: true }; // call manager for IP phones
     if (port === 53 && d.ios.extraLines.includes('ip dns server')) return { ok: true };

@@ -7,7 +7,7 @@ const ICMP4: Record<string, string> = { echo: '8 (Echo Request)', 'echo-reply': 
 const ICMP6: Record<string, string> = { echo: '128 (Echo Request)', 'echo-reply': '129 (Echo Reply)', unreachable: '1 (Destination Unreachable)', 'time-exceeded': '3 (Time Exceeded)' };
 const PROTO_NUM: Record<string, string> = { icmp: '1 (ICMP)', icmpv6: '58 (ICMPv6)', tcp: '6 (TCP)', udp: '17 (UDP)', ospf: '89 (OSPF)', eigrp: '88 (EIGRP)', gre: '47 (GRE)', esp: '50 (ESP, IPsec)', ndp: '58 (ICMPv6)' };
 const WELL_KNOWN: Record<number, string> = { 20: 'FTP-data', 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 67: 'DHCP server', 68: 'DHCP client', 69: 'TFTP', 80: 'HTTP', 110: 'POP3', 123: 'NTP', 161: 'SNMP', 443: 'HTTPS', 514: 'Syslog', 1720: 'H.323', 2000: 'SCCP' };
-const FRAME = { hdlc: 'HDLC frame (serial line)', ppp: 'PPP frame (serial line)', wifi: 'Wi-Fi frame (802.11)' };
+const FRAME = { 'frame-relay': 'Frame Relay frame', hdlc: 'HDLC frame (serial line)', ppp: 'PPP frame (serial line)', wifi: 'Wi-Fi frame (802.11)' };
 
 const isGroup = (mac?: string) => !!mac && /^(ffff|3333|0100)/i.test(mac);
 
@@ -101,7 +101,7 @@ export function PduInspector({ s, changes, type, names }: { s: SimStep; changes:
   const portName = (p?: number) => (p === undefined ? undefined : `${p}${WELL_KNOWN[p] ? ` (${WELL_KNOWN[p]})` : ''}`);
   // SYN, ACK and RST carry no data of the program yet
   const data = s.app && s.msg?.proto !== 'TCP' && !isArp && !isNdp;
-  const serial = s.enc === 'hdlc' || s.enc === 'ppp';
+  const serial = s.enc === 'hdlc' || s.enc === 'ppp' || s.enc === 'frame-relay';
   const inSwitch = !!type && isSwitchType(type) && s.vlan !== undefined;
   const help = helpFor(s, type);
   const P = { changes };
@@ -145,7 +145,7 @@ export function PduInspector({ s, changes, type, names }: { s: SimStep; changes:
         )
       )}
       {serial ? (
-        <Layer {...P} n="L2" title={FRAME[s.enc!]} tone="border-emerald-500" rows={[['Address', 'no MAC addresses: only two ends'], ['Protocol', etherType]]} />
+        <Layer {...P} n="L2" title={FRAME[s.enc!]} tone="border-emerald-500" rows={[['Address', s.enc === 'frame-relay' ? 'a DLCI instead of MAC addresses' : 'no MAC addresses: only two ends'], ['Protocol', etherType]]} />
       ) : (
         (s.srcMac || s.dstMac) && (
           <Layer

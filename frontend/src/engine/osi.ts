@@ -64,6 +64,7 @@ const l1 = (d: Device, port: string | undefined, way: 'in' | 'out', enc?: string
 });
 
 function l2Head(s: SimStep): string[] {
+  if (s.enc === 'frame-relay') return ['Frame Relay frame', 'DLCI instead of MAC addresses'];
   if (s.enc === 'hdlc' || s.enc === 'ppp') return [`${s.enc.toUpperCase()} frame`, 'no MAC addresses'];
   const h = [`${s.l2proto === 'STP' ? '802.3' : s.enc === 'wifi' ? 'Wi-Fi' : 'Ethernet II'} header`, `${s.srcMac ?? '?'} >> ${s.dstMac ?? '?'}`];
   if (s.tag !== undefined) h.push(`802.1Q tag: VLAN ${s.tag}`);

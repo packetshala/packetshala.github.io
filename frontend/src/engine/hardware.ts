@@ -9,7 +9,7 @@
 import type { Device, DeviceType, Iface, Topology } from './types';
 
 export type HwType = DeviceType;
-export type Connector = 'RJ-45' | 'SFP' | 'Smart Serial' | 'DB-60' | 'Antenna';
+export type Connector = 'RJ-45' | 'SFP' | 'Smart Serial' | 'DB-60' | 'Antenna' | 'RJ-11' | 'F-type';
 export type Body = 'rack' | 'firewall' | 'tower' | 'sff' | 'tiny' | 'laptop' | 'server' | 'tower-server' | 'printer' | 'dome' | 'bullet' | 'ap' | 'home-router' | 'cloud' | 'globe' | 'hub' | 'deskphone' | 'mobile' | 'tablet';
 export type PowerStyle = 'rocker' | 'cord' | 'iec' | 'dc' | 'poe' | 'psu2' | 'battery' | 'none';
 export type AuxType = 'usb' | 'usbc' | 'hdmi' | 'dp' | 'vga' | 'audio' | 'serial' | 'console' | 'rj45' | 'reset' | 'usbb' | 'wps';
@@ -21,11 +21,12 @@ export interface AuxSpec {
   note?: string;
 }
 export type SlotFamily = 'wic' | 'hwic' | 'ehwic' | 'nim' | 'nm';
-export type PortType = 'Serial' | 'GigabitEthernet' | 'FastEthernet';
+export type PortType = 'Serial' | 'GigabitEthernet' | 'FastEthernet' | 'Modem' | 'Async' | 'Cellular';
 
 export interface PortSpec {
   name: string;
-  kind: 'eth' | 'serial' | 'wireless';
+  kind: 'eth' | 'serial' | 'wireless' | 'modem' | 'coax' | 'async';
+  sw?: boolean; // switch port of a router card
   label?: string; // text printed on the real device ("LAN 1", "NIC 1", "WAN")
   simulated?: boolean; // false = drawn for realism only, cannot take a cable
   bw: number; // kbps
@@ -67,6 +68,7 @@ export interface HwModel {
 }
 
 export interface ModuleSpec {
+  sw?: boolean; // the ports are switch ports (HWIC-4ESW)
   id: string;
   family: SlotFamily;
   name: string;
@@ -109,6 +111,10 @@ export const HW_MODULES: ModuleSpec[] = [
   { id: 'HWIC-2T', family: 'hwic', name: 'HWIC-2T', description: '2-port high-speed serial WAN interface card (Smart Serial). The usual card for CCNA serial links.', portType: 'Serial', count: 2, bw: T1, speed: 'Serial up to 8 Mbps', connector: 'Smart Serial' },
   { id: 'HWIC-4T', family: 'hwic', name: 'HWIC-4T', description: '4-port high-speed serial WAN interface card (Smart Serial).', portType: 'Serial', count: 4, bw: T1, speed: 'Serial up to 8 Mbps', connector: 'Smart Serial' },
   { id: 'HWIC-1GE-SFP', family: 'hwic', name: 'HWIC-1GE-SFP', description: '1-port routed Gigabit Ethernet card with an SFP slot (fibre or copper SFP).', portType: 'GigabitEthernet', count: 1, bw: GE, speed: '1000 Mbps', connector: 'SFP' },
+  { id: 'HWIC-4ESW', family: 'hwic', name: 'HWIC-4ESW', description: '4-port 10/100 switch card: the ports belong to VLANs, "interface Vlan1" is their gateway.', portType: 'FastEthernet', count: 4, bw: FE, speed: '10/100 Mbps (switch)', connector: 'RJ-45', sw: true },
+  { id: 'WIC-1AM', family: 'wic', name: 'WIC-1AM', description: '1-port modem card for a phone line: PCs dial in, or dial-up as a backup.', portType: 'Modem', count: 1, bw: 56, speed: '56 kbps modem', connector: 'RJ-11' },
+  { id: 'HWIC-8A', family: 'hwic', name: 'HWIC-8A', description: '8 async ports for a terminal server: octal cables go to the console ports of other devices.', portType: 'Async', count: 8, bw: 115, speed: '115 kbps async', connector: 'RJ-45' },
+  { id: 'HWIC-4G-LTE', family: 'hwic', name: 'HWIC-4G-LTE', description: '4G card: Internet over a cell tower, for example as a backup line.', portType: 'Cellular', count: 1, bw: 50000, speed: '4G LTE', connector: 'Antenna' },
   { id: 'NM-4A/S', family: 'nm', name: 'NM-4A/S', description: '4-port async/sync serial network module for the NM slot of 2600XM / 2800 routers (sync up to 128 kbps on real hardware).', portType: 'Serial', count: 4, bw: T1, speed: 'Serial (sync up to 128 kbps)', connector: 'DB-60' },
   { id: 'NM-8A/S', family: 'nm', name: 'NM-8A/S', description: '8-port async/sync serial network module for the NM slot of 2600XM / 2800 routers. Packet Tracer labs often use it: ports Serial1/0 - Serial1/7.', portType: 'Serial', count: 8, bw: T1, speed: 'Serial (sync up to 128 kbps)', connector: 'DB-60' },
   { id: 'NIM-2T', family: 'nim', name: 'NIM-2T', description: '2-port serial network interface module for ISR 4000 / Catalyst 8200.', portType: 'Serial', count: 2, bw: T1, speed: 'Serial up to 8 Mbps', connector: 'Smart Serial' },
@@ -560,7 +566,10 @@ HW_MODELS.push(
   host({ id: 'iPad10', type: 'tablet', name: 'Apple iPad (10th generation)', series: 'Tablet', year: 2022, era: 'Current', body: 'tablet', vendor: 'Apple', summary: 'Tablet with Wi-Fi 6.', ports: [wifi('Wireless0', 'Wi-Fi 6 (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'iPadOS'], ['Wireless', 'Wi-Fi 6, Bluetooth']] }),
   host({ id: 'GalaxyTabS9', type: 'tablet', name: 'Samsung Galaxy Tab S9', series: 'Tablet', year: 2023, era: 'Current', body: 'tablet', vendor: 'Samsung', summary: 'Android tablet with Wi-Fi 6E.', ports: [wifi('Wireless0', 'Wi-Fi 6E (802.11ax)', 'Wi-Fi (internal)')], aux: [{ type: 'usbc', label: 'USB-C' }], power: 'battery', specs: [['System', 'Android'], ['Wireless', 'Wi-Fi 6E, Bluetooth']] }),
   // logical WAN objects
-  host({ id: 'CarrierCloud', type: 'cloud', name: 'Carrier Ethernet cloud', series: 'Logical WAN', year: 2024, era: 'Logical', body: 'cloud', power: 'none', summary: 'A provider network drawn as a cloud. It passes Ethernet frames between its 6 ports. Not a physical product.', ports: range(6).map((i) => ({ ...nic(`Port ${i}`, '1 Gbps', `Ethernet${i}`), bw: GE })) }),
+  host({ id: 'CELL-TOWER', type: 'wrouter', name: '4G cell tower', series: 'Mobile network', year: 2012, era: 'Current', body: 'home-router', antennas: 3, vendor: 'Generic', summary: 'Tower of a mobile network with its office behind it: gives phones and 4G routers an address and brings them into the Internet.', ports: [nic('Backbone', '10/100 Mbps', 'Internet'), ...range(4, 1).map((i) => nic(`Office ${i}`, '10/100 Mbps', `Ethernet${i}`)), wifi('Wireless', '4G LTE', 'Mobile radio')], power: 'dc', specs: [['Radio', '4G LTE'], ['Clients', 'Phones, tablets, routers with a 4G card']] }),
+  host({ id: 'CarrierCloud', type: 'cloud', name: 'Carrier Ethernet cloud', series: 'Logical WAN', year: 2024, era: 'Logical', body: 'cloud', power: 'none', summary: 'A provider network drawn as a cloud. It passes Ethernet frames between its 6 ports. Not a physical product.', ports: [...range(6).map((i) => ({ ...nic(`Port ${i}`, '1 Gbps', `Ethernet${i}`), bw: GE })), ...range(4).map((i): PortSpec => ({ name: `Serial${i}`, kind: 'serial', bw: T1, connector: 'Smart Serial', speed: 'Frame Relay', label: `S${i}` })), ...range(2).map((i): PortSpec => ({ name: `Modem${i}`, kind: 'modem', bw: 8000, connector: 'RJ-11', speed: 'Phone line', label: `M${i}` })), ...range(2).map((i): PortSpec => ({ name: `Coaxial${i}`, kind: 'coax', bw: FE, connector: 'F-type', speed: 'TV cable', label: `C${i}` }))] }),
+  host({ id: 'DSL-MODEM', type: 'dslmodem', name: 'DSL modem', series: 'Provider equipment', year: 2010, era: 'Current', body: 'home-router', vendor: 'Generic', summary: 'Turns the DSL signal of the phone line into Ethernet.', ports: [{ name: 'Phone0', kind: 'modem', bw: 8000, connector: 'RJ-11', speed: 'DSL', label: 'DSL' }, nic('Ethernet', '10/100 Mbps', 'Ethernet0')], power: 'dc', specs: [['Line', 'Phone line (RJ-11)'], ['LAN', '1 x Ethernet']] }),
+  host({ id: 'CABLE-MODEM', type: 'cablemodem', name: 'Cable modem', series: 'Provider equipment', year: 2012, era: 'Current', body: 'home-router', vendor: 'Generic', summary: 'Turns the signal of the TV cable (DOCSIS) into Ethernet.', ports: [{ name: 'Coaxial0', kind: 'coax', bw: FE, connector: 'F-type', speed: 'DOCSIS', label: 'Cable' }, nic('Ethernet', '10/100 Mbps', 'Ethernet0')], power: 'dc', specs: [['Line', 'Coaxial (TV cable)'], ['LAN', '1 x Ethernet']] }),
   host({ id: 'InternetEdge', type: 'internet', name: 'Internet (ISP edge)', series: 'Logical Internet', year: 2024, era: 'Logical', body: 'globe', power: 'none', summary: 'Simulated Internet with public hosts (8.8.8.8, www.example.com ...). Two ISP hand-off ports. Not a physical product.', ports: range(2).map((i) => ({ ...nic(`ISP ${i + 1}`, '1 Gbps', `Ethernet${i}`), bw: GE })) }),
 );
 
@@ -663,6 +672,9 @@ export const DEFAULT_MODEL: Record<HwType, string> = {
   wlc: 'WLC-3504',
   wrouter: 'WRT300N',
   cloud: 'CarrierCloud',
+  dslmodem: 'DSL-MODEM',
+  cablemodem: 'CABLE-MODEM',
+  celltower: 'CELL-TOWER',
   internet: 'InternetEdge',
   hub: 'DS108',
   ipphone: 'CP-7960G',
@@ -684,6 +696,9 @@ export const TYPE_LABEL: Record<HwType, string> = {
   printer: 'Printers',
   ipcam: 'IP cameras',
   cloud: 'Cloud',
+  dslmodem: 'DSL modems',
+  cablemodem: 'Cable modems',
+  celltower: 'Cell towers',
   internet: 'Internet',
   hub: 'Hubs',
   ipphone: 'IP phones',
@@ -752,7 +767,8 @@ export function hardwarePorts(hw: HwState): PortSpec[] {
     for (let p = 0; p < mod.count; p++) {
       out.push({
         name: s.ifName(mod.portType, p),
-        kind: mod.portType === 'Serial' ? 'serial' : 'eth',
+        kind: ({ Serial: 'serial', Modem: 'modem', Async: 'async', Cellular: 'wireless' } as Record<string, PortSpec['kind']>)[mod.portType] ?? 'eth',
+        ...(mod.sw ? { sw: true } : {}),
         bw: mod.bw,
         connector: mod.connector,
         speed: mod.speed,
@@ -785,7 +801,7 @@ export function setNics(topo: Topology, d: Device, nics: NicKind[], make: (name:
 }
 export const nicsOf = (d: Device): NicKind[] => hwOf(d)?.nics ?? d.interfaces.filter((i) => i.kind === 'eth').map((i) => (i.name.startsWith('G') ? 'ge' : 'fe'));
 
-type IfaceMaker = (name: string, kind: 'eth' | 'serial', bw: number) => Iface;
+type IfaceMaker = (name: string, kind: PortSpec['kind'], bw: number, sw?: boolean) => Iface;
 
 /**
  * Reconcile a device's interface list with its hardware: keep the configuration of
@@ -802,16 +818,16 @@ export function reconcileInterfaces(topo: Topology, d: Device, make: IfaceMaker)
   }
   const ports = hardwarePorts(hw);
   const wanted = new Set(ports.map((p) => p.name));
-  const physical = (i: Iface) => i.kind === 'eth' || i.kind === 'serial';
+  const physical = (i: Iface) => ['eth', 'serial', 'modem', 'async'].includes(i.kind) || i.name.startsWith('Cellular');
   const removed = d.interfaces.filter((i) => physical(i) && !wanted.has(i.name)).map((i) => i.name);
   const byName = new Map(d.interfaces.map((i) => [i.name, i]));
-  const ordered: Iface[] = ports.filter((p) => p.kind !== 'wireless' && p.simulated !== false).map((p) => {
+  const ordered: Iface[] = ports.filter((p) => (p.kind !== 'wireless' || p.name.startsWith('Cellular')) && p.simulated !== false).map((p) => {
     const ex = byName.get(p.name);
     if (ex && ex.kind === p.kind) {
       ex.bandwidth = p.bw;
       return ex;
     }
-    return make(p.name, p.kind as 'eth' | 'serial', p.bw);
+    return make(p.name, p.kind, p.bw, p.sw);
   });
   const gone = new Set(removed);
   const logical = d.interfaces.filter((i) => !physical(i) && !(i.kind === 'subif' && i.parent && gone.has(i.parent)));

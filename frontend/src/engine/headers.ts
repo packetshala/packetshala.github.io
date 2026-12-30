@@ -42,7 +42,10 @@ export function headersOf(s: SimStep): Header[] {
   const type = arp ? '0x0806 (ARP)' : s.v6 ? '0x86dd (IPv6)' : '0x0800 (IPv4)';
 
   // ---- layer 2
-  if (serial) {
+  if (s.enc === 'frame-relay') {
+    const dlci = Number(/DLCI (\d+)/.exec(s.text)?.[1] ?? 0);
+    out.push({ title: 'Frame Relay frame (Cisco)', fields: [{ label: 'Flag', bits: 8, value: '01111110' }, { label: 'DLCI', bits: 10, value: dlci ? String(dlci) : 'the number of the circuit' }, { label: 'C/R', bits: 1, value: '0' }, { label: 'EA', bits: 2, value: '01' }, { label: 'FECN', bits: 1, value: '0' }, { label: 'BECN', bits: 1, value: '0' }, { label: 'DE', bits: 1, value: '0' }, { label: 'EtherType', bits: 16, value: type }, { label: 'Data', bits: 32, value: s.msg?.title ?? '', size: load }, { label: 'FCS', bits: 16, value: 'CRC-16' }] });
+  } else if (serial) {
     const p = s.enc === 'ppp';
     out.push({ title: p ? 'PPP frame' : 'HDLC frame (Cisco)', fields: [{ label: 'Flag', bits: 8, value: '01111110' }, { label: 'Address', bits: 8, value: p ? '0xff' : '0x0f' }, { label: 'Control', bits: 8, value: p ? '0x03' : '0x00' }, { label: 'Protocol', bits: 16, value: s.l2proto ? (p ? '0xc021 (LCP)' : '0x8035 (SLARP)') : p ? (s.v6 ? '0x0057 (IPv6)' : '0x0021 (IPv4)') : type }, { label: 'Data', bits: 32, value: s.msg?.title ?? '', size: s.l2proto ? 14 : load }, { label: 'FCS', bits: 16, value: 'CRC-16' }, { label: 'Flag', bits: 8, value: '01111110' }] });
   } else if (s.srcMac || s.dstMac) {

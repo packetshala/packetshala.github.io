@@ -142,7 +142,7 @@ const DeviceNode = memo(function DeviceNode({ id, data, selected }: NodeProps<De
         )}
       >
         <div className={off ? 'opacity-35 grayscale' : undefined}>
-          <DeviceIcon type={dev.type} size={46} />
+          <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={46} />
         </div>
         {off && <span className="absolute top-0 right-0 rounded bg-bad px-1 text-[9px] font-bold whitespace-nowrap text-white">{dev.hw?.off ? 'OFF' : 'NO POWER'}</span>}
         {!off && tel?.call && (
@@ -302,6 +302,9 @@ const CABLE_STYLE: Record<CableType, { color: string; dash?: string; width: numb
   'serial-dte': { color: '#d0453a', width: 2.2, label: 'Serial DCE/DTE' },
   console: { color: '#38bdf8', width: 1.8, label: 'Console (rollover)' },
   'usb-console': { color: '#a78bfa', width: 1.8, label: 'USB console' },
+  phone: { color: '#c9a227', width: 1.8, label: 'Phone line' },
+  coax: { color: '#3b82f6', width: 2.6, label: 'Coaxial cable' },
+  octal: { color: '#2dd4bf', dash: '8 3', width: 1.8, label: 'Octal cable (terminal server)' },
   wireless: { color: '#3a9e4f', dash: '3 5', width: 1.5, label: 'Wireless association' },
 };
 export const CABLES = CABLE_STYLE;

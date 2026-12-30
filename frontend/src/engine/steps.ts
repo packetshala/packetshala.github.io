@@ -91,7 +91,8 @@ const some = (names: string[], max = 4): string =>
 function encOf(ctx: SimCtx, d: Device, port: string | undefined, linkId: string | undefined): SimStep['enc'] {
   const i = port ? findIface(d, port) : undefined;
   if (!i) return undefined;
-  if (i.kind === 'serial') return i.encap ?? 'hdlc';
+  if (i.kind === 'serial') return d.type === 'cloud' ? 'frame-relay' : (i.encap ?? 'hdlc');
+  if (i.kind === 'modem' && d.type !== 'cloud' && d.type !== 'dslmodem') return 'ppp';
   return linksAt(ctx.st, d.id, i.name).some((l) => l.id === linkId && l.cable === 'wireless') ? 'wifi' : undefined;
 }
 
@@ -110,6 +111,7 @@ function hubCopies(ctx: SimCtx, d: Device, h: L2Hop): { linkId: string; device: 
 const tagNote = (before: number | null | undefined, now: number | null | undefined) => (now ? ` (802.1Q tag ${now}${before ? '' : ' added'})` : before ? ` (802.1Q tag ${before} removed)` : '');
 
 /** a frame for one receiver on its way over the switches: one step for each cable */
+const dlciOf = (d: Device, port?: string, far?: string) => d.cloud?.pvcs.flatMap((p) => [[p.a, p.b], [p.b, p.a]]).find(([x, y]) => x.port === port && y.port === far)?.[0].dlci ?? '?';
 export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o: { first?: { kind: SimStep['kind']; text: string }; why?: string } = {}) {
   if (ctx.quiet) return;
   for (let i = 0; i < path.length - 1; i++) {
@@ -126,7 +128,8 @@ export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o:
     else if (d.type === 'ipphone') s.text = `IP phone passes the frame of the ${h.inPort === 'PC' ? 'PC to the switch' : 'switch to the PC'} (untagged): ${h.inPort} -> ${h.outPort}`;
     else if (h.outPort === 'CAPWAP') s.text = d.wlc ? `Controller sends the frame through the CAPWAP tunnel (UDP 5247) to ${next.name}` : `Access point packs the frame into the CAPWAP tunnel (UDP 5247) to the controller ${next.name}`;
     else if (h.inPort === 'CAPWAP') s.text = d.wlc ? `Controller takes the frame out of the tunnel and sends it to the network ${h.tag ? `with the tag of VLAN ${h.tag}` : 'untagged'}: ${inOut}` : `Access point takes the frame out of the tunnel and sends it by radio to ${next.name}`;
-    else if (d.type === 'cloud') s.text = `WAN cloud passes the frame on: ${inOut}`;
+    else if (d.type === 'cloud') s.text = h.inPort?.startsWith('Serial') ? `Frame Relay switch of the provider: DLCI ${dlciOf(d, h.inPort, h.outPort)} -> ${dlciOf(d, h.outPort, h.inPort)}, ${inOut}` : `WAN cloud passes the frame on: ${inOut}`;
+    else if (d.type === 'dslmodem' || d.type === 'cablemodem') s.text = `Modem turns the ${h.inPort === 'Ethernet0' ? 'Ethernet frame into signals for the line' : 'signals of the line into an Ethernet frame'}: ${inOut}`;
     else s.text = `${d.type === 'ap' ? 'Access point bridges the frame' : 'Switch forwards the frame'} in VLAN ${h.vlan ?? '-'}: ${inOut}${tagNote(path[i - 1].tag, h.tag)}${o.why && d.type !== 'ap' ? ` - ${o.why}` : ''}`;
     if (copies.length) {
       s.wires = [{ linkId: h.linkId!, from: d.id, to: next.id }, ...copies.map((c) => ({ linkId: c.linkId, from: d.id, to: c.device.id }))];
@@ -145,7 +148,7 @@ export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o:
       tag: h.tag ?? undefined,
       vlan: h.vlan,
       enc,
-      ...(enc === 'hdlc' || enc === 'ppp' ? { srcMac: undefined, dstMac: undefined } : {}),
+      ...(enc === 'hdlc' || enc === 'ppp' || enc === 'frame-relay' ? { srcMac: undefined, dstMac: undefined } : {}),
       ...s,
     } as SimStep);
   }

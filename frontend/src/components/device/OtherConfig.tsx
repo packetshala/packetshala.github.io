@@ -104,6 +104,19 @@ export function InternetConfig({ dev }: { dev: Device }) {
         ))}
       </section>
       <section className="space-y-2">
+        <Toggle checked={!!dev.isp?.pppoe} onChange={(v) => ((dev.isp = v ? { pppoe: { user: 'customer', pw: 'internet1' } } : undefined), bump())} label="Customers must log in with PPPoE" />
+        {dev.isp?.pppoe && (
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="User name">
+              <Input value={dev.isp.pppoe.user} onChange={(e) => ((dev.isp!.pppoe!.user = e.target.value), bump())} />
+            </Field>
+            <Field label="Password">
+              <Input value={dev.isp.pppoe.pw} onChange={(e) => ((dev.isp!.pppoe!.pw = e.target.value), bump())} />
+            </Field>
+          </div>
+        )}
+      </section>
+      <section className="space-y-2">
         <h4 className="font-semibold">Public hosts</h4>
         {hosts.map((x, i) => (
           <div key={i} className="flex items-center justify-between rounded border border-line px-2 py-1 font-mono text-xs">

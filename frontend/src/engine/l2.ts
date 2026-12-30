@@ -9,6 +9,7 @@ import { wildMatch } from './ip';
 import { logMessage } from './console';
 import { ssidOf } from './wifi';
 import { apsOf, wlcOf } from './wlc';
+import { passOn } from './wan';
 import { netTime } from './time';
 import { timerOf } from './stp';
 import { portTimers, secondsLeft } from './stptime';
@@ -89,14 +90,14 @@ export function farEnds(topo: Topology, st: Pick<DerivedState, 'byEnd' | 'off'>,
     const e = otherEnd(l, d, p);
     const x = topo.devices[e.device];
     if (!x) return;
-    if (x.type !== 'hub' && x.type !== 'cloud') {
+    if (x.type !== 'hub' && x.type !== 'cloud' && x.type !== 'dslmodem' && x.type !== 'cablemodem') {
       const i = findIface(x, e.iface);
       if (i) out.push({ dev: x, iface: i, link: l, direct, wan });
       return;
     }
     if (st.off.has(x.id) || seen.has(x.id)) return;
     seen.add(x.id);
-    for (const i of x.interfaces) if (i.name !== e.iface) for (const n of st.byEnd.get(key(x.id, i.name)) || []) go(n, x.id, i.name, false, wan || x.type === 'cloud');
+    for (const port of x.type === 'hub' ? x.interfaces.map((i) => i.name).filter((i) => i !== e.iface) : passOn(x, e.iface)) for (const n of st.byEnd.get(key(x.id, port)) || []) go(n, x.id, port, false, wan || x.type !== 'hub');
   };
   for (const l of st.byEnd.get(key(dev, port)) || []) if (l.cable !== 'wireless') go(l, dev, port, true, false);
   return out;
@@ -236,7 +237,7 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       return;
     }
     const tag = item.tag;
-    if (isBridge(d) && ifc.switchport) {
+    if ((isBridge(d) || d.type === 'router') && ifc.switchport) {
       const logical = st.bundle.get(key(d.id, port)) || port;
       const o = st.oper.get(key(d.id, logical));
       if (!o) {
@@ -307,14 +308,13 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         return;
       }
       case 'hub':
+      case 'dslmodem':
+      case 'cablemodem':
       case 'cloud': {
-        const seen = `${d.id}|${tag}`;
+        const seen = `${d.id}|${d.type === 'cloud' ? passOn(d, port).join() : ''}|${tag}`;
         if (visitedBridge.has(seen)) return; // a loop of hubs: the first copy is enough here
         visitedBridge.add(seen);
-        for (const i of d.interfaces) {
-          if (i.name === port) continue;
-          emit(d.id, i.name, tag, path);
-        }
+        for (const n of d.type === 'hub' ? d.interfaces.map((i) => i.name).filter((x) => x !== port) : passOn(d, port)) emit(d.id, n, tag, path);
         return;
       }
       case 'ap': {
@@ -496,6 +496,8 @@ export function l3Peers(topo: Topology, st: DerivedState, dev: string, i: Iface)
     const p = st.tunnels.get(k)?.peer;
     return p ? [p] : [];
   }
+  const w = st.wan.get(k);
+  if (w) return w.peers;
   const old = st.segs.get(k);
   if (old) return old;
   let r: { device: string; iface: string }[];

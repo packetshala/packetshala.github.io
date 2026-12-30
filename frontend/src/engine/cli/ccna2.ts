@@ -1,6 +1,7 @@
 // Commands of the newer CCNA topics: HSRP / VRRP with tracking, AAA (RADIUS, TACACS+),
 // storm control, RA guard, Power over Ethernet, speed / duplex, cable diagnostics,
 // interface counters, router DHCP client, extended ping and traceroute.
+import { ospfNet } from '../ospf';
 import { showTrack } from './extras';
 import { vip6 } from '../fhrp';
 import { keep } from './keep';
@@ -883,7 +884,7 @@ export function showOspfInterface(topo: Topology, d: Device, only?: string): str
     const ridOf = (ip?: string) => (ip === x.ip ? od!.rid : nbrs.find((n) => n.ip === ip)?.rid);
     L.push(`${x.iface} is ${s?.line ? 'up' : 'down'}, line protocol is ${s?.proto ? 'up' : 'down'}`);
     L.push(`  Internet Address ${x.ip}/${maskToPrefix(x.mask)}, Area ${x.area}`);
-    L.push(`  Process ID ${od!.pid}, Router ID ${od!.rid}, Network Type ${x.loopback && !x.serial ? 'LOOPBACK' : x.serial ? 'POINT_TO_POINT' : 'BROADCAST'}, Cost: ${x.cost}`);
+    L.push(`  Process ID ${od!.pid}, Router ID ${od!.rid}, Network Type ${x.loopback && !x.serial ? 'LOOPBACK' : ospfNet(findIface(d, x.iface)!).replace(/-/g, '_').toUpperCase()}, Cost: ${x.cost}`);
     if (x.loopback) {
       L.push('  Loopback interface is treated as a stub Host');
       continue;

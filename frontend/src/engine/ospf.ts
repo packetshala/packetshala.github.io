@@ -38,6 +38,10 @@ function authProblem(a: Auth, b: Auth): string | null {
   return null;
 }
 
+/** network type of an OSPF interface */
+export const ospfNet = (i: Iface): NonNullable<Iface['ospfNetwork']> => i.ospfNetwork ?? (i.frType === 'point-to-point' ? 'point-to-point' : i.encap === 'frame-relay' || i.frType ? 'non-broadcast' : i.kind === 'serial' || i.kind === 'tunnel' || i.kind === 'dialer' ? 'point-to-point' : 'broadcast');
+const slow = (n: string) => n === 'non-broadcast' || n === 'point-to-multipoint';
+
 export function ospfAdjacency(topo: Topology, st: DerivedState) {
   st.ospf = new Map();
   const devs = Object.values(topo.devices).filter((d) => deviceRoutes(d) && d.ios && d.ios.ospf.length);
@@ -52,7 +56,8 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
       if (!n) continue;
       const listed = proc.passive.includes(i.name);
       const passive = proc.passiveDefault ? !listed : listed;
-      const p2p = i.ospfNetwork ? i.ospfNetwork === 'point-to-point' : i.kind === 'serial' || i.kind === 'tunnel';
+      const net = ospfNet(i);
+      const p2p = net.startsWith('point-to-');
       od.ifaces.push({
         iface: i.name,
         ip: i.ip,
@@ -63,8 +68,8 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
         loopback: i.kind === 'loopback',
         serial: p2p,
         prio: i.ospfPriority ?? 1,
-        hello: i.ospfHello ?? 10,
-        dead: i.ospfDead ?? (i.ospfHello ? i.ospfHello * 4 : 40),
+        hello: i.ospfHello ?? (slow(net) ? 30 : 10),
+        dead: i.ospfDead ?? (i.ospfHello ? i.ospfHello * 4 : slow(net) ? 120 : 40),
         role: i.kind === 'loopback' ? 'LOOP' : p2p ? 'P2P' : 'WAIT',
         auth: authOf(proc, i, n.area).type,
       });
@@ -99,13 +104,20 @@ export function ospfAdjacency(topo: Topology, st: DerivedState) {
       if (oi.passive || oi.loopback) continue;
       const myIf = findIface(d, oi.iface)!;
       const ptp = myIf.kind === 'serial' || myIf.kind === 'tunnel'; // only two routers on the link
-      for (const c of l3Peers(topo, st, d.id, myIf)) {
+      const nbma = ospfNet(myIf) === 'non-broadcast';
+      const wan = st.wan.get(key(d.id, oi.iface));
+      for (const c of nbma && wan?.all ? wan.all : l3Peers(topo, st, d.id, myIf)) {
         const pd = topo.devices[c.device];
         const pod = st.ospf.get(c.device);
         if (!pod || !pod.rid || c.device === d.id) continue;
         const pi = pod.ifaces.find((x) => x.iface === c.iface);
         if (!pi || pi.passive) continue;
         const pIface = findIface(pd, c.iface)!;
+        // non-broadcast: one of the two must know the other by "neighbor A.B.C.D"
+        if (nbma && !proc.nbma?.includes(pi.ip) && !pd.ios!.ospf[0].nbma?.includes(oi.ip)) {
+          od.problems.push(`${d.name} ${oi.iface}: the network type is NON_BROADCAST, so OSPF sends no hellos to a group. Write "neighbor ${pi.ip}" under "router ospf", or use another "ip ospf network" type`);
+          continue;
+        }
         const tag = `${d.name} ${oi.iface} <-> ${pd.name} ${c.iface}`;
         const bad = (why: string) => void od.problems.push(`${tag}: ${why}`);
         const sameNet = networkOf(oi.ip, oi.mask) === networkOf(pi.ip, pi.mask);

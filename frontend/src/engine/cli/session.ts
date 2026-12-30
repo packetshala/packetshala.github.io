@@ -2,13 +2,14 @@
 // opened with ssh/telnet). Handles modes, prompts, password prompts, "?" help,
 // Tab completion, history, nested and suspended remote sessions, the text of a
 // starting device, ROMMON, and the messages a device prints by itself.
+import { behindTty } from '../cables';
 import { applyMst } from './mst';
 import { listen, sshAsk, sshEnd, sshStart, telnetAsk, telnetEnd, telnetOpen } from '../talk';
 import type { Device, LineCfg, Topology, SimStep, MstConfig } from '../types';
 import type { SimView } from '../flow';
 import { COMMANDS, vtyCheck, type CliCtx, type Cmd, type Mode } from './ios';
 import { completeLine, helpFor, matchLine } from './parser';
-import { findIface, hostOf, isHostType, isIosDevice, isSwitchType, normalizeIfName, matchIfaceType } from '../devices';
+import { findIface, hostOf, isHostType, isIosDevice, isSwitchType, switches, normalizeIfName, matchIfaceType } from '../devices';
 import { isIp } from '../ip';
 import { dnsResolve, dnsResolve6 } from '../services';
 import { appRequest } from '../sim';
@@ -126,12 +127,13 @@ const PROMPT: Record<string, string> = {
   vlandb: '(vlan)#',
   archive: '(config-archive)#',
   arpacl: '(config-arp-nacl)#',
+  bba: '(config-bba-group)#',
 };
 
 /** kinds of interfaces a device has or can create */
 function ifTypesOf(d: Device): string[] {
   const own = d.interfaces.map((i) => /^[A-Za-z-]+/.exec(i.name)![0]);
-  const more = d.type === 'switch' ? ['Vlan', 'Port-channel', 'Loopback'] : d.type === 'l3switch' ? ['Vlan', 'Port-channel', 'Loopback', 'Tunnel', 'Null'] : ['Loopback', 'Tunnel', 'Null'];
+  const more = d.type === 'switch' ? ['Vlan', 'Port-channel', 'Loopback'] : d.type === 'l3switch' ? ['Vlan', 'Port-channel', 'Loopback', 'Tunnel', 'Null'] : ['Loopback', 'Tunnel', 'Null', ...(d.type === 'router' ? ['Dialer', 'Virtual-Template'] : [])];
   return [...new Set([...own, ...more])];
 }
 
@@ -144,6 +146,13 @@ export interface Job {
   step: () => string;
   end: () => string;
 }
+
+/** commands for this kind of device; a router with a switch card also knows the VLAN commands */
+const CARD = /^(\[no\] |no )?(switchport|vlan |name |vtp |spanning-tree|show (vlan|interfaces \S*\s*(trunk|switchport|status)|mac|spanning-tree)|state |shutdown vlan)/;
+const fitsDevice = (d: Device) => {
+  const card = d.type === 'router' && switches(d);
+  return (c: Cmd, t: string): boolean => !c.devs || c.devs.includes(t as never) || (card && c.devs.includes('switch' as never) && CARD.test(c.pattern));
+};
 
 export class Session {
   topo: Topology;
@@ -447,12 +456,13 @@ export class Session {
   commandsForMode(mode: Mode): Cmd[] {
     const d = this.d;
     const t = d.type;
-    const list = COMMANDS.filter((c) => c.modes.includes(mode) && (!c.devs || c.devs.includes(t)));
+    const fits = fitsDevice(d);
+    const list = COMMANDS.filter((c) => c.modes.includes(mode) && fits(c, t));
     const v = this.view && d.ios?.views?.find((x) => x.name === this.view);
-    if (v) return (mode === 'priv' ? COMMANDS.filter((c) => (c.modes.includes('priv') || c.modes.includes('user')) && (!c.devs || c.devs.includes(t))) : list).filter((c) => inView(v, d.ios!.views!, c, mode));
+    if (v) return (mode === 'priv' ? COMMANDS.filter((c) => (c.modes.includes('priv') || c.modes.includes('user')) && fits(c, t)) : list).filter((c) => inView(v, d.ios!.views!, c, mode));
     if (!d.ios?.privRules?.length && (this.lvl >= 15 || mode === 'user')) return list;
     if (this.lvl >= 15) return list;
-    const all = mode === 'user' ? [...list, ...COMMANDS.filter((c) => !c.modes.includes('user') && c.modes.includes('priv') && (!c.devs || c.devs.includes(t)))] : list;
+    const all = mode === 'user' ? [...list, ...COMMANDS.filter((c) => !c.modes.includes('user') && c.modes.includes('priv') && fits(c, t))] : list;
     return all.filter((c) => levelOf(d, c, mode) <= this.lvl);
   }
 
@@ -739,8 +749,9 @@ export class Session {
     });
   }
 
+  behind = false; // a console that is opened over a terminal server
   doExitExec() {
-    if (this.vty) {
+    if (this.vty || this.behind) {
       this.closed = true;
       return;
     }
@@ -764,7 +775,7 @@ export class Session {
     return `\n\n${hostOf(this.d)} con0 is now available\n\n\nPress RETURN to get started.\n`;
   }
 
-  enterInterface(name: string) {
+  enterInterface(name: string, frType?: 'point-to-point' | 'multipoint') {
     const d = this.d;
     let i = findIface(d, name);
     const out = (m: string) => {
@@ -778,9 +789,11 @@ export class Session {
         i = { name: n, kind: 'loopback', bandwidth: 8000000, mac: d.interfaces[0].mac, shutdown: false };
       } else if (/^Tunnel\d+$/.test(n) && d.type !== 'switch') {
         i = { name: n, kind: 'tunnel', bandwidth: 100, delay: 5000, mac: d.interfaces[0].mac, shutdown: false };
+      } else if (/^(Dialer|Virtual-Template)\d+$/.test(n) && d.type === 'router') {
+        i = { name: n, kind: 'dialer', bandwidth: n.startsWith('D') ? 56 : 100000, mac: d.interfaces[0].mac, shutdown: false, ...(n.startsWith('V') ? { encap: 'ppp' as const } : {}) };
       } else if (/^Null0$/.test(n)) {
         return out('% PacketShala: Null0 needs no configuration - use it as the exit interface of a static route ("ip route 10.0.0.0 255.0.0.0 Null0")');
-      } else if (/^Vlan\d+$/.test(n) && sw) {
+      } else if (/^Vlan\d+$/.test(n) && (sw || switches(d))) {
         const v = Number(n.slice(4));
         if (v < 1 || v > 4094) return out('% Invalid VLAN number');
         i = { name: n, kind: 'vlan', vlanId: v, bandwidth: 1000000, mac: d.interfaces[0].mac, shutdown: false };
@@ -788,8 +801,11 @@ export class Session {
         i = { name: n, kind: 'portchannel', bandwidth: 2000000, mac: d.interfaces[0].mac, shutdown: false, switchport: true, swMode: 'dynamic auto', accessVlan: 1, nativeVlan: 1, allowedVlans: 'all' };
       } else if (/\.\d+$/.test(n) && (d.type === 'router' || d.type === 'firewall')) {
         const parent = findIface(d, n.replace(/\.\d+$/, ''));
-        if (!parent || parent.kind !== 'eth') return out('% Invalid interface type and number');
-        i = { name: n, kind: 'subif', parent: parent.name, bandwidth: parent.bandwidth, mac: parent.mac, shutdown: false };
+        if (parent?.kind === 'serial') {
+          if (parent.encap !== 'frame-relay') return out(`% Invalid interface: a sub-interface of ${parent.name} needs "encapsulation frame-relay" first`);
+          if (!frType) return out('% Incomplete command: "interface ' + n + ' point-to-point" or "... multipoint"');
+        } else if (!parent || parent.kind !== 'eth') return out('% Invalid interface type and number');
+        i = { name: n, kind: 'subif', parent: parent.name, bandwidth: parent.bandwidth, mac: parent.mac, shutdown: false, ...(parent.kind === 'serial' ? { frType } : {}) };
       } else if (/^Vlan\d+$/.test(n) && (d.type === 'router' || d.type === 'firewall')) {
         // Packet Tracer router configs contain "interface Vlan1 / no ip address / shutdown":
         // accept the block so a pasted config works, but there is no VLAN interface on a router without switch ports
@@ -838,6 +854,18 @@ export class Session {
       ip = r.ip ?? six!;
     }
     const r = (isIp6(ip) ? appRequest6 : appRequest)(this.topo, this.deviceId, ip, 'tcp', port, `TCP ${port}`);
+    // terminal server: port 2003 = async line 3 = the console of the device at its octal cable
+    const con = r.ok && r.device && port > 2000 && port < 2100 ? behindTty(this.topo, r.device, port - 2000) : undefined;
+    if (con) {
+      this.lastSim = { title: `Console of ${hostOf(con)} over the terminal server ${hostOf(r.device!)}`, steps: r.steps, ok: true, note: `Telnet goes to ${hostOf(r.device!)} only. From there the characters travel over the octal cable.` };
+      if (con.hw?.off) return `Trying ${ip}, ${port} ... Open\n! PacketShala hint: ${con.name} is powered off, its console shows nothing`;
+      const rs = new Session(this.topo, con.id);
+      rs.behind = true;
+      rs.target = ip;
+      this.remoteNo = this.freeNo();
+      this.remote = rs;
+      return `Trying ${ip}, ${port} ... Open\n\n${hostOf(con)} con0 is now available\n\nPress RETURN to get started.`;
+    }
     this.lastSim = { title: `TCP port ${port} on ${ip}`, steps: r.steps, ok: r.ok, note: r.ok ? 'The port is open.' : r.reason };
     if (!r.ok || !r.device) {
       const why = r.device && !/reply was lost/.test(r.reason ?? '') ? 'refused' : 'timed out';

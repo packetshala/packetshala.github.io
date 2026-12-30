@@ -22,11 +22,12 @@ const TABS: { id: Tab; label: string }[] = [
 
 export function RouterPage({ dev, onSaved }: { dev: Device; onSaved?: () => void }) {
   const [tab, setTab] = useState<Tab>('setup');
+  const tabs = dev.tower ? TABS.filter((t) => !['access', 'admin'].includes(t.id)) : TABS;
   const bump0 = useBump();
   const bump = () => (bump0(), onSaved?.());
   return (
     <div className="space-y-3 text-sm">
-      <Tabs tabs={TABS} value={tab} onChange={setTab} />
+      <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === 'setup' && <Setup dev={dev} bump={bump} />}
       {tab === 'wireless' && <Wireless dev={dev} bump={bump} />}
       {tab === 'access' && <Access dev={dev} bump={bump} />}
@@ -55,9 +56,20 @@ function Setup({ dev, bump }: P) {
             <Select value={f.wanMode} onChange={(e) => setF({ ...f, wanMode: e.target.value as WRouterCfg['wanMode'] })}>
               <option value="static">Static IP</option>
               <option value="dhcp">Automatic configuration - DHCP</option>
+              <option value="pppoe">PPPoE</option>
             </Select>
           </Field>
         </div>
+        {f.wanMode === 'pppoe' && (
+          <>
+            <Field label="PPPoE user name">
+              <Input value={f.pppUser ?? ''} onChange={(e) => setF({ ...f, pppUser: e.target.value })} />
+            </Field>
+            <Field label="PPPoE password">
+              <Input value={f.pppPw ?? ''} onChange={(e) => setF({ ...f, pppPw: e.target.value })} />
+            </Field>
+          </>
+        )}
         {stat && (
           <>
             <Field label="WAN IP">
@@ -97,10 +109,11 @@ function Setup({ dev, bump }: P) {
         variant="primary"
         disabled={!valid}
         onClick={() => {
-          Object.assign(w, { wanMode: f.wanMode, lanIp: f.lanIp, lanMask: f.lanMask, dhcpStart: f.dhcpStart, dhcpMax: f.dhcpMax, dhcpEnabled: f.dhcpEnabled, wanIp: stat && f.wanIp ? f.wanIp : undefined, wanMask: stat && f.wanIp ? f.wanMask : undefined, wanGateway: (stat && f.wanGateway) || undefined, dns: f.dns || undefined });
+          Object.assign(w, { wanMode: f.wanMode, pppUser: f.pppUser, pppPw: f.pppPw, lanIp: f.lanIp, lanMask: f.lanMask, dhcpStart: f.dhcpStart, dhcpMax: f.dhcpMax, dhcpEnabled: f.dhcpEnabled, wanIp: stat && f.wanIp ? f.wanIp : undefined, wanMask: stat && f.wanIp ? f.wanMask : undefined, wanGateway: (stat && f.wanGateway) || undefined, dns: f.dns || undefined });
           topo.rev++;
           getState(topo);
-          const r = stat ? undefined : dhcpRenew(topo, dev.id, 'Internet');
+          const why = f.wanMode === 'pppoe' ? getState(topo).wan.get(`${dev.id}|Internet`)?.why : undefined;
+          const r = f.wanMode !== 'dhcp' ? (why ? { ok: false, message: why } : undefined) : dhcpRenew(topo, dev.id, 'Internet');
           bump();
           toast(r && !r.ok ? `Saved, but no Internet address yet: ${r.message}` : 'Wireless router settings saved', r && !r.ok ? 'error' : 'ok');
         }}
@@ -113,6 +126,7 @@ function Setup({ dev, bump }: P) {
 
 function Wireless({ dev, bump }: P) {
   const ssids = dev.ssids!;
+  if (dev.tower) return <RangeField dev={dev} onApply={bump} />;
   return (
     <div className="space-y-4">
       {ssids.map((s, i) => (
@@ -286,7 +300,7 @@ function StatusTab({ dev, bump }: P) {
         <tbody>
           {[
             ['Internet cable', up ? 'connected' : 'not connected'],
-            ['Connection type', w.wanMode === 'dhcp' ? 'DHCP' : 'Static IP'],
+            ['Connection type', { dhcp: 'DHCP', pppoe: 'PPPoE', static: 'Static IP' }[w.wanMode]],
             ['Internet address', wan.ip ? `${wan.ip} ${wan.mask}` : 'none'],
             ['Gateway', (w.wanMode === 'dhcp' ? wan.lease?.gateway : w.wanGateway) ?? 'none'],
             ['LAN address', `${w.lanIp} ${w.lanMask}`],

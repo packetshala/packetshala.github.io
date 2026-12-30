@@ -24,6 +24,7 @@ import { ToolsTab } from './ToolsTab';
 import { FirewallRules, InternetConfig, PoePower, ApConfig } from './OtherConfig';
 import { RouterPage } from './RouterPage';
 import { WlcPage } from './WlcPage';
+import { CloudConfig } from './WanTabs';
 import { Session } from '../../engine/cli/session';
 
 type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'info';
@@ -37,7 +38,7 @@ export function tabsFor(d: Device): { id: Tab; label: string }[] {
   if (isHostType(d.type) && !phone) t.push({ id: 'desktop', label: unix ? 'Shell' : 'Command Prompt' });
   if (hasHardware(d.type)) t.push({ id: 'physical', label: 'Physical' });
   if (d.type === 'pc' || d.type === 'laptop') t.push({ id: 'terminal', label: 'Terminal' });
-  if (d.type !== 'cloud' && d.type !== 'hub') t.push({ id: 'config', label: 'Config' });
+  if (d.type !== 'hub' && d.type !== 'dslmodem' && d.type !== 'cablemodem') t.push({ id: 'config', label: 'Config' });
   if (d.type === 'server') t.push({ id: 'services', label: 'Services' });
   if (d.type === 'firewall') t.push({ id: 'rules', label: 'Firewall rules' });
   if (isHostType(d.type) && !phone) t.push({ id: 'browser', label: 'Web Browser' });
@@ -165,7 +166,7 @@ function Header({ dev, onClose, compact, headerProps, actions }: { dev: Device; 
   };
   return (
     <div {...headerProps} className={cx('flex items-center gap-2 border-b border-line px-3 py-2', headerProps?.className)}>
-      <DeviceIcon type={dev.type} size={compact ? 28 : 34} />
+      <DeviceIcon type={dev.tower ? 'celltower' : dev.type} size={compact ? 28 : 34} />
       <div className="min-w-0 flex-1">
         <input
           value={name}
@@ -212,6 +213,7 @@ function ConfigTab({ dev }: { dev: Device }) {
   if (dev.type === 'wrouter') return <RouterPage key={dev.id} dev={dev} />;
   if (dev.type === 'wlc') return <WlcPage key={dev.id} dev={dev} />;
   if (dev.type === 'ap') return <ApConfig key={dev.id} dev={dev} />;
+  if (dev.type === 'cloud') return <CloudConfig key={dev.id} dev={dev} />;
   if (dev.type === 'internet') return <InternetConfig key={dev.id} dev={dev} />;
   return <p className="text-sm text-muted">This device has no configurable settings.</p>;
 }

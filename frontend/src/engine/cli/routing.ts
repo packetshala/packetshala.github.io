@@ -322,8 +322,7 @@ function registerOspf(cmd: Reg) {
       bump(c);
     }, { devs: RT });
   cmd(IFM, 'ip ospf network {broadcast|point-to-point|non-broadcast|point-to-multipoint}:t', (c, a) => {
-    const t = str(a, 't');
-    if (t !== 'broadcast' && t !== 'point-to-point') return void c.out.push(`% PacketShala simulates the OSPF network types broadcast and point-to-point, not ${t}.`);
+    const t = str(a, 't') as NonNullable<Iface['ospfNetwork']>;
     for (const i of ifs(c)) i.ospfNetwork = t;
     bump(c);
   }, { devs: RT });
@@ -384,6 +383,7 @@ export function ospfAreaLines(p: OspfProcess): string[] {
   }
   for (const s of p.summaries || []) L.push(` summary-address ${s.ip} ${s.mask}${s.notAdvertise ? ' not-advertise' : ''}`);
   for (const r of p.redist || []) L.push(redistLine('ospf', r));
+  for (const x of p.nbma ?? []) L.push(` neighbor ${x}`);
   if (p.defaultMetric) L.push(` default-metric ${p.defaultMetric}`);
   if (p.maxPaths) L.push(` maximum-paths ${p.maxPaths}`);
   for (const x of p.extra ?? []) L.push(` ${x}`);

@@ -18,6 +18,9 @@ export type DeviceType =
   | 'wrouter'
   | 'ap'
   | 'wlc'
+  | 'dslmodem'
+  | 'cablemodem'
+  | 'celltower'
   | 'cloud'
   | 'internet'
   | 'hub'
@@ -25,9 +28,9 @@ export type DeviceType =
   | 'smartphone'
   | 'tablet';
 
-export type CableType = 'copper-straight' | 'copper-cross' | 'fiber' | 'fiber-sm' | 'fiber-mm' | 'serial' | 'serial-dce' | 'serial-dte' | 'console' | 'usb-console' | 'wireless';
+export type CableType = 'copper-straight' | 'copper-cross' | 'fiber' | 'fiber-sm' | 'fiber-mm' | 'serial' | 'serial-dce' | 'serial-dte' | 'console' | 'usb-console' | 'wireless' | 'phone' | 'coax' | 'octal';
 
-export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 'subif' | 'portchannel' | 'tunnel';
+export type IfaceKind = 'eth' | 'serial' | 'wireless' | 'vlan' | 'loopback' | 'subif' | 'portchannel' | 'tunnel' | 'modem' | 'coax' | 'async' | 'dialer';
 
 export type SwMode = 'access' | 'trunk' | 'dynamic auto' | 'dynamic desirable';
 export type ChannelMode = 'on' | 'active' | 'passive' | 'desirable' | 'auto';
@@ -170,7 +173,7 @@ export interface Iface {
   ospfPriority?: number;
   ospfHello?: number;
   ospfDead?: number;
-  ospfNetwork?: 'broadcast' | 'point-to-point'; // "ip ospf network ..."
+  ospfNetwork?: 'broadcast' | 'point-to-point' | 'non-broadcast' | 'point-to-multipoint'; // "ip ospf network ..."
   ospfAuth?: 'simple' | 'md5' | 'null'; // "ip ospf authentication [message-digest|null]"
   ospfKey?: string; // "ip ospf authentication-key"
   ospfMd5?: { id: number; key: string }[]; // "ip ospf message-digest-key N md5 KEY"
@@ -193,7 +196,24 @@ export interface Iface {
   ndSuppress?: boolean; // "ipv6 nd ra suppress"
   ndNoAuto?: boolean; // "ipv6 nd prefix default no-autoconfig": hosts do not build a SLAAC address
   clockRate?: number;
-  encap?: 'hdlc' | 'ppp'; // serial encapsulation (default HDLC)
+  encap?: 'hdlc' | 'ppp' | 'frame-relay'; // serial encapsulation (default HDLC)
+  // Frame Relay
+  frLmi?: 'cisco' | 'ansi' | 'q933a'; // "frame-relay lmi-type"
+  frType?: 'point-to-point' | 'multipoint'; // of a sub-interface
+  frDlcis?: number[]; // "frame-relay interface-dlci"
+  frMaps?: { ip: string; dlci: number; broadcast?: boolean; ietf?: boolean }[];
+  frNoInverse?: boolean; // "no frame-relay inverse-arp"
+  frIetf?: boolean;
+  // PPP over Ethernet, dial-up
+  pppoeServer?: string; // "pppoe enable group NAME"
+  pppoeClient?: number; // "pppoe-client dial-pool-number"
+  dialerPool?: number; // "dialer pool"
+  dialerGroup?: number;
+  negotiated?: boolean; // "ip address negotiated"
+  unnumbered?: string;
+  peerPool?: string; // "peer default ip address": address, or name of a pool
+  chapHost?: string;
+  chapPass?: string;
   pppAuth?: ('chap' | 'pap')[];
   pppList?: string; // method list of "ppp authentication chap LIST"
   papSent?: { user: string; password: string };
@@ -556,6 +576,7 @@ export interface OspfNetwork {
 export interface OspfProcess {
   pid: number;
   routerId?: string;
+  nbma?: string[]; // "neighbor A.B.C.D" for networks without broadcasts
   networks: OspfNetwork[];
   dist?: DistList[];
   passive: string[];
@@ -860,6 +881,8 @@ export interface IosConfig {
   eigrp6?: Eigrp6Process[];
   rip6?: Rip6Process[];
   genPrefix?: Record<string, string>; // "ipv6 general-prefix NAME 2001:DB8::/48"
+  bba?: Record<string, { vt?: number }>; // "bba-group pppoe NAME"
+  ipPools?: { name: string; start: string; end: string }[]; // "ip local pool"
   prefixPools?: { name: string; prefix: string; len: number }[]; // "ipv6 local pool NAME 2001:DB8::/40 48"
   hosts6?: Record<string, string[]>; // "ipv6 host NAME ADDRESS"
   nd6?: { ip: string; iface: string; mac: string }[]; // "ipv6 neighbor"
@@ -958,6 +981,9 @@ export interface HostConfig {
   vlan?: number; // IP phone: voice VLAN in which it got its address (0 = untagged)
   os?: 'windows' | 'linux' | 'macos'; // command prompt style (default Windows)
   soft?: { on: boolean; tftp?: string }; // phone program (IP Communicator)
+  pppoe?: { on: boolean; user: string; pw: string }; // PPPoE dialer
+  dial?: { on: boolean; number: string; user: string; pw: string }; // dial-up modem
+  pppGw?: string; // other end of the PPP connection
 }
 
 export type DnsType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'PTR' | 'TXT' | 'SOA';
@@ -1091,7 +1117,9 @@ export interface FirewallCfg {
 }
 
 export interface WRouterCfg {
-  wanMode: 'static' | 'dhcp';
+  wanMode: 'static' | 'dhcp' | 'pppoe';
+  pppUser?: string;
+  pppPw?: string;
   wanIp?: string;
   wanMask?: string;
   wanGateway?: string;
@@ -1108,6 +1136,13 @@ export interface WRouterCfg {
   remote?: boolean; // settings page also from the Internet
 }
 
+/** settings of a WAN cloud (provider) */
+export interface CloudCfg {
+  pvcs: { a: { port: string; dlci: number }; b: { port: string; dlci: number } }[]; // Frame Relay
+  lmi?: Record<string, 'cisco' | 'ansi' | 'q933a'>;
+  phones: Record<string, string>; // phone number of a modem port
+  lines: { port: string; eth: string }[]; // DSL (Modem) and cable TV (Coaxial) lines -> Ethernet port of the provider
+}
 export interface PublicHost {
   ip: string;
   name: string;
@@ -1294,6 +1329,9 @@ export interface Device {
   apGateway?: string; // default gateway of an access point or controller
   lwap?: { dhcp: boolean; primary?: string; opt43?: string[]; dns?: string; domain?: string }; // lightweight access point
   wlc?: WlcCfg;
+  cloud?: CloudCfg;
+  tower?: boolean; // cell tower: works like a home router whose radio is the mobile network
+  isp?: { pppoe?: { user: string; pw: string } }; // Internet: the provider asks for a PPPoE login
   ssids?: Ssid[]; // access point / wireless router SSIDs
   apNativeVlan?: number;
   services?: ServerServices;
@@ -1449,7 +1487,7 @@ export interface SimStep {
   v6?: boolean;
   op?: string; // ARP: request or reply; DHCP: DISCOVER, OFFER, REQUEST, ACK
   flags?: string; // TCP flags
-  enc?: 'hdlc' | 'ppp' | 'wifi'; // frame type of the cable when it is not Ethernet
+  enc?: 'hdlc' | 'ppp' | 'frame-relay' | 'wifi'; // frame type of the cable when it is not Ethernet
   size?: number;
   df?: boolean;
   inner?: { what: string; srcIp: string; dstIp: string }; // the packet inside a GRE or ESP packet

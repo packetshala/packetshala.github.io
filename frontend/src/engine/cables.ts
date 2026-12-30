@@ -25,6 +25,9 @@ export const CABLE_CHOICES: CableInfo[] = [
   { id: 'fiber-mm', label: 'Fibre multi-mode', short: 'Fibre MM', help: 'Short distances inside a building (up to ~550 m at 1 Gbps). Needs SFP ports on both ends.' },
   { id: 'serial-dce', label: 'Serial DCE', short: 'Serial DCE', help: 'Serial WAN cable. The FIRST device you click gets the DCE end, which provides the clock (default 2000000 bps; set your own with "clock rate 64000").' },
   { id: 'serial-dte', label: 'Serial DTE', short: 'Serial DTE', help: 'Serial WAN cable. The first device you click gets the DTE end; the SECOND device is DCE and provides the clock (default 2000000 bps, or "clock rate").' },
+  { id: 'phone', label: 'Phone line', short: 'Phone', help: 'Modem or DSL modem -> modem port of a WAN cloud. Dial-up needs a modem card (WIC-1AM in a router, modem card in a PC).' },
+  { id: 'coax', label: 'Coaxial', short: 'Coax', help: 'TV cable: cable modem -> coaxial port of a WAN cloud.' },
+  { id: 'octal', label: 'Octal (terminal server)', short: 'Octal', help: 'Async port of a router with an HWIC-8A -> console port of another device. Then "telnet ROUTER 2003" opens this console from far away.' },
 ];
 
 export const CONSOLE_PORTS: Record<'console' | 'usb-console', { host: string; device: string }> = {
@@ -32,7 +35,7 @@ export const CONSOLE_PORTS: Record<'console' | 'usb-console', { host: string; de
   'usb-console': { host: 'USB', device: 'USB Console' },
 };
 
-export const isConsoleCable = (c: CableType) => c === 'console' || c === 'usb-console';
+export const isConsoleCable = (c: CableType) => c === 'console' || c === 'usb-console' || c === 'octal';
 export const isSerialCable = (c: CableType) => c === 'serial' || c === 'serial-dce' || c === 'serial-dte';
 export const isFiberCable = (c: CableType) => c === 'fiber' || c === 'fiber-sm' || c === 'fiber-mm';
 export const isCopperCable = (c: CableType) => c === 'copper-straight' || c === 'copper-cross';
@@ -124,6 +127,15 @@ export function validateConnection(topo: Topology, a: string, ai: string, b: str
   if (!da || !db) return 'Device not found';
   if (a === b) return 'Cannot connect a device to itself';
   const used = (d: string, i: string) => topo.links.some((l) => (l.a.device === d && l.a.iface === i) || (l.b.device === d && l.b.iface === i));
+  if (cable === 'octal') {
+    const [ts, port, dev] = da.interfaces.some((i) => i.kind === 'async') && findIface(da, ai) ? [da, ai, db] : [db, bi, da];
+    const p = findIface(ts, port);
+    if (p?.kind !== 'async') return 'An octal cable starts at an async port of a router with an HWIC-8A card (Physical tab).';
+    if (!hasConsolePort(dev, 'console')) return `${dev.name} has no console port.`;
+    if (used(ts.id, p.name)) return `${ts.name} ${p.name} is already used.`;
+    if (used(dev.id, 'Console')) return `${dev.name} Console port is already connected.`;
+    return null;
+  }
   if (isConsoleCable(cable)) {
     const c = cable as 'console' | 'usb-console';
     const host = isHostType(da.type) ? da : db;
@@ -146,6 +158,12 @@ export function validateConnection(topo: Topology, a: string, ai: string, b: str
     return null;
   }
   if (sa || sb) return 'Serial interfaces need a serial DCE/DTE cable.';
+  const need = (k: string) => (k === 'modem' ? 'phone' : k === 'coax' ? 'coax' : undefined);
+  const [na, nb] = [need(ia.kind), need(ib.kind)];
+  if (na || nb || cable === 'phone' || cable === 'coax') {
+    if (na && na === nb && na === cable) return null;
+    return na && na === nb ? `These ports need a ${na === 'phone' ? 'phone line' : 'coaxial cable'}.` : cable === 'phone' ? 'A phone line connects two modem ports (modem card, DSL modem, or Modem0/Modem1 of a WAN cloud).' : cable === 'coax' ? 'A coaxial cable connects a cable modem and a coaxial port of a WAN cloud.' : 'One of these ports is a phone or coaxial port, it does not fit the other one.';
+  }
   if (ia.kind !== 'eth' || ib.kind !== 'eth') return 'These ports cannot take a cable.';
   if (isFiberCable(cable)) {
     for (const [d, i] of [
@@ -166,7 +184,7 @@ export function autoConnection(topo: Topology, a: string, b: string): { ai: stri
   if (!da || !db) return { error: 'Device not found' };
   if (a === b) return { error: 'Cannot connect a device to itself' };
   const used = new Set(topo.links.flatMap((l) => [`${l.a.device}|${l.a.iface}`, `${l.b.device}|${l.b.iface}`]));
-  const free = (d: Device, kind: 'eth' | 'serial') => d.interfaces.filter((i) => i.kind === kind && !used.has(`${d.id}|${i.name}`) && !i.channelGroup);
+  const free = (d: Device, kind: Iface['kind']) => d.interfaces.filter((i) => i.kind === kind && !used.has(`${d.id}|${i.name}`) && !i.channelGroup);
   // a PC goes into the PC port of an IP phone, everything else into its switch port
   const forPhone = (d: Device, other: Device, list: Iface[]) => (d.type !== 'ipphone' ? list : list.filter((i) => i.name === (isHostType(other.type) && other.type !== 'ipphone' ? 'PC' : 'Switch')));
   const ea = forPhone(da, db, free(da, 'eth'));
@@ -185,11 +203,19 @@ export function autoConnection(topo: Topology, a: string, b: string): { ai: stri
   const sa = free(da, 'serial');
   const sb = free(db, 'serial');
   if (sa.length && sb.length) return { ai: sa[0].name, bi: sb[0].name, cable: 'serial-dce' };
+  for (const [k, cable] of [['modem', 'phone'], ['coax', 'coax']] as const) {
+    const [x, y] = [free(da, k), free(db, k)];
+    if (x.length && y.length) return { ai: x[0].name, bi: y[0].name, cable };
+  }
   return { error: `No free matching ports between ${da.name} and ${db.name}. Free a port, add a module in the Physical tab, or choose a cable type yourself.` };
 }
 
 /** Link record for a new connection (fills DCE end and console port names). */
 export function makeLink(id: string, a: string, ai: string, b: string, bi: string, cable: CableType, topo: Topology): Link {
+  if (cable === 'octal') {
+    const first = findIface(topo.devices[a], ai)?.kind === 'async';
+    return { id, a: { device: first ? a : b, iface: first ? ai : bi }, b: { device: first ? b : a, iface: 'Console' }, cable };
+  }
   if (isConsoleCable(cable)) {
     const c = cable as 'console' | 'usb-console';
     const hostFirst = isHostType(topo.devices[a].type);
@@ -207,7 +233,15 @@ export function makeLink(id: string, a: string, ai: string, b: string, bi: strin
 
 /** Router/switch reached by a PC's console cable. */
 export function consoleTarget(topo: Topology, hostId: string): { device: Device; cable: CableType } | null {
-  const l = topo.links.find((x) => isConsoleCable(x.cable) && x.a.device === hostId);
+  const l = topo.links.find((x) => isConsoleCable(x.cable) && x.cable !== 'octal' && x.a.device === hostId);
   const d = l && topo.devices[l.b.device];
   return l && d ? { device: d, cable: l.cable } : null;
+}
+
+/** terminal server: line number of an async port, and the device behind it ("telnet ROUTER 2003" opens line 3) */
+export const ttyOf = (d: Device): { no: number; iface: Iface }[] => d.interfaces.filter((i) => i.kind === 'async').map((iface, k) => ({ no: 3 + k, iface }));
+export function behindTty(topo: Topology, d: Device, no: number): Device | undefined {
+  const p = ttyOf(d).find((x) => x.no === no);
+  const l = p && topo.links.find((x) => x.cable === 'octal' && x.a.device === d.id && x.a.iface === p.iface.name);
+  return l && topo.devices[l.b.device];
 }

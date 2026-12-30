@@ -13,7 +13,7 @@ import { hostOf } from './devices';
 const encOf = (i: Iface) => i.encap ?? 'hdlc';
 
 /** the password that belongs to a name, asked in the order of the method list; null = nobody checks */
-function passwordOf(topo: Topology, d: Device, i: Iface, name: string): { pw?: string } | null | undefined {
+export function pppSecret(topo: Topology, d: Device, i: Iface, name: string): { pw?: string } | null | undefined {
   const local = () => d.ios?.users.find((u) => u.name === name);
   const o = d.ios;
   const list = o?.aaaNewModel ? o.aaa?.ppp?.[i.pppList ?? 'default'] : undefined;
@@ -49,17 +49,19 @@ function authProblem(topo: Topology, auth: Device, ai: Iface, peer: Device, pi: 
   if (auth.ios?.aaaNewModel && ai.pppList && !auth.ios.aaa?.ppp?.[ai.pppList]) return `PPP authentication failed: ${auth.name} ${ai.name} uses the list "${ai.pppList}", but there is no "aaa authentication ppp ${ai.pppList} ..."`;
   const tag = `PPP ${m.toUpperCase()} authentication failed (${auth.name} ${ai.name} checks ${peer.name})`;
   if (m === 'chap') {
-    const mine = passwordOf(topo, auth, ai, hostOf(peer));
+    // "ppp chap hostname" and "ppp chap password" on the interface come before the hostname and the user list
+    const who = pi.chapHost ?? hostOf(peer);
+    const mine = pppSecret(topo, auth, ai, who);
     if (mine === null) return undefined;
-    const theirs = peer.ios?.users.find((u) => u.name === hostOf(auth));
-    if (!mine) return `${tag}: ${auth.name} needs "username ${peer.name} password ..." (the peer's hostname)`;
+    const theirs = peer.ios?.users.find((u) => u.name === (ai.chapHost ?? hostOf(auth))) ?? (pi.chapPass !== undefined ? { password: pi.chapPass } : undefined);
+    if (!mine) return `${tag}: ${auth.name} needs "username ${who === hostOf(peer) ? peer.name : who} password ..." (the peer's hostname)`;
     if (!theirs) return `${tag}: ${peer.name} needs "username ${auth.name} password ..." with the same password`;
     if ((mine.pw ?? '') !== (theirs.password ?? '')) return `${tag}: the passwords in "username ${peer.name}" on ${auth.name} and "username ${auth.name}" on ${peer.name} are different`;
     return undefined;
   }
   const sent = pi.papSent;
   if (!sent) return `${tag}: ${peer.name} ${pi.name} needs "ppp pap sent-username <name> password <password>"`;
-  const u = passwordOf(topo, auth, ai, sent.user);
+  const u = pppSecret(topo, auth, ai, sent.user);
   if (u === null) return undefined;
   if (!u || (u.pw ?? '') !== sent.password) return `${tag}: ${auth.name} has no "username ${sent.user} password ..." matching what ${peer.name} sends`;
   return undefined;

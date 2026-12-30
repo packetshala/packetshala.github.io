@@ -31,7 +31,7 @@ export function showIpIntBrief(topo: Topology, d: Device): string {
   const out = [`${pad('Interface', 23)}${pad('IP-Address', 16)}OK? Method ${pad('Status', 22)}Protocol`];
   for (const i of ifOrder(d)) {
     const s = ifStatusText(st, d, i);
-    out.push(`${pad(i.name, 23)}${pad(i.ip || 'unassigned', 16)}${i.ip ? 'YES' : 'YES'} ${pad(i.ip ? (i.dhcpClient ? 'DHCP' : 'manual') : 'unset', 7)}${pad(s.status, 22)}${s.proto}`);
+    out.push(`${pad(i.name, 23)}${pad(i.ip || 'unassigned', 16)}${i.ip ? 'YES' : 'YES'} ${pad(i.ip ? (i.dhcpClient ? 'DHCP' : i.negotiated ? 'IPCP' : 'manual') : 'unset', 7)}${pad(s.status, 22)}${s.proto}`);
   }
   return out.join('\n');
 }
@@ -40,6 +40,8 @@ function hwText(i: Iface) {
   if (i.kind === 'serial') return 'Hardware is HD64570';
   if (i.kind === 'loopback') return 'Hardware is Loopback';
   if (i.kind === 'tunnel') return 'Hardware is Tunnel';
+  if (i.kind === 'dialer') return i.name.startsWith('D') ? 'Hardware is Unknown' : 'Hardware is Virtual Template interface';
+  if (i.kind === 'modem') return 'Hardware is Async Serial';
   const adr = `address is ${i.mac} (bia ${i.bia ?? i.mac})`;
   if (i.kind === 'vlan') return `Hardware is EtherSVI, ${adr}`;
   if (i.kind === 'portchannel') return `Hardware is EtherChannel, ${adr}`;
@@ -65,8 +67,11 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
     const r = ifRates(topo, d, i.name);
     const load = (bps: number) => Math.min(255, Math.max(1, Math.round((bps / 1000 / Math.max(1, i.bandwidth)) * 255)));
     out.push(`     reliability 255/255, txload ${load(r.out)}/255, rxload ${load(r.in)}/255`);
-    if (i.kind === 'subif') out.push(`  Encapsulation 802.1Q Virtual LAN, Vlan ID  ${i.encapVlan ?? 'not set'}`);
+    if (i.frType) out.push('  Encapsulation FRAME-RELAY');
+    else if (i.kind === 'subif') out.push(`  Encapsulation 802.1Q Virtual LAN, Vlan ID  ${i.encapVlan ?? 'not set'}`);
     else if (i.kind === 'serial' && i.encap === 'ppp') out.push(s.proto === 'up' ? `  Encapsulation PPP, LCP Open\n  Open: IPCP, CDPCP, loopback not set\n  ${keep(i)}` : `  Encapsulation PPP, LCP Closed, loopback not set\n  ${keep(i)}`);
+    else if (i.kind === 'serial' && i.encap === 'frame-relay') out.push(`  Encapsulation FRAME-RELAY${i.frIetf ? ' IETF' : ''}, loopback not set`, `  ${keep(i)}`, `  LMI enq sent  ${Math.floor((topo.time ?? 0) / 10000)}, LMI stat recvd ${s.proto === 'up' ? Math.floor((topo.time ?? 0) / 10000) : 0}, DTE LMI ${s.proto === 'up' ? 'up' : 'down'}`);
+    else if (i.kind === 'dialer' || i.kind === 'modem') out.push(`  Encapsulation ${i.encap === 'ppp' ? 'PPP' : 'HDLC'}, LCP ${s.proto === 'up' ? 'Open' : 'Closed'}, loopback not set`);
     else if (i.kind === 'serial') out.push(`  Encapsulation HDLC, loopback not set, ${keep(i).toLowerCase()}`);
     else if (i.kind === 'tunnel') out.push(...tunnelText(topo, d, i));
     else out.push('  Encapsulation ARPA, loopback not set');
@@ -77,7 +82,7 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
       const sp = p ? `${p.speed}Mb/s` : set(i.speedSetting) ? `${i.speedSetting}Mb/s` : 'Auto-speed';
       out.push(`  ${dup}, ${sp}, media type is ${mediaOf(topo, d, i)}`);
     }
-    if (i.kind !== 'tunnel' && i.kind !== 'serial') out.push(`  ARP type: ARPA, ARP Timeout ${hms(i.arpTimeout ?? 14400)}`);
+    if (!['tunnel', 'serial', 'dialer', 'modem'].includes(i.kind) && !i.frType) out.push(`  ARP type: ARPA, ARP Timeout ${hms(i.arpTimeout ?? 14400)}`);
     out.push('  Last input 00:00:01, output 00:00:01, output hang never', '  Last clearing of "show interface" counters never');
     out.push(`  Input queue: 0/${i.holdQueue?.in ?? 75}/0/0 (size/max/drops/flushes); Total output drops: ${Math.round(d.runtime.ctr?.[i.name]?.drop ?? 0)}`, `  Queueing strategy: ${queueStrategy(d, i)}`, `  Output queue: ${r.offered > r.out + 1 ? (i.holdQueue?.out ?? 40) : 0}/${i.holdQueue?.out ?? 40} (size/max)`);
     const every = i.loadInterval && i.loadInterval !== 300 ? (i.loadInterval % 60 ? `${i.loadInterval} second` : `${i.loadInterval / 60} minute`) : '5 minute';

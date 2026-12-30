@@ -3,7 +3,7 @@
 import type { Device, Iface, MstConfig, Topology } from './types';
 import type { DerivedState, StpBridge, StpPortInfo, StpVlan } from './compute';
 import { carry, farEnds, key } from './l2';
-import { findIface, isSwitchType } from './devices';
+import { findIface, switches } from './devices';
 import { parseVlanList, vlanListToString } from './ip';
 import { MST_KEY, stpClock, topologyChange } from './stptime';
 
@@ -167,7 +167,7 @@ const shortCost = (bw: number) => (bw >= 10_000_000 ? 2 : bw >= 1_000_000 ? 4 : 
 const longCost = (bw: number) => Math.max(1, Math.round(20_000_000_000 / bw));
 
 export function computeStp(topo: Topology, st: DerivedState) {
-  const bridges = Object.values(topo.devices).filter((d) => isSwitchType(d.type));
+  const bridges = Object.values(topo.devices).filter(switches);
   const clock = stpClock(topo);
   if (!bridges.length) return void clock?.end();
   const allVlans = new Set<number>();
@@ -219,7 +219,7 @@ export function computeStp(topo: Topology, st: DerivedState) {
       const peers: { b: Device; bp: string }[] = [];
       let p: ReturnType<typeof farEnds>[number] | undefined;
       for (const x of farEnds(topo, st, d.id, physOf(d, port)!)) {
-        if (!isSwitchType(x.dev.type) || !x.iface.switchport || !st.up.get(key(x.dev.id, x.iface.name))?.line) continue;
+        if (!switches(x.dev) || !x.iface.switchport || !st.up.get(key(x.dev.id, x.iface.name))?.line) continue;
         peers.push({ b: x.dev, bp: st.bundle.get(key(x.dev.id, x.iface.name)) || x.iface.name });
         if (x.direct) p = x;
       }

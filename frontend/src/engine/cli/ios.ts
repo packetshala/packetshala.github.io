@@ -30,6 +30,7 @@ import { registerNatMore } from './natmore';
 import { registerFhrpMore } from './fhrpmore';
 import { registerExtras } from './extras';
 import { registerQos } from './qos';
+import { registerWan } from './wan';
 import { registerFlow } from './flowcmd';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
@@ -50,7 +51,7 @@ import { pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } f
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'toptalk' | 'cmap' | 'pmap' | 'pclass' | 'ppolice' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
+export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'toptalk' | 'cmap' | 'pmap' | 'pclass' | 'ppolice' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer' | 'bba';
 
 export interface CliCtx {
   s: Session;
@@ -322,11 +323,12 @@ cmd('config', 'crypto key zeroize rsa', (c) => {
 });
 // interfaces
 cmd('config', 'interface <if:if>', (c, a) => c.s.enterInterface(str(a, 'if')));
+cmd('config', 'interface <if:if> {point-to-point|multipoint}:t', (c, a) => c.s.enterInterface(str(a, 'if'), str(a, 't') as 'multipoint'), { devs: 'router' });
 cmd('config', 'interface range <rest:r>', (c, a) => c.s.enterRange(str(a, 'r')));
 cmd('config', 'no interface <if:if>', (c, a) => {
   const n = str(a, 'if');
   const i = findIface(c.d, n);
-  if (!i || !['loopback', 'subif', 'vlan', 'portchannel', 'tunnel'].includes(i.kind)) return void c.out.push('% Invalid input detected (only logical interfaces can be removed)');
+  if (!i || !['loopback', 'subif', 'vlan', 'portchannel', 'tunnel', 'dialer'].includes(i.kind)) return void c.out.push('% Invalid input detected (only logical interfaces can be removed)');
   c.d.interfaces = c.d.interfaces.filter((x) => x !== i);
   if (i.kind === 'portchannel') for (const m of c.d.interfaces) if (m.channelGroup && `Port-channel${m.channelGroup.id}` === i.name) m.channelGroup = undefined;
   bump(c);
@@ -717,7 +719,7 @@ cmd(IFM, 'no shutdown', (c) => {
   }
 });
 
-const isL2Port = (c: CliCtx, i: Iface) => isSwitchType(c.d.type) && i.switchport && i.kind !== 'vlan';
+const isL2Port = (_c: CliCtx, i: Iface) => i.switchport && i.kind !== 'vlan';
 cmd(IFM, 'ip address <ip:ip> <ip:mask>', (c, a) => {
   const ip = str(a, 'ip');
   const mask = str(a, 'mask');
@@ -728,13 +730,15 @@ cmd(IFM, 'ip address <ip:ip> <ip:mask>', (c, a) => {
     }
     if (!isValidMask(mask)) return void c.out.push(`Bad mask 0x${ipToInt(mask).toString(16).toUpperCase()} for address ${ip}`);
     if (maskToPrefix(mask) < 31 && (ip === networkOf(ip, mask) || ip === broadcastOf(ip, mask))) return void c.out.push(`Bad mask /${maskToPrefix(mask)} for address ${ip}`);
-    if (i.kind === 'subif' && i.encapVlan === undefined) return void c.out.push('% Configuring IP routing on a LAN subinterface is only allowed if that', 'subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,', 'or ISL vLAN.');
+    if (i.kind === 'subif' && i.encapVlan === undefined && !i.frType) return void c.out.push('% Configuring IP routing on a LAN subinterface is only allowed if that', 'subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,', 'or ISL vLAN.');
     const overlap = c.d.interfaces.find((o) => o !== i && o.vrf === i.vrf && o.ip && o.mask && (sameSubnet(ip, o.ip, o.mask) || sameSubnet(o.ip, ip, mask)));
     if (overlap) return void c.out.push(`% ${networkOf(ip, mask)} overlaps with ${overlap.name}`);
     i.ip = ip;
     i.mask = mask;
     i.dhcpClient = false;
     delete i.lease;
+    delete i.negotiated;
+    delete i.unnumbered;
     bump(c);
   }
 });
@@ -1028,7 +1032,7 @@ cmd(IFM, 'no clock rate', (c) => {
 // serial encapsulation and PPP authentication: the line protocol goes down on a mismatch
 const serialOnly = (c: CliCtx, f: (i: Iface) => void) => {
   const list = ifaces(c);
-  if (list.some((i) => i.kind !== 'serial')) return void c.out.push('% Invalid input detected: HDLC / PPP encapsulation is configured on serial interfaces');
+  if (list.some((i) => !['serial', 'dialer', 'modem'].includes(i.kind))) return void c.out.push('% Invalid input detected: HDLC / PPP encapsulation is configured on serial interfaces');
   for (const i of list) f(i);
   bump(c);
 };
@@ -1223,6 +1227,7 @@ registerNatMore(cmd);
 registerFhrpMore(cmd);
 registerExtras(cmd);
 registerQos(cmd);
+registerWan(cmd);
 registerFlow(cmd);
 registerEigrp(cmd);
 registerRip(cmd);

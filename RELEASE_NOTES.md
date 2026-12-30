@@ -1,4 +1,16 @@
-**What is new in 2.11.0: PCs and servers can do more**
+**What is new in 2.12.0: WAN**
+
+- **Frame Relay:** the WAN cloud is a Frame Relay switch now. Virtual circuits with DLCIs, LMI (cisco, ansi, q933a), inverse ARP, static maps, point-to-point and multipoint sub-interfaces. `show frame-relay map`, `pvc` and `lmi` tell what is wrong.
+- **OSPF without broadcasts:** the network types non-broadcast and point-to-multipoint, with `neighbor`. **Split horizon** has an effect in EIGRP and RIP, and can be switched off.
+- **PPPoE:** a router as server (`bba-group`, `Virtual-Template`, `ip local pool`) and as client (`interface Dialer1`, `ip address negotiated`). PCs have a PPPoE dialer, the home router can log in too, and the Internet cloud can ask for a login.
+- **New devices:** DSL modem, cable modem and cell tower (4G). Phones and tablets have mobile data.
+- **Dial-up:** a PC with a modem calls the phone number of a router.
+- **New router cards:** HWIC-4ESW (a switch with VLANs in the router), WIC-1AM (modem), HWIC-8A (terminal server: `telnet ROUTER 2003` opens the console of another device), and HWIC-4G-LTE.
+- **New cables:** phone line, coaxial and octal.
+- **18 new commands** in the Command Reference (now 470).
+- **Honest limits:** no congestion bits (FECN, BECN) and no traffic shaping per DLCI. A switch card runs VLANs, trunks and spanning tree, but no port security.
+
+**Also in 2.11.0: PCs and servers can do more**
 
 - **Real websites:** a server has several pages and pictures. Links work in the browser of a PC, and a wrong name brings "404 Not Found".
 - **Login window:** when a router asks for a password, the browser of the PC shows a login window.

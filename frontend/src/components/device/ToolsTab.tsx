@@ -1,6 +1,6 @@
 // The tools of a PC or server for people who run a network.
 import { useState, type ReactNode } from 'react';
-import { Activity, FileText, Phone, ChartBarBig, ChevronLeft, Radar, Waypoints } from 'lucide-react';
+import { Activity, Cable, FileText, Phone, PhoneCall, ChartBarBig, ChevronLeft, Radar, Waypoints } from 'lucide-react';
 import type { Device } from '../../engine/types';
 import { Button } from '../ui';
 import { EditorTab } from './EditorTab';
@@ -9,6 +9,7 @@ import { SoftPhone } from './PhoneTab';
 import { SnifferTab } from './SnifferTab';
 import { SnmpTab } from './SnmpTab';
 import { TrafficTab } from './TrafficTab';
+import { DialTab, PppoeTab } from './WanTabs';
 
 interface Tool {
   id: string;
@@ -20,6 +21,8 @@ interface Tool {
 const TOOLS: Tool[] = [
   { id: 'editor', label: 'Text editor', what: 'Write and change the files of this PC. Send them with ftp, scp or tftp.', icon: <FileText size={22} />, view: (d) => <EditorTab key={d.id} dev={d} /> },
   { id: 'phone', label: 'IP Communicator', what: 'A phone as a program: it gets a number from the router like a desk phone.', icon: <Phone size={22} />, view: (d) => <SoftPhone dev={d} /> },
+  { id: 'pppoe', label: 'PPPoE dialer', what: 'Log in at an Internet provider with a user name, for example over DSL.', icon: <Cable size={22} />, view: (d) => <PppoeTab key={d.id} dev={d} /> },
+  { id: 'dial', label: 'Dial-up', what: 'The old way: a modem calls the number of a router over the phone line.', icon: <PhoneCall size={22} />, view: (d) => <DialTab key={d.id} dev={d} /> },
   { id: 'traffic', label: 'Traffic generator', what: 'Send voice, video or a flood all the time: fill a line and see what QoS does.', icon: <Activity size={22} />, view: (d) => <TrafficTab dev={d} /> },
   { id: 'sniffer', label: 'Sniffer', what: 'See every frame that reaches this PC, also copies from a switch (SPAN).', icon: <Radar size={22} />, view: (d) => <SnifferTab dev={d} /> },
   { id: 'snmp', label: 'MIB browser', what: 'Read and change values of routers and switches with SNMP, and get their traps.', icon: <Waypoints size={22} />, view: (d) => <SnmpTab dev={d} /> },

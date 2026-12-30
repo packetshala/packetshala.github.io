@@ -13,7 +13,9 @@ export { channelOf, dbm, metres, overlaps, signal } from './radio';
 export const SECURITY: Record<Ssid['security'], string> = { open: 'Open', wep: 'WEP', 'wpa-psk': 'WPA Personal', 'wpa2-psk': 'WPA2 Personal', 'wpa-ent': 'WPA Enterprise', 'wpa2-ent': 'WPA2 Enterprise' };
 export const isEnt = (s: Pick<Ssid, 'security'>): boolean => s.security.endsWith('-ent');
 export const CHANNELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 36, 40, 44, 48, 149, 153, 157, 161];
-export const isAp = (d: Device): boolean => d.type === 'ap' || d.type === 'wrouter';
+export const isAp = (d: Device): boolean => d.type === 'ap' || (d.type === 'wrouter' && !d.tower);
+/** 4G card of a router, phone or tablet */
+export const simOf = (d: Device): Iface | undefined => d.interfaces.find((i) => i.name.startsWith('Cellular'));
 export const radioOf = (d: Device): string => (d.type === 'ap' ? 'Radio0' : 'Wireless');
 export const nicOf = (d: Device): Iface | undefined => d.interfaces.find((i) => i.kind === 'wireless');
 /** a key that the standard does not allow: nobody can connect */
@@ -85,7 +87,22 @@ export function wirelessLinks(topo: Topology): Link[] {
     const { on } = wifiState(topo, c);
     if (on) out.push({ id: `wl-${c.id}-${on.ap.id}`, a: { device: c.id, iface: nicOf(c)!.name }, b: { device: on.ap.id, iface: radioOf(on.ap) }, cable: 'wireless', derived: true });
   }
+  const towers = Object.values(topo.devices).filter((d) => d.tower && !d.hw?.off);
+  if (towers.length)
+    for (const c of Object.values(topo.devices)) {
+      const sim = simOf(c);
+      if (!sim || sim.shutdown) continue;
+      const best = towers.map((t) => ({ t, s: signal(t, c) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s)[0];
+      if (best) out.push({ id: `cell-${c.id}-${best.t.id}`, a: { device: c.id, iface: sim.name }, b: { device: best.t.id, iface: 'Wireless' }, cable: 'wireless', derived: true });
+    }
   return out;
+}
+/** mobile data of a phone or tablet */
+export function setMobileData(topo: Topology, d: Device, on: boolean): void {
+  d.interfaces = d.interfaces.filter((i) => !i.name.startsWith('Cellular'));
+  if (on) d.interfaces.push(mkIface(topo, 'Cellular0', 'wireless', 50000));
+  if (on && d.host) d.host.dhcp = true;
+  topo.rev++;
 }
 
 /** other access points that this client hears on the same or an overlapping channel */

@@ -2,6 +2,7 @@
 // link/interface status, DTP trunk negotiation, EtherChannel bundling,
 // per-VLAN spanning tree, OSPF adjacencies + SPF, and routing tables.
 // Results are cached per topology revision.
+import { cloudPorts, computeWan, type WanInfo } from './wan';
 import { wirelessLinks } from './wifi';
 import { spanPorts } from './sniff';
 import { computeStp, portfastOn } from './stp';
@@ -13,7 +14,7 @@ import { syncVtp } from './vtp';
 import type { BgpDev } from './bgp';
 import type { IkeResult } from './ipsec';
 import type { TunnelInfo } from './tunnel';
-import { addrsOf, findIface, isHostType, isL3Iface, isSwitchType } from './devices';
+import { addrsOf, findIface, isHostType, isL3Iface, isSwitchType, switches } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList } from './ip';
 import { carry, farEnds, key, l2Flood, otherEnd } from './l2';
 import type { EigrpDev } from './eigrp';
@@ -181,6 +182,7 @@ export interface DerivedState {
   ospfDb?: { sum: Map<number, { prefix: string; mask: string; adv: string; cost: number }[]>; asbr: Map<number, { id: string; adv: string; cost: number }[]>; ext: OspfExtLsa[]; nssa: Map<number, OspfExtLsa[]> };
   bgp?: Map<string, BgpDev>;
   tunnels: Map<string, TunnelInfo>; // key dev|iface
+  wan: Map<string, WanInfo>; // Frame Relay and PPP interfaces: dev|iface
   vrfRoutes: Map<string, Route[]>; // dev|VRF
   sla: Map<string, boolean>; // dev|N: results of "ip sla" in a network without time
   ike: Map<string, IkeResult>; // result of the IPsec negotiation per crypto map entry
@@ -236,7 +238,10 @@ export function syncWRouter(d: Device) {
   lan.mask = w.lanMask;
   lan.nat = 'inside';
   lan.shutdown = false;
-  if (w.wanMode === 'dhcp') wan.dhcpClient = true;
+  if (w.wanMode === 'pppoe') {
+    delete wan.dhcpClient;
+    delete wan.lease;
+  } else if (w.wanMode === 'dhcp') wan.dhcpClient = true;
   else {
     delete wan.dhcpClient;
     delete wan.lease;
@@ -248,7 +253,7 @@ export function syncWRouter(d: Device) {
   wan.shutdown = false;
   const ios = d.ios;
   ios.ipRouting = true;
-  ios.staticRoutes = gw ? [{ prefix: '0.0.0.0', mask: '0.0.0.0', nextHop: gw, ad: 1 }] : [];
+  ios.staticRoutes = w.wanMode === 'pppoe' ? [{ prefix: '0.0.0.0', mask: '0.0.0.0', iface: 'Internet', ad: 1 }] : gw ? [{ prefix: '0.0.0.0', mask: '0.0.0.0', nextHop: gw, ad: 1 }] : [];
   ios.dhcpPools = w.dhcpEnabled
     ? [{ name: 'LAN', network: networkOf(w.lanIp, w.lanMask), mask: w.lanMask, defaultRouter: w.lanIp, dns: w.dns || wan.lease?.dns || w.lanIp }]
     : [];
@@ -336,6 +341,7 @@ function objectIsDown(d: Device, st: DerivedState, id: number, depth: number): b
 // ---------------------------------------------------------------------------
 export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) if (d.type === 'wrouter') syncWRouter(d);
+    else if (d.type === 'cloud' && !d.interfaces.some((i) => i.kind === 'serial')) cloudPorts(topo, d);
   syncTimeRanges(topo);
 
   const st: DerivedState = {
@@ -358,6 +364,7 @@ export function computeState(topo: Topology): DerivedState {
     tunnels: new Map(),
     ike: new Map(),
     sla: new Map(),
+    wan: new Map(),
     vrfRoutes: new Map(),
     segs: new Map(),
     hsrp: new Map(),
@@ -404,7 +411,7 @@ export function computeState(topo: Topology): DerivedState {
   // ---- physical / loopback / sub-interface status
   for (const d of Object.values(topo.devices)) {
     for (const i of d.interfaces) {
-      if (i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless') {
+      if (i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless' || i.kind === 'modem' || i.kind === 'coax') {
         const admin = !i.shutdown;
         const err = errOf(d, i);
         let line = false;
@@ -423,7 +430,10 @@ export function computeState(topo: Topology): DerivedState {
           // DEFAULT_CLOCK_RATE (2000000 bps), as Packet Tracer and IOS 12.4 / 15 ISR routers do,
           // so a missing clock rate does not keep the line protocol down.
           // HDLC / PPP must match and PPP authentication must pass.
-          if (line && p && i.kind === 'serial' && p.iface.kind === 'serial') {
+          if (line && p && i.kind === 'serial' && p.dev.type === 'cloud' && i.encap !== 'frame-relay') {
+            proto = false;
+            why = `the line to the provider uses Frame Relay: "encapsulation frame-relay" is missing on ${d.name} ${i.name}`;
+          } else if (line && p && i.kind === 'serial' && p.iface.kind === 'serial' && p.dev.type !== 'cloud' && d.type !== 'cloud') {
             const sp = serialProtoProblem(topo, d, i, p.dev, p.iface);
             if (sp) {
               proto = false;
@@ -448,7 +458,7 @@ export function computeState(topo: Topology): DerivedState {
       if (i.kind === 'subif') {
         const p = st.up.get(key(d.id, i.parent!));
         const line = !i.shutdown && !!p?.line;
-        st.up.set(key(d.id, i.name), { admin: !i.shutdown, line, proto: line && i.encapVlan !== undefined });
+        st.up.set(key(d.id, i.name), { admin: !i.shutdown, line, proto: line && i.encapVlan !== undefined, ...(i.frType ? { line: false, proto: false } : {}) });
       }
     }
   }
@@ -459,7 +469,7 @@ export function computeState(topo: Topology): DerivedState {
     const m = adminMode(d, i);
     if (m === 'access' || m === 'trunk') return m;
     const p = peerOf(d.id, i.name);
-    if (!p || !isSwitchType(p.dev.type) || !p.iface.switchport) return 'access';
+    if (!p || !switches(p.dev) || !p.iface.switchport) return 'access';
     let piface = p.iface;
     const pg = piface.channelGroup;
     if (pg) {
@@ -541,7 +551,7 @@ export function computeState(topo: Topology): DerivedState {
   }
   syncVtp(topo, st, peerOf);
   for (const d of Object.values(topo.devices)) {
-    if (!isSwitchType(d.type) && d.type !== 'wrouter') continue;
+    if (!switches(d) && d.type !== 'wrouter') continue;
     const ports: string[] = [];
     for (const i of d.interfaces) {
       if (!i.switchport || st.span.has(key(d.id, i.name))) continue;
@@ -621,6 +631,9 @@ export function computeState(topo: Topology): DerivedState {
     }
   }
 
+  // ---- Frame Relay, PPPoE, dial-up
+  computeWan(topo, st);
+
   // ---- powered-off devices: every interface is down
   for (const d of Object.values(topo.devices)) {
     if (!st.off.has(d.id)) continue;
@@ -665,6 +678,10 @@ function connectedRoutes(d: Device, st: DerivedState, vrf?: string): Route[] {
     if (!i.ip || !i.mask || i.vrf !== vrf) continue;
     if (!st.up.get(key(d.id, i.name))?.proto) continue;
     if (!isL3Iface(d, i)) continue;
+    // PPP: the address of the other end is a connected route
+    const w = st.wan.get(key(d.id, i.name));
+    if (w?.kind === 'ppp') for (const p of w.peers) if (p.ip && p.ip !== i.ip) out.push({ code: 'C', prefix: p.ip, mask: '255.255.255.255', ad: 0, metric: 0, nh: [{ iface: i.name }] });
+    if (i.unnumbered) continue;
     for (const x of addrsOf(i)) {
       out.push({ code: 'C', prefix: networkOf(x.ip, x.mask), mask: x.mask, ad: 0, metric: 0, nh: [{ iface: i.name }] });
       out.push({ code: 'L', prefix: x.ip, mask: '255.255.255.255', ad: 0, metric: 0, nh: [{ iface: i.name }] });

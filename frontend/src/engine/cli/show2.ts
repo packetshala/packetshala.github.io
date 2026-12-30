@@ -1,4 +1,5 @@
 // "show" commands about the device itself: version, sessions, lines, log, NTP, licences ...
+import { behindTty, ttyOf } from '../cables';
 import type { Device, Topology } from '../types';
 import type { Session } from './session';
 import { consoleOf, vtyList } from './session';
@@ -7,7 +8,7 @@ import { runningConfig } from './runconfig';
 import { SEVERITY } from '../console';
 import { regText } from '../boot';
 import { familyOf, flashOf, md5Of, runningImage, sizeOf, FLASH_TOTAL } from '../images';
-import { hostOf, isSwitchType } from '../devices';
+import { hostOf, isSwitchType, shortIfName } from '../devices';
 import { hwModel, hwOf } from '../hardware';
 import { clockOf, fmtAge, fmtDate, netTime, since, uptimeText, zoneOf } from '../time';
 import { ntpStatus } from '../services';
@@ -161,6 +162,7 @@ export function showLine(s: Session, topo: Topology): string {
   };
   row(0, 'CTY', 'con', 0, !s.vty || !!consoleOf(topo, d.id));
   if (!isSwitchType(d.type)) row(1, 'AUX', 'aux', 0, false);
+  for (const x of ttyOf(d)) L.push(` ${lpad(x.no, 5)}${lpad(x.no, 5)} ${pad('TTY', 5)}${pad('9600/9600', 11)}  -    -      -    -    -     0      0      0/0    ${shortIfName(x.iface.name)}${behindTty(topo, d, x.no) ? `   ! ${behindTty(topo, d, x.no)!.name}` : ''}`);
   for (let k = 0; k <= vtyMax(d); k++) row(absLine(d, 'vty', k), 'VTY', 'vty', k, busy.has(k));
   return L.join('\n');
 }

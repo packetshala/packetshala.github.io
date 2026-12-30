@@ -1,5 +1,6 @@
 // running-config / startup-config text generation + password encodings
 import { flowIfLines, flowLines } from './flowcmd';
+import { pppPoolLines, wanIfLines, wanLines } from './wan';
 import { qosIfLines, qosLines, queueListLines } from './qos';
 import { mstIfLines, mstLines } from './mst';
 import { distLines, extraLines, ifaceExtraLines, trackLines, vrfLines } from './extras';
@@ -73,6 +74,8 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.vrf) L.push(d.ios!.vrfs?.find((v) => v.name === i.vrf)?.old ? ` ip vrf forwarding ${i.vrf}` : ` vrf forwarding ${i.vrf}`);
   for (const x of i.secondary ?? []) L.push(` ip address ${x.ip} ${x.mask} secondary`);
   if (i.dhcpClient) L.push(' ip address dhcp');
+  else if (i.negotiated) L.push(' ip address negotiated');
+  else if (i.unnumbered) L.push(` ip unnumbered ${i.unnumbered}`);
   else if (i.ip && i.mask) L.push(` ip address ${i.ip} ${i.mask}`);
   else if (!(sw && i.switchport && i.kind !== 'vlan') && d.type !== 'wrouter') L.push(' no ip address');
   for (const h of i.helpers || []) L.push(` ip helper-address ${h}`);
@@ -95,7 +98,9 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.channelGroup) L.push(` channel-group ${i.channelGroup.id} mode ${i.channelGroup.mode}`);
   if (i.speedSetting && i.speedSetting !== 'auto') L.push(` speed ${i.speedSetting}`);
   if (i.duplexSetting && i.duplexSetting !== 'auto') L.push(` duplex ${i.duplexSetting}`);
-  if (i.encap === 'ppp') L.push(' encapsulation ppp');
+  if (i.encap === 'ppp' && !i.name.startsWith('Virtual')) L.push(' encapsulation ppp');
+  if (i.encap === 'frame-relay') L.push(` encapsulation frame-relay${i.frIetf ? ' ietf' : ''}`);
+  L.push(...wanIfLines(i));
   if (i.pppAuth?.length) L.push(` ppp authentication ${i.pppAuth.join(' ')}${i.pppList ? ' ' + i.pppList : ''}`);
   if (i.papSent) L.push(` ppp pap sent-username ${i.papSent.user} password 0 ${i.papSent.password}`);
   if (i.clockRate) L.push(` clock rate ${i.clockRate}`);
@@ -195,11 +200,11 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     }
     L.push('!');
   }
-  L.push(...qosLines(ios));
+  L.push(...qosLines(ios), ...wanLines(ios));
   const vpn = cryptoLines(ios);
   if (vpn.length) L.push(...vpn, '!');
   for (const i of ifOrder(d, ifaces)) {
-    L.push(`interface ${i.name}`);
+    L.push(`interface ${i.name}${i.frType ? ` ${i.frType}` : ''}`);
     L.push(...ifaceLines(d, i));
     L.push('!');
   }
@@ -225,7 +230,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   }
   for (const [w, k] of NAT_TIMERS) if (ios.natTimeout?.[k] !== undefined) L.push(`ip nat translation ${w} ${ios.natTimeout[k] === -1 ? 'never' : ios.natTimeout[k]}`);
   for (const s of ios.nat.statics) L.push(s.proto ? `ip nat inside source static ${s.proto} ${s.local} ${s.lport} ${s.iface ? 'interface ' + s.iface : s.global} ${s.gport}` : `ip nat inside source static ${s.local} ${s.global}`);
-  L.push(...natMoreLines(ios));
+  L.push(...natMoreLines(ios), ...pppPoolLines(ios));
   if (d.type !== 'switch') L.push(ios.noIpClassless ? 'no ip classless' : 'ip classless');
   for (const n of ios.defaultNetworks ?? []) L.push(`ip default-network ${n}`);
   if (ios.http) L.push('ip http server');

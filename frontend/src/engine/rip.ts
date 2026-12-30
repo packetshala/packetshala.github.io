@@ -175,9 +175,12 @@ export function ripRoutes(topo: Topology, st: DerivedState, ext: Map<string, Ext
     const ad = ripProc(topo.devices[from])!.distance ?? 120;
     const rd = res.get(from)!;
     const majorOut = classfulNet(fi.ip);
+    // off with "no ip split-horizon", and on the main interface of a Frame Relay line
+    const face = findIface(topo.devices[from], fi.iface);
+    const split = !(face?.noSplitHorizon || (face?.kind === 'serial' && face.encap === 'frame-relay'));
     for (const [k, e] of tables.get(from)!) {
-      if (e.nhs.some((n) => n.iface === fi.iface)) continue; // split horizon
-      if (e.connected === fi.iface) continue; // the subnet of the link itself is known on the other side
+      if (split && e.nhs.some((n) => n.iface === fi.iface)) continue; // split horizon
+      if (split && e.connected === fi.iface) continue; // the subnet of the link itself is known on the other side
       if (!e.own && usable && !usable(from, k, ad, 'R')) continue;
       const [prefix, mask] = k.split('/');
       let ak = k;

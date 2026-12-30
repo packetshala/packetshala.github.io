@@ -21,6 +21,8 @@ export interface DualNet {
   usable?: (dev: string, k: string, ad: number, code: string) => boolean;
   /** "distribute-list": may this network pass? */
   allow?: (id: string, ifn: string, k: string, dir: 'in' | 'out') => boolean;
+  /** "no ip split-horizon eigrp" */
+  noSplit?: (id: string, ifn: string) => boolean;
   order: (a: string, b: string) => number;
 }
 export interface DualRoute {
@@ -40,6 +42,7 @@ interface Ent {
   tag?: number;
   own?: 'connected' | 'redist' | 'summary';
   src?: string;
+  via?: string; // interface to the neighbour that has announced it
 }
 const better = (a: { ext?: boolean; metric: number }, b: { ext?: boolean; metric: number } | undefined) => !b || (!!a.ext !== !!b.ext ? !a.ext : a.metric < b.metric);
 const split = (k: string) => {
@@ -77,6 +80,7 @@ export function dualRoutes(net: DualNet): Map<string, DualRoute[]> {
     const stub = net.proc(from).stub;
     for (const [k, e] of tables.get(from)!) {
       if (stub && (!e.own || (e.own === 'connected' && !stub.includes('connected')) || (e.own === 'redist' && !stub.includes('redistributed') && !(e.src === 'static' && stub.includes('static'))))) continue;
+      if (e.via === ifn && !net.noSplit?.(from, ifn)) continue; // split horizon
       if (!e.own && net.usable && !net.usable(from, k, e.ext ? ds[1] : ds[0], 'D')) continue;
       const sk = net.sum(from, ifn, k, e.ext);
       if (!sk) {
@@ -101,7 +105,7 @@ export function dualRoutes(net: DualNet): Map<string, DualRoute[]> {
           if (ex?.own === 'connected' || !takes(id, n.iface, k)) continue;
           const bw = Math.min(pe.bw, ei.bw);
           const delay = pe.delay + ei.delay;
-          const e: Ent = { bw, delay, metric: eigrpMetric(bw, delay, w), hops: pe.hops + 1, ext: pe.ext, tag: pe.tag };
+          const e: Ent = { bw, delay, metric: eigrpMetric(bw, delay, w), hops: pe.hops + 1, ext: pe.ext, tag: pe.tag, via: n.iface };
           if (better(e, ex)) {
             t.set(k, e);
             changed = true;

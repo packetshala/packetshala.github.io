@@ -30,7 +30,10 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
   { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
   { type: 'wlc', label: 'Wireless LAN Controller', model: 'Cisco 3504 WLC', prefix: 'WLC', ios: false, description: 'Manages lightweight access points: networks, security, VLANs and channels in one place. Settings page in the web browser of a PC.' },
-  { type: 'cloud', label: 'Cloud (WAN)', model: 'Carrier Ethernet Cloud', prefix: 'Cloud', ios: false, description: 'Transparent layer-2 WAN cloud (passes frames unchanged).' },
+  { type: 'cloud', label: 'Cloud (WAN)', model: 'Carrier Ethernet Cloud', prefix: 'Cloud', ios: false, description: 'Network of a provider: Ethernet lines, Frame Relay, DSL, cable TV and phone lines.' },
+  { type: 'dslmodem', label: 'DSL Modem', model: 'DSL modem', prefix: 'DSL', ios: false, description: 'Phone line to the provider (WAN cloud) on one side, Ethernet on the other side.' },
+  { type: 'cablemodem', label: 'Cable Modem', model: 'Cable modem', prefix: 'CableModem', ios: false, description: 'TV cable (coaxial) to the provider (WAN cloud) on one side, Ethernet on the other side.' },
+  { type: 'celltower', label: 'Cell Tower', model: '4G cell tower', prefix: 'Tower', ios: false, description: 'Mobile network (4G): phones, tablets and routers with a 4G card reach the Internet through it.' },
   { type: 'internet', label: 'Internet', model: 'Internet (ISP edge)', prefix: 'Internet', ios: false, description: 'Simulated Internet with public hosts (8.8.8.8, www.example.com).' },
 ];
 
@@ -46,6 +49,8 @@ export function isIosDevice(d: Device | DeviceType): boolean {
 export const hostOf = (d: Device): string => d.hostname ?? d.name;
 export const factoryName = (t: DeviceType): string => (t === 'firewall' ? 'ciscoasa' : isSwitchType(t) ? 'Switch' : 'Router');
 
+/** a switch, or a router with a switch card (HWIC-4ESW) */
+export const switches = (d: Device): boolean => isSwitchType(d.type) || (d.type === 'router' && d.interfaces.some((i) => i.switchport));
 export function isSwitchType(t: DeviceType) {
   return t === 'switch' || t === 'l3switch';
 }
@@ -147,15 +152,15 @@ function switchPort(topo: Topology, name: string, bw: number): Iface {
 
 /** Factory for a fresh port of a device type (used when hardware adds ports). */
 export function ifaceMaker(topo: Topology, type: DeviceType) {
-  return (name: string, kind: 'eth' | 'serial', bw: number): Iface =>
-    isSwitchType(type) ? switchPort(topo, name, bw) : mkIface(topo, name, kind, bw, { shutdown: type === 'router' || type === 'firewall' });
+  return (name: string, kind: IfaceKind, bw: number, sw?: boolean): Iface =>
+    isSwitchType(type) || sw ? switchPort(topo, name, bw) : mkIface(topo, name, kind, bw, { shutdown: type === 'router' || type === 'firewall' });
 }
 
 export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState | null): Iface[] {
   const list: Iface[] = [];
   if (portsDriven(type)) {
     const make = ifaceMaker(topo, type);
-    for (const p of hardwarePorts(hw ?? defaultHw(type))) if (p.kind !== 'wireless' && p.simulated !== false) list.push(make(p.name, p.kind, p.bw));
+    for (const p of hardwarePorts(hw ?? defaultHw(type))) if ((p.kind !== 'wireless' || p.name.startsWith('Cellular')) && p.simulated !== false) list.push(make(p.name, p.kind, p.bw, p.sw));
     if (isSwitchType(type)) list.push(mkIface(topo, 'Vlan1', 'vlan', 1000000, { vlanId: 1, shutdown: true }));
     return list;
   }
@@ -209,6 +214,13 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
       break;
     case 'cloud':
       for (let i = 0; i < 6; i++) list.push(mkIface(topo, `Ethernet${i}`, 'eth', 1000000));
+      list.push(...['Serial0', 'Serial1', 'Serial2', 'Serial3'].map((n) => mkIface(topo, n, 'serial', 1544)), ...['Modem0', 'Modem1'].map((n) => mkIface(topo, n, 'modem', 8000)), ...['Coaxial0', 'Coaxial1'].map((n) => mkIface(topo, n, 'coax', 100000)));
+      break;
+    case 'dslmodem':
+      list.push(mkIface(topo, 'Phone0', 'modem', 8000), mkIface(topo, 'Ethernet0', 'eth', 100000));
+      break;
+    case 'cablemodem':
+      list.push(mkIface(topo, 'Coaxial0', 'coax', 100000), mkIface(topo, 'Ethernet0', 'eth', 100000));
       break;
     case 'internet':
       for (let i = 0; i < 2; i++) list.push(mkIface(topo, `Ethernet${i}`, 'eth', 1000000));
@@ -231,6 +243,14 @@ export function newId(topo: Topology, prefix = 'd'): string {
 }
 
 export function createDevice(topo: Topology, type: DeviceType, opts: { id?: string; name?: string; x?: number; y?: number; model?: string } = {}): Device {
+  // a cell tower is a home router with another radio
+  if (type === 'celltower') {
+    const d = createDevice(topo, 'wrouter', { ...opts, name: opts.name || nextName(topo, 'celltower'), model: 'CELL-TOWER' });
+    d.tower = true;
+    d.ssids = [];
+    Object.assign(d.wrouter!, { wanMode: 'dhcp', lanIp: '10.40.0.1', dhcpStart: '10.40.0.10', dhcpMax: 200 });
+    return d;
+  }
   const t = template(type);
   const hw = hasHardware(type) ? defaultHw(type, opts.model) : undefined;
   const d: Device = {
@@ -303,6 +323,11 @@ export const IFACE_TYPES = [
   'Vlan',
   'Port-channel',
   'Tunnel',
+  'Dialer',
+  'Virtual-Template',
+  'Async',
+  'Modem',
+  'Cellular',
   'Null',
   'Port', // Sophos-style "Port1"; only the full word matches, so "po1" stays Port-channel1
 ];
@@ -316,6 +341,12 @@ export function shortIfName(name: string): string {
     .replace(/^Loopback/, 'Lo')
     .replace(/^Port-channel/, 'Po')
     .replace(/^Tunnel/, 'Tu')
+    .replace(/^Dialer/, 'Di')
+    .replace(/^Virtual-Template/, 'Vt')
+    .replace(/^Async/, 'As')
+    .replace(/^Modem/, 'Mo')
+    .replace(/^Cellular/, 'Ce')
+    .replace(/^Coaxial/, 'Coax')
     .replace(/^Wireless/, 'Wl');
 }
 
@@ -368,7 +399,7 @@ export function sortIfaces(list: Iface[]): Iface[] {
 
 /** the order of "show ip interface brief" and of the running-config: a sub-interface stands under its port */
 export function ifOrder(d: Device, list: Iface[] = d.interfaces): Iface[] {
-  const rank = { eth: 0, serial: 0, wireless: 0, subif: 0, portchannel: 1, loopback: 2, vlan: 3, tunnel: 4 };
+  const rank = { eth: 0, serial: 0, wireless: 0, subif: 0, portchannel: 1, loopback: 2, vlan: 3, tunnel: 4, modem: 0, coax: 0, async: 0, dialer: 5 };
   const at = new Map(list.map((i, k) => [i.name, k]));
   const num = (n: string) => Number(/(\d+)$/.exec(n)?.[1] ?? 0);
   return [...list].sort((a, b) => {
@@ -387,14 +418,14 @@ export const hasIp = (i: Iface | undefined, ip: string): boolean => !!i && (i.ip
 export const addrNear = (i: Iface, ip: string) => addrsOf(i).find((x) => sameSubnet(ip, x.ip, x.mask)) ?? (i.ip ? { ip: i.ip, mask: i.mask! } : undefined);
 
 export function isPhysical(i: Iface): boolean {
-  return i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless';
+  return i.kind === 'eth' || i.kind === 'serial' || i.kind === 'wireless' || i.kind === 'modem' || i.kind === 'coax' || i.kind === 'async';
 }
 
 export function isL3Iface(d: Device, i: Iface): boolean {
-  if (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif' || i.kind === 'tunnel') return true;
+  if (i.kind === 'vlan' || i.kind === 'loopback' || i.kind === 'subif' || i.kind === 'tunnel' || i.kind === 'dialer') return true;
   if (i.kind === 'portchannel') return !i.switchport;
   if (isHostType(d.type)) return true;
-  if (d.type === 'router' || d.type === 'firewall') return true;
+  if (d.type === 'router' || d.type === 'firewall') return !i.switchport && i.kind !== 'async';
   if (d.type === 'l3switch') return !i.switchport;
   if (d.type === 'wrouter') return i.name === 'Internet';
   if (d.type === 'internet') return true;

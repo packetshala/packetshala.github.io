@@ -15,6 +15,9 @@ const C = {
   ap: '#3a9e4f',
   wlc: '#1c7f86',
   cloud: '#7d8ea3',
+  dslmodem: '#c9a227',
+  cablemodem: '#3b82f6',
+  celltower: '#c2566f',
   internet: '#3e6fb0',
   hub: '#b0752a',
   ipphone: '#3f6f8f',
@@ -144,6 +147,27 @@ export function DeviceIcon({ type, size = 44 }: { type: DeviceType; size?: numbe
             <path d="M18 22a8 8 0 0 1 12 0M14 17a14 14 0 0 1 20 0M10 12a20 20 0 0 1 28 0" />
           </g>
           <circle cx="24" cy="26" r="2" fill={c} />
+        </svg>
+      );
+    case 'dslmodem':
+    case 'cablemodem':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="7" y="20" width="34" height="16" rx="3" fill={c} />
+          <path d="M12 28h3l2-4 3 8 3-8 2 4h3" stroke={W} strokeWidth="1.8" fill="none" strokeLinejoin="round" strokeLinecap="round" />
+          <circle cx="35" cy="25" r="1.5" fill="#7dffa0" />
+          <circle cx="35" cy="31" r="1.5" fill={W} />
+          <text x="24" y="16" fontSize="8" fontWeight="700" fill={c} textAnchor="middle" fontFamily="sans-serif">
+            {type === 'dslmodem' ? 'DSL' : 'CABLE'}
+          </text>
+        </svg>
+      );
+    case 'celltower':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <path d="M24 16L15 42M24 16l9 26M18 33h12M20.500 26h7M18 33l9.500-7M30 33l-9.500-7" stroke={c} strokeWidth="2.200" fill="none" strokeLinecap="round" />
+          <circle cx="24" cy="14" r="2.600" fill={c} />
+          <path d="M17 19a9 9 0 0 1 0-11M31 19a9 9 0 0 0 0-11M12.500 22a15 15 0 0 1 0-17M35.500 22a15 15 0 0 0 0-17" stroke={c} strokeWidth="2" fill="none" strokeLinecap="round" />
         </svg>
       );
     case 'wlc':

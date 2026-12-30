@@ -1,6 +1,6 @@
 import { NIC_LABEL, nicsOf, setNics, type NicKind } from '../../engine/hardware';
 import { clientNic } from '../../engine/dhcp';
-import { SECURITY, addWifiCard, channelOf, dbm, isEnt, metres, removeWifiCard, scan, wifiLogin, wifiSpeed, wifiState } from '../../engine/wifi';
+import { SECURITY, addWifiCard, channelOf, dbm, isEnt, metres, removeWifiCard, scan, setMobileData, simOf, wifiLogin, wifiSpeed, wifiState } from '../../engine/wifi';
 import { useState } from 'react';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { useSim, useApp } from '../../lib/store';
@@ -8,7 +8,7 @@ import { dhcpRelease, dhcpRenew } from '../../engine/services';
 import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
 import { isMobile, mkIface } from '../../engine/devices';
 import type { Device, Iface } from '../../engine/types';
-import { Badge, Button, Callout, Field, Input, Select } from '../ui';
+import { Badge, Button, Callout, Field, Input, Select, Toggle } from '../ui';
 import { fmt6, parse6, parseCidr6 } from '../../engine/ip6';
 import { getState6, hostNic6 } from '../../engine/compute6';
 
@@ -45,7 +45,7 @@ export function HostConfig({ dev }: { dev: Device }) {
     bump();
   };
   const phone = dev.type === 'ipphone';
-  const nics = phone ? dev.interfaces.filter((i) => i.kind === 'vlan') : dev.interfaces; // the two ports of a phone are a switch
+  const nics = phone ? dev.interfaces.filter((i) => i.kind === 'vlan') : dev.interfaces.filter((i) => i.kind !== 'dialer' && i.kind !== 'modem'); // the two ports of a phone are a switch
   const dhcpNic = h.dhcp ? clientNic(topo, dev)?.name : undefined;
   const firstIp = nics.find((i) => i.ip);
   const gwWarn = gw && firstIp?.ip && firstIp.mask && isIp(gw) && !sameSubnet(gw, firstIp.ip, firstIp.mask);
@@ -53,6 +53,7 @@ export function HostConfig({ dev }: { dev: Device }) {
   return (
     <div className="space-y-4 text-sm">
       {isMobile(dev.type) && <WifiForm dev={dev} onApply={bump} />}
+      {isMobile(dev.type) && <Toggle checked={!!simOf(dev)} onChange={(v) => (setMobileData(topo, dev, v), bump())} label="Mobile data (4G over a cell tower)" />}
       <section className="space-y-2">
         <h4 className="font-semibold">IP configuration</h4>
         <div className="flex gap-4">
