@@ -13,6 +13,7 @@ import { addPic, tidyPics } from './pics';
 import { fromTemplate, useTemplates } from './templates';
 import { tidyClusters } from '../engine/clusters';
 import { ownPart, withRemote } from '../engine/multi';
+import { measure } from '../engine/places';
 import type { OwnLab } from '../engine/ownlab';
 import { LOCKS, type LabResult, type Lock } from '../engine/teacher';
 import { createDevice, emptyTopology, findIface, isIosDevice, newId, mkIface } from '../engine/devices';
@@ -242,7 +243,7 @@ interface SimState {
   cable: CableType | 'auto';
   pendingConnect: { a: string; b: string; sticky?: boolean } | null;
   /** palette tool: click the canvas to place this device (sticky = Ctrl+click, keeps placing) */
-  placing: { type: DeviceType | 'note' | Shape['kind']; sticky: boolean; tpl?: string } | null;
+  placing: { type: DeviceType | 'note' | Shape['kind']; sticky: boolean; tpl?: string; model?: string } | null;
   /** canvas-level undo / redo (JSON snapshots of the topology) */
   past: string[];
   future: string[];
@@ -267,7 +268,7 @@ interface SimState {
   during: <T>(f: () => T) => T;
   select: (id: string | null) => void;
   selectLink: (id: string | null) => void;
-  addDevice: (type: DeviceType, x: number, y: number, tpl?: string) => string;
+  addDevice: (type: DeviceType, x: number, y: number, tpl?: string, model?: string) => string;
   removeDevice: (id: string) => void;
   duplicateDevice: (id: string) => void;
   connect: (a: string, ai: string, b: string, bi: string, cable: CableType) => string | null;
@@ -442,6 +443,7 @@ export const useSim = create<SimState>((set, get) => ({
   },
   touch: () => {
     const t = get().topo;
+    if (t.phys?.count) measure(t);
     bootPhones(t);
     // links, neighbours and spanning tree may have changed: the devices write their messages
     get().during(() => announce(t));
@@ -493,12 +495,12 @@ export const useSim = create<SimState>((set, get) => ({
   },
   select: (id) => set({ selected: id, selectedLink: null }),
   selectLink: (id) => set({ selectedLink: id, selected: null }),
-  addDevice: (type, x, y, tpl) => {
+  addDevice: (type, x, y, tpl, model) => {
     if (refuse(get().mission, 'devices')) return '';
     get().snapshot();
     const t = get().topo;
     const own = tpl ? useTemplates.getState().list.find((k) => k.id === tpl) : undefined;
-    const d = own ? fromTemplate(t, own, x, y) : createDevice(t, type, { x, y, model: hasHardware(type) ? get().newModels[type] : undefined });
+    const d = own ? fromTemplate(t, own, x, y) : createDevice(t, type, { x, y, model: model ?? (hasHardware(type) ? get().newModels[type] : undefined) });
     if (own?.pic) d.icon = addPic(t, own.pic);
     t.devices[d.id] = d;
     t.rev++;

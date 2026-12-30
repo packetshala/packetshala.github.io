@@ -4,7 +4,7 @@ import { CABLE_CHOICES, autoConnection } from '../engine/cables';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
+import { Building2, Cable, Download, FilePlus2, FolderOpen, Save, SaveAll, Upload, Zap, Eye, EyeOff, Tag, Trash2, Copy, Undo2, Redo2, StickyNote, MousePointerClick, Keyboard, Mail, Bookmark, PictureInPicture2, PanelBottom, PanelLeft, Cpu, Menu, Circle, Image as ImageIcon, LockOpen, X, FlaskConical, Minus, Shapes, Square } from 'lucide-react';
 import { fileTopo, isLocked, useLocked, useSim, useApp } from '../lib/store';
 import { api, download, type ProjectMeta } from '../lib/api';
 import { DEVICE_TEMPLATES } from '../engine/devices';
@@ -20,6 +20,7 @@ import { DeviceIcon } from '../components/DeviceIcon';
 import { MissionBar } from '../components/MissionBar';
 import { Button, Empty, Input, Modal, cx } from '../components/ui';
 import { getState } from '../engine/compute';
+import { PlacesView } from '../components/topology/Places';
 import { LinkPanel } from '../components/topology/LinkPanel';
 import { PowerCycle, TimeBar } from '../components/topology/TimeBar';
 import { usePref } from '../lib/prefs';
@@ -100,6 +101,7 @@ function Simulator() {
     [connectFn, toast],
   );
 
+  const [physical, setPhysical] = useState(false);
   const [cycle, setCycle] = useState(false);
   const askCycle = useCallback(() => setCycle(true), []);
   useCanvasKeys(askCycle);
@@ -122,7 +124,8 @@ function Simulator() {
         {!pal.bottom && <Palette onMove={() => pal.setPos('bottom')} />}
         <div className="relative min-h-0 min-w-0 flex-1" ref={canvasArea}>
           <TopologyCanvas onRequestConnect={onRequestConnect} />
-          {devCount === 0 && (
+          {physical && <PlacesView onClose={() => setPhysical(false)} onConnect={onRequestConnect} />}
+          {devCount === 0 && !physical && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="max-w-md rounded-lg border border-dashed border-line bg-panel/90 p-6 text-center text-sm text-muted">
                 <p className="mb-1 text-base font-semibold text-fg">Empty network</p>
@@ -160,8 +163,11 @@ function Simulator() {
             </div>
           )}
           {link && <LinkPanel link={link} />}
-          {devCount > 0 && <TimeBar />}
-          <div className="absolute top-2 left-2 flex gap-1 select-none">
+          {devCount > 0 && !physical && <TimeBar />}
+          <div className={cx('absolute top-2 left-2 flex gap-1 select-none', physical && 'hidden')}>
+            <Button size="sm" onClick={() => setPhysical(true)} title="Physical view: cities, buildings, rooms and racks" aria-label="Physical view">
+              <Building2 size={13} /> <span className="max-xl:hidden">Physical</span>
+            </Button>
             <Button size="sm" variant={showIps ? 'primary' : 'default'} onClick={() => set({ showIps: !showIps })} title="Show IP addresses">
               {showIps ? <Eye size={13} /> : <EyeOff size={13} />} IPs
             </Button>
@@ -182,7 +188,7 @@ function Simulator() {
               <Keyboard size={13} />
             </Button>
           </div>
-          {st.warnings.length > 0 && (
+          {st.warnings.length > 0 && !physical && (
             <div className="absolute right-2 bottom-2 max-w-sm rounded-md border border-warn/50 bg-panel/95 p-2 text-xs text-warn shadow" title={st.warnings.join('\n')}>
               ⚠ {st.warnings[0]}
               {st.warnings.length > 1 && ` (+${st.warnings.length - 1} more)`}
@@ -415,10 +421,10 @@ function Resizer({ width, setWidth }: { width: number; setWidth: (n: number) => 
 }
 
 const GROUPS: { title: string; types: DeviceType[] }[] = [
-  { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall'] },
+  { title: 'Network', types: ['router', 'switch', 'l3switch', 'hub', 'firewall', 'bridge', 'repeater', 'sniffer'] },
   { title: 'Wireless', types: ['wrouter', 'ap', 'wlc'] },
-  { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipphone', 'smartphone', 'tablet', 'ipcam'] },
-  { title: 'WAN', types: ['cloud', 'internet', 'dslmodem', 'cablemodem', 'celltower'] },
+  { title: 'End devices', types: ['pc', 'laptop', 'server', 'printer', 'ipphone', 'smartphone', 'tablet', 'ipcam', 'tv', 'analogphone', 'homevoip'] },
+  { title: 'WAN', types: ['cloud', 'internet', 'dslmodem', 'cablemodem', 'splitter', 'celltower'] },
 ];
 
 type PalettePos = 'auto' | 'left' | 'bottom';

@@ -4,7 +4,7 @@
 // port-security and Dynamic ARP Inspection.
 import type { Device, Iface, Link, Topology } from './types';
 import type { DerivedState } from './compute';
-import { findIface, isHostType, shortIfName } from './devices';
+import { findIface, isHostType, passes, shortIfName } from './devices';
 import { wildMatch } from './ip';
 import { logMessage } from './console';
 import { ssidOf } from './wifi';
@@ -91,14 +91,14 @@ export function farEnds(topo: Topology, st: Pick<DerivedState, 'byEnd' | 'off'>,
     const e = otherEnd(l, d, p);
     const x = topo.devices[e.device];
     if (!x) return;
-    if (x.type !== 'hub' && x.type !== 'cloud' && x.type !== 'dslmodem' && x.type !== 'cablemodem') {
+    if (!passes(x.type) && x.type !== 'cloud' && x.type !== 'dslmodem' && x.type !== 'cablemodem') {
       const i = findIface(x, e.iface);
       if (i) out.push({ dev: x, iface: i, link: l, direct, wan });
       return;
     }
     if (st.off.has(x.id) || seen.has(x.id)) return;
     seen.add(x.id);
-    for (const port of x.type === 'hub' ? x.interfaces.map((i) => i.name).filter((i) => i !== e.iface) : passOn(x, e.iface)) for (const n of st.byEnd.get(key(x.id, port)) || []) go(n, x.id, port, false, wan || x.type !== 'hub');
+    for (const port of passOn(x, e.iface)) for (const n of st.byEnd.get(key(x.id, port)) || []) go(n, x.id, port, false, wan || !passes(x.type));
   };
   for (const l of st.byEnd.get(key(dev, port)) || []) if (l.cable !== 'wireless') go(l, dev, port, true, false);
   return out;
@@ -316,14 +316,19 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
         if (tag === null) emit(d.id, port === 'PC' ? 'Switch' : 'PC', null, path);
         return;
       }
+      case 'bridge':
       case 'hub':
+      case 'repeater':
+      case 'sniffer':
+      case 'splitter':
       case 'dslmodem':
       case 'cablemodem':
       case 'cloud': {
         const seen = `${d.id}|${d.type === 'cloud' ? passOn(d, port).join() : ''}|${tag}`;
         if (visitedBridge.has(seen)) return; // a loop of hubs: the first copy is enough here
         visitedBridge.add(seen);
-        for (const n of d.type === 'hub' ? d.interfaces.map((i) => i.name).filter((x) => x !== port) : passOn(d, port)) emit(d.id, n, tag, path);
+        if (d.type === 'bridge') learn(d, 1, port); // it knows on which side a device is
+        for (const n of passOn(d, port)) emit(d.id, n, tag, path);
         return;
       }
       case 'ap': {

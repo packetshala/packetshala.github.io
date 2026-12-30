@@ -20,6 +20,13 @@ const C = {
   celltower: '#c2566f',
   internet: '#3e6fb0',
   hub: '#b0752a',
+  repeater: '#b0752a',
+  bridge: '#1f9e89',
+  sniffer: '#c2566f',
+  splitter: '#6b7a8c',
+  tv: '#4a5568',
+  analogphone: '#a0522d',
+  homevoip: '#3f6f8f',
   ipphone: '#3f6f8f',
   smartphone: '#4b7f6a',
   tablet: '#4b7f6a',
@@ -206,6 +213,61 @@ export function DeviceIcon({ type, size = 44, pic }: { type: DeviceType; size?: 
             <path d="M29 23.8l5 3.2-5 3.2z" />
             <path d="M13 23.8l-5 3.2 5 3.2z" />
           </g>
+        </svg>
+      );
+    case 'repeater':
+    case 'bridge':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="6" y="16" width="36" height="18" rx="3" fill={c} />
+          {type === 'repeater' ? <path d="M11 25c2-6 4-6 6 0s4 6 6 0 4-6 6 0 4 6 6 0" stroke={W} strokeWidth="2" fill="none" strokeLinecap="round" /> : <path d="M11 30v-6a13 9 0 0 1 26 0v6M11 27h26M18 27v-7M24 27v-9M30 27v-7" stroke={W} strokeWidth="1.8" fill="none" />}
+          <path d="M1 25h5M42 25h5" stroke={c} strokeWidth="3" />
+        </svg>
+      );
+    case 'sniffer':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <path d="M2 32h44" stroke={c} strokeWidth="3" />
+          <rect x="9" y="25" width="30" height="14" rx="3" fill={c} />
+          <circle cx="22" cy="17" r="9" fill="#ffe9ee" stroke={c} strokeWidth="3" />
+          <path d="M28.500 23.500l6 6" stroke={c} strokeWidth="4" strokeLinecap="round" />
+          <path d="M17 17h3l1.500-4 2 8 1.500-4h2" stroke={c} strokeWidth="1.500" fill="none" />
+        </svg>
+      );
+    case 'splitter':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <path d="M3 24h14M30 17h15M30 31h15" stroke={c} strokeWidth="3" />
+          <path d="M15 14h18v20H15z" fill={c} />
+          <path d="M19 24h4l6-6M23 24l6 6" stroke={W} strokeWidth="2" fill="none" />
+        </svg>
+      );
+    case 'tv':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="4" y="9" width="40" height="26" rx="2.500" fill={c} />
+          <rect x="7" y="12" width="34" height="20" fill="#cfe6ff" />
+          <path d="M7 32l10-10 7 6 6-5 11 9z" fill="#3a9e4f" />
+          <circle cx="34" cy="17" r="2.500" fill="#e9b949" />
+          <path d="M17 39h14M24 35v4" stroke={c} strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'analogphone':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <path d="M10 40l4-17h20l4 17z" fill={c} />
+          <circle cx="24" cy="31" r="6" fill="#ffe9d6" />
+          <circle cx="24" cy="31" r="2" fill={c} />
+          <path d="M5 19c0-10 38-10 38 0v3H33v-4H15v4H5z" fill={c} stroke={W} strokeWidth="1" />
+        </svg>
+      );
+    case 'homevoip':
+      return (
+        <svg viewBox="0 0 48 48" style={s}>
+          <rect x="6" y="22" width="36" height="15" rx="3" fill={c} />
+          <circle cx="13" cy="29.500" r="1.600" fill="#7dffa0" />
+          <path d="M20 29.500h15" stroke={W} strokeWidth="2" strokeDasharray="3 2" />
+          <path d="M17 7c-2 2-1 5 2 8s6 4 8 2l-3-4-2 1c-1-.5-2-1.500-2.500-2.500l1-2z" fill={c} />
         </svg>
       );
     case 'ipphone':

@@ -2,7 +2,7 @@
 // signal levels and Power over Ethernet. Pure functions, no dependency on the derived
 // state, so compute.ts can use them while it works out which links are up.
 import type { Device, Iface, Link, Topology } from './types';
-import { findIface, isSwitchType, shortIfName } from './devices';
+import { findIface, isShared, isSwitchType, shortIfName } from './devices';
 import { connectorOf, cableProblem, isCopperCable, isFiberCable } from './cables';
 import { hwModel, hwOf } from './hardware';
 
@@ -84,7 +84,7 @@ export function linkPhy(topo: Topology, l: Link): LinkPhy | null {
 
   const [sa, sb] = [speedOf(ia), speedOf(ib)];
   // a hub is a shared cable: half duplex only
-  const [da0, db0] = [da.type === 'hub' ? 'half' : duplexOf(ia), db.type === 'hub' ? 'half' : duplexOf(ib)] as ('full' | 'half' | undefined)[];
+  const [da0, db0] = [isShared(da.type) ? 'half' : duplexOf(ia), isShared(db.type) ? 'half' : duplexOf(ib)] as ('full' | 'half' | undefined)[];
   const [ma, mb] = [portMax(ia), portMax(ib)];
   if (sa && sb && sa !== sb) return { down: `speed mismatch: ${na} is set to ${sa} Mb/s, ${nb} to ${sb} Mb/s` };
   const want = sa || sb;

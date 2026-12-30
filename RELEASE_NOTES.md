@@ -1,4 +1,11 @@
-**What is new in 2.18.0: Hinglish everywhere**
+**What is new in 2.19.0: physical view and more devices**
+
+- **Physical view** (button above the canvas): a world map with cities, buildings, rooms and racks. Drag things around, double-click to go inside, use your own map or floor plan as background. Switches, routers and servers stand in a rack with 42 units and show their real front with lights.
+- **Distances count:** the cables get the length of their real way. A PC in the next building (over 100 m of copper) has no link any more, and Wi-Fi reaches as far as in the building.
+- **New devices:** repeater (makes 180 m of copper work), bridge (learns MAC addresses), sniffer box (goes into a cable and shows every frame), coaxial splitter, TV (picture from the provider), analog phone, and Home VoIP adapter (an old phone calls IP phones).
+- **Honest limits:** the bridge has no spanning tree of its own, and there is no sound in calls and TV.
+
+**Also in 2.18.0: Hinglish everywhere**
 
 - **All 77 labs and 28 tickets in Hinglish:** objective, every step, common errors, hints, and what was wrong. The commands are exactly the same as in English.
 - **All 448 questions** have help in Hinglish: the question below the English one, and the explanation. The answers stay English, because the exam is in English. Mock exams are English only; the review explains in Hinglish again.

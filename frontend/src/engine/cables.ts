@@ -4,7 +4,7 @@
 //  - serial DCE / DTE ends and the clock rate on the DCE end (default 2000000 like Packet Tracer)
 //  - console / USB-console cables from a PC to a router or switch management port
 import type { CableType, Device, Iface, Link, Topology } from './types';
-import { findIface, isHostType, isIosDevice, isSwitchType } from './devices';
+import { findIface, isHostType, isIosDevice, isShared, isSwitchType, passes } from './devices';
 import { hwOf, hwModel, portSpec } from './hardware';
 
 export interface CableInfo {
@@ -25,8 +25,8 @@ export const CABLE_CHOICES: CableInfo[] = [
   { id: 'fiber-mm', label: 'Fibre multi-mode', short: 'Fibre MM', help: 'Short distances inside a building (up to ~550 m at 1 Gbps). Needs SFP ports on both ends.' },
   { id: 'serial-dce', label: 'Serial DCE', short: 'Serial DCE', help: 'Serial WAN cable. The FIRST device you click gets the DCE end, which provides the clock (default 2000000 bps; set your own with "clock rate 64000").' },
   { id: 'serial-dte', label: 'Serial DTE', short: 'Serial DTE', help: 'Serial WAN cable. The first device you click gets the DTE end; the SECOND device is DCE and provides the clock (default 2000000 bps, or "clock rate").' },
-  { id: 'phone', label: 'Phone line', short: 'Phone', help: 'Modem or DSL modem -> modem port of a WAN cloud. Dial-up needs a modem card (WIC-1AM in a router, modem card in a PC).' },
-  { id: 'coax', label: 'Coaxial', short: 'Coax', help: 'TV cable: cable modem -> coaxial port of a WAN cloud.' },
+  { id: 'phone', label: 'Phone line', short: 'Phone', help: 'Modem, DSL modem or analog phone -> modem port of a WAN cloud. Dial-up needs a modem card (WIC-1AM in a router, modem card in a PC).' },
+  { id: 'coax', label: 'Coaxial', short: 'Coax', help: 'TV cable: cable modem, TV or splitter -> coaxial port of a WAN cloud.' },
   { id: 'octal', label: 'Octal (terminal server)', short: 'Octal', help: 'Async port of a router with an HWIC-8A -> console port of another device. Then "telnet ROUTER 2003" opens this console from far away.' },
 ];
 
@@ -56,13 +56,13 @@ function mdiSide(d: Device, i: Iface): 'mdi' | 'mdix' | null {
   if (d.type === 'cloud' || d.type === 'internet') return null;
   if (isSwitchType(d.type)) return 'mdix';
   if (d.type === 'wrouter') return i.name === 'Internet' ? 'mdi' : 'mdix';
-  if (d.type === 'hub' || (d.type === 'ipphone' && i.name === 'PC')) return 'mdix';
+  if (isShared(d.type) || d.type === 'bridge' || (d.type === 'ipphone' && i.name === 'PC')) return 'mdix';
   return 'mdi';
 }
 
 /** Can this port fix a wrong straight/crossover cable by itself (Auto-MDIX)? */
 export function autoMdix(d: Device): boolean {
-  if (isHostType(d.type) || d.type === 'hub') return false;
+  if (isHostType(d.type) || passes(d.type)) return d.type === 'sniffer';
   const hw = hwOf(d);
   if (hw && d.type === 'router') return !LEGACY_FE_ROUTERS.has(hw.model);
   if (hw && d.type === 'switch') return hw.model !== '2950T-24';
@@ -162,7 +162,7 @@ export function validateConnection(topo: Topology, a: string, ai: string, b: str
   const [na, nb] = [need(ia.kind), need(ib.kind)];
   if (na || nb || cable === 'phone' || cable === 'coax') {
     if (na && na === nb && na === cable) return null;
-    return na && na === nb ? `These ports need a ${na === 'phone' ? 'phone line' : 'coaxial cable'}.` : cable === 'phone' ? 'A phone line connects two modem ports (modem card, DSL modem, or Modem0/Modem1 of a WAN cloud).' : cable === 'coax' ? 'A coaxial cable connects a cable modem and a coaxial port of a WAN cloud.' : 'One of these ports is a phone or coaxial port, it does not fit the other one.';
+    return na && na === nb ? `These ports need a ${na === 'phone' ? 'phone line' : 'coaxial cable'}.` : cable === 'phone' ? 'A phone line connects two phone ports (modem card, DSL modem, analog phone, Home VoIP, or Modem0/Modem1 of a WAN cloud).' : cable === 'coax' ? 'A coaxial cable connects a cable modem, TV or splitter and a coaxial port of a WAN cloud.' : 'One of these ports is a phone or coaxial port, it does not fit the other one.';
   }
   if (ia.kind !== 'eth' || ib.kind !== 'eth') return 'These ports cannot take a cable.';
   if (isFiberCable(cable)) {

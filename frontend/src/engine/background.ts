@@ -6,7 +6,7 @@ import { isMst } from './stp';
 import type { Device, Iface, SimStep, SimWire, Topology } from './types';
 import { getState, type DerivedState, type StpVlan } from './compute';
 import { getState6 } from './compute6';
-import { findIface, hostOf, isHostType, isIosDevice, isSwitchType, shortIfName } from './devices';
+import { findIface, hostOf, isHostType, isIosDevice, isSwitchType, passes, shortIfName } from './devices';
 import { ipToInt, maskToPrefix } from './ip';
 import { fmt6 } from './ip6';
 import { carry, farEnds, key, l2Flood, linksAt, otherEnd } from './l2';
@@ -156,7 +156,7 @@ export function senders(topo: Topology, st: DerivedState = getState(topo)): Send
               ports.map((p) => ({ port: phys(p.port), tag: mst ? undefined : (carry(st, id, p.port, v) ?? undefined) })),
               { text: `${d.name} sends its ${mst ? 'MST BPDU with all instances' : `BPDU of VLAN ${v}`} out of its designated ports: ${isRoot ? 'it is the root bridge' : `the root is ${rd.name}, cost ${b.rootCost}`}${mixed && isMst(d) ? ' (the MST region speaks PVST here)' : ''}`, srcMac: b.mac, dstMac: mst || v === 1 ? GROUP_MAC.stp : GROUP_MAC.pvst, l2proto: 'STP', vlan: mst ? undefined : v },
               (x, i) => {
-                if (!isSwitchType(x.type)) return x.type === 'hub' ? undefined : 'it is no switch, so a BPDU means nothing to it';
+                if (!isSwitchType(x.type)) return passes(x.type) ? undefined : 'it is no switch, so a BPDU means nothing to it';
                 const xp = m.bridges.get(x.id)?.ports.find((p) => phys(p.port) === i.name || p.port === i.name);
                 // MST: the BPDU stays in its region; the next region has its own regional root
                 if (xp && !done.has(x.id) && (mst ? m.bridges.get(x.id)!.region === first : !isMst(x))) {
@@ -220,7 +220,7 @@ export function senders(topo: Topology, st: DerivedState = getState(topo)): Send
             const i = dtp[0];
             const o = st.oper.get(key(d.id, i.name));
             ctx.msg = newMsg({ proto: 'DTP', title: 'DTP: trunk or access?', from: d.name, to: 'the ports at the other end', body: [['Domain', d.ios!.vtpDomain ?? ''], ['Status', `${o?.mode ?? 'access'}, set to ${i.swMode ?? 'dynamic auto'}`], ['Type', i.swMode === 'trunk' ? '802.1Q' : 'negotiated, 802.1Q'], ['Neighbour ID', i.mac]] });
-            toNext(ctx, d, dtp.map((p) => ({ port: p.name })), { text: `${d.name} says with DTP how its ports are set (${i.swMode ?? 'dynamic auto'}): both ends decide if the link becomes a trunk`, dstMac: GROUP_MAC.cisco, l2proto: 'DTP' }, (x, xi) => (isSwitchType(x.type) && xi.switchport ? (xi.nonegotiate || xi.swMode === 'access' ? 'its port does not negotiate' : undefined) : x.type === 'hub' ? undefined : 'it is no switch'));
+            toNext(ctx, d, dtp.map((p) => ({ port: p.name })), { text: `${d.name} says with DTP how its ports are set (${i.swMode ?? 'dynamic auto'}): both ends decide if the link becomes a trunk`, dstMac: GROUP_MAC.cisco, l2proto: 'DTP' }, (x, xi) => (isSwitchType(x.type) && xi.switchport ? (xi.nonegotiate || xi.swMode === 'access' ? 'its port does not negotiate' : undefined) : passes(x.type) ? undefined : 'it is no switch'));
           },
         });
       const trunks = phys.filter((i) => i.switchport && !(st.bundle.has(key(d.id, i.name)) && st.channels.get(key(d.id, st.bundle.get(key(d.id, i.name))!))?.bundled[0] !== i.name) && st.oper.get(key(d.id, i.name))?.mode === 'trunk');

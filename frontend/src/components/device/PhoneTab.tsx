@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Delete, Phone, PhoneCall, PhoneOff, RotateCw } from 'lucide-react';
 import { useSim } from '../../lib/store';
 import { getState } from '../../engine/compute';
-import { answerCall, bootPhones, endCall, phoneRegs, placeCall, voiceIf } from '../../engine/telephony';
+import { answerCall, bootPhones, dialAnalog, endCall, lineOf, phoneRegs, placeCall, voiceIf } from '../../engine/telephony';
 import type { Device } from '../../engine/types';
 import { loadsOf } from '../../engine/load';
 import { voiceQuality } from './TrafficTab';
@@ -75,7 +75,7 @@ export function PhoneTab({ dev }: { dev: Device }) {
     mutate((t) => {
       endCall(t, dev.id);
       const d = t.devices[dev.id];
-      if (d.type !== 'ipphone') {
+      if (d.type !== 'ipphone' && d.type !== 'homevoip') {
         t.rev++;
         return void bootPhones(t);
       }
@@ -148,7 +148,7 @@ export function PhoneTab({ dev }: { dev: Device }) {
                 ['Status', reg?.registered ? <Badge tone="ok">registered</Badge> : <Badge tone="warn">not registered</Badge>],
                 ['Number', reg?.number ?? '—'],
                 ['IP address', v.ip ? `${v.ip} ${v.mask}` : 'none (DHCP)'],
-                ['VLAN', dev.type !== 'ipphone' ? 'the data VLAN of the PC' : vlan ? `voice VLAN ${vlan} (tagged, learned from the switch with CDP)` : 'untagged (access VLAN of the port)'],
+                ['VLAN', dev.type === 'homevoip' ? 'the VLAN of the port' : dev.type !== 'ipphone' ? 'the data VLAN of the PC' : vlan ? `voice VLAN ${vlan} (tagged, learned from the switch with CDP)` : 'untagged (access VLAN of the port)'],
                 ['Call manager', dev.host?.soft?.tftp ? dev.host.soft.tftp : dev.host?.tftp ? `${dev.host.tftp} (DHCP option 150)` : 'unknown'],
                 ['MAC address', v.mac],
                 ...(load && sound ? [['Voice', <span key="q" data-testid="voice-quality"><Badge tone={sound.tone}>{sound.text}</Badge> loss {(load.loss * 100).toFixed(load.loss < 0.0005 ? 0 : 1)} %, delay {load.delay < 1 ? 'under 1' : Math.round(load.delay)} ms, jitter {load.jitter < 1 ? 'under 1' : Math.round(load.jitter)} ms</span>] as const] : []),
@@ -174,6 +174,66 @@ export function PhoneTab({ dev }: { dev: Device }) {
         </Button>
         <p className="text-xs text-muted">Click the keys and Call, then open the other phone and click Answer. PacketShala simulates registration, numbers and the way of the voice packets, not the sound.</p>
       </div>
+    </div>
+  );
+}
+
+/** The old phone: on a Home VoIP adapter it is the handset of the adapter, on the phone network it has the number of its line. */
+export function AnalogPhone({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const mutate = useSim((s) => s.mutate);
+  useSim((s) => s.version);
+  const [num, setNum] = useState('');
+  const [err, setErr] = useState('');
+  const line = lineOf(topo, dev);
+  if (line?.dev.type === 'homevoip')
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-muted">This phone hangs on {line.dev.name}, which speaks IP for it.</p>
+        <PhoneTab key={line.dev.id} dev={line.dev} />
+      </div>
+    );
+  const call = dev.runtime.call;
+  return (
+    <div className="mx-auto w-[240px] space-y-3 text-sm">
+      <div className="rounded-2xl border border-line bg-[#5a3420] p-3 text-white shadow-md">
+        <div className="mb-3 min-h-10 rounded bg-black/30 p-2 text-center font-mono text-xs" data-testid="analog-line">
+          {!line ? 'no dial tone' : call ? (call.state === 'ringing' ? `it rings: ${call.num}` : call.state === 'calling' ? `calling ${call.num} …` : `talking to ${call.num}`) : num || 'dial tone'}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {KEYS.map((k) => (
+            <button key={k} disabled={!line || !!call} onClick={() => setNum(num + k)} className="cursor-pointer rounded-full bg-[#ffe9d6] py-1.5 font-semibold text-[#5a3420] disabled:opacity-50" aria-label={`Key ${k}`}>
+              {k}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex justify-between gap-2">
+          {call?.state === 'ringing' ? (
+            <Button size="sm" variant="ok" onClick={() => mutate((t) => answerCall(t, dev.id))}>
+              <PhoneCall size={14} /> Answer
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ok"
+              disabled={!num || !!call}
+              onClick={() => {
+                let r: ReturnType<typeof dialAnalog> | undefined;
+                mutate((t) => (r = dialAnalog(t, dev.id, num)));
+                setErr(r?.reason ?? '');
+              }}
+            >
+              <Phone size={14} /> Call
+            </Button>
+          )}
+          <Button size="sm" variant="danger" disabled={!call && !num} onClick={() => (setNum(''), setErr(''), mutate((t) => endCall(t, dev.id)))}>
+            <PhoneOff size={14} /> End
+          </Button>
+        </div>
+      </div>
+      {line && <p className="text-xs text-muted">Number of this line: <b className="font-mono">{line.number ?? 'none'}</b> ({line.dev.name} {line.port})</p>}
+      {!line && <Callout>Connect the phone line: to a Home VoIP adapter, or to Modem0 or Modem1 of a WAN cloud.</Callout>}
+      {err && <Callout tone="bad">{err}</Callout>}
     </div>
   );
 }

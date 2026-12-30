@@ -24,6 +24,13 @@ export type DeviceType =
   | 'cloud'
   | 'internet'
   | 'hub'
+  | 'repeater'
+  | 'bridge'
+  | 'sniffer'
+  | 'splitter'
+  | 'tv'
+  | 'analogphone'
+  | 'homevoip'
   | 'ipphone'
   | 'smartphone'
   | 'tablet';
@@ -1410,6 +1417,7 @@ export interface Device {
   publicHosts?: PublicHost[];
   runtime: Runtime;
   notes?: string;
+  pos?: { x: number; y: number }; // metres, from the physical view (only when distances count)
   hw?: import('./hardware').HwState; // routers/switches: model, installed modules, power
   poePowered?: boolean; // access point / camera / phone: no power adapter, the switch must supply PoE
   flash?: FileEntry[]; // files on flash: (a PC: its own files)
@@ -1447,6 +1455,19 @@ export interface CanvasNote {
   text: string;
 }
 
+/** the physical view: a city, building, room or rack; sizes and positions in metres inside the parent */
+export type PlaceKind = 'city' | 'building' | 'room' | 'rack';
+export interface Place {
+  id: string;
+  kind: PlaceKind;
+  name: string;
+  parent?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pic?: string; // map or floor plan: key in Topology.pics
+}
 /** several devices that are drawn as one cloud */
 export interface Cluster {
   id: string;
@@ -1483,6 +1504,7 @@ export interface Topology {
   shapes?: Shape[];
   pics?: Record<string, string>; // pictures as data URLs
   clusters?: Cluster[];
+  phys?: { places: Place[]; at: Record<string, { place: string; x: number; y: number }>; count?: boolean }; // count: cables are as long as the distance
   rev: number; // bumped on every configuration change (cache key)
   counter: number; // id / mac counter
   time?: number; // simulated time in ms

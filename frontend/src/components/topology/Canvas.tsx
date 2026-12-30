@@ -968,7 +968,7 @@ export function TopologyCanvas({ readOnly = false, onRequestConnect }: { readOnl
         select(null);
         fresh.current = useSim.getState().addShape(pl.type, p.x, p.y);
       } else {
-        addDevice(pl.type as DeviceType, Math.round(p.x - 30), Math.round(p.y - ICON_BOX / 2), pl.tpl);
+        addDevice(pl.type as DeviceType, Math.round(p.x - 30), Math.round(p.y - ICON_BOX / 2), pl.tpl, pl.model);
         // sticky mode (Ctrl+click in the palette): keep placing, don't open each new device
         if (pl.sticky) set({ selected: null });
       }

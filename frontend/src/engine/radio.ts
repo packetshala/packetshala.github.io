@@ -3,7 +3,7 @@ import type { Device, Topology } from './types';
 
 /** pixels of the canvas for one metre */
 export const PX = 5;
-export const metres = (a: Device, b: Device): number => Math.hypot(a.x - b.x, a.y - b.y) / PX;
+export const metres = (a: Device, b: Device): number => (a.pos && b.pos ? Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y) : Math.hypot(a.x - b.x, a.y - b.y) / PX);
 export const channelOf = (ap: Device): number => ap.radio?.channel ?? 6;
 /** 0 ... 100 percent; 0 = out of range. Without a limit a radio reaches everything, but weaker */
 export function signal(ap: Device, c: Device): number {

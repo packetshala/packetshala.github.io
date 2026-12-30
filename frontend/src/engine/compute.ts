@@ -15,7 +15,7 @@ import { syncVtp } from './vtp';
 import type { BgpDev } from './bgp';
 import type { IkeResult } from './ipsec';
 import type { TunnelInfo } from './tunnel';
-import { addrsOf, findIface, isHostType, isL3Iface, isSwitchType, switches } from './devices';
+import { addrsOf, findIface, isHostType, isL3Iface, isSwitchType, passes, switches } from './devices';
 import { inPrefix, ipToInt, maskToPrefix, networkOf, parseVlanList } from './ip';
 import { carry, farEnds, key, l2Flood, otherEnd } from './l2';
 import type { EigrpDev } from './eigrp';
@@ -598,7 +598,7 @@ export function computeState(topo: Topology): DerivedState {
   const root = new Map<string, string>();
   const top = (x: string): string => (root.has(x) ? top(root.get(x)!) : x);
   for (const l of st.links) {
-    if (topo.devices[l.a.device].type !== 'hub' || topo.devices[l.b.device].type !== 'hub') continue;
+    if (!passes(topo.devices[l.a.device].type) || !passes(topo.devices[l.b.device].type)) continue;
     const [a, b] = [top(l.a.device), top(l.b.device)];
     if (a === b) st.warnings.push(`Loop between hubs (${topo.devices[l.a.device].name} - ${topo.devices[l.b.device].name}): broadcast frames would circle for ever. Hubs have no spanning tree; remove a cable.`);
     else root.set(a, b);

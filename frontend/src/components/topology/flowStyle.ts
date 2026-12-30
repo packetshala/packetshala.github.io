@@ -1,7 +1,7 @@
 // Colours and short names of the packet flow, shared by the panel and the canvas.
 import type { DeviceType, Link, SimStep } from '../../engine/types';
 import { protoOf, wiresOf } from '../../engine/flow';
-import { isHostType, isSwitchType } from '../../engine/devices';
+import { isHostType, isSwitchType, passes, template } from '../../engine/devices';
 
 /** white text on each of these is easy to read (contrast 4.5 : 1 or more) */
 const COLOR: Record<string, string> = {
@@ -73,7 +73,7 @@ export function kindLabel(s: SimStep, type?: DeviceType): string {
     case 'l2':
       if (!type) return 'Frame';
       if (isSwitchType(type)) return 'Switch';
-      return type === 'hub' ? 'Hub' : type === 'ap' ? 'Access point' : type === 'cloud' ? 'WAN' : type === 'ipphone' && s.inIface ? 'Phone switch' : 'Frame sent';
+      return type === 'hub' ? 'Hub' : type && passes(type) ? template(type).label : type === 'ap' ? 'Access point' : type === 'cloud' ? 'WAN' : type === 'ipphone' && s.inIface ? 'Phone switch' : 'Frame sent';
     case 'l3':
       return type && isHostType(type) ? 'Same network?' : 'Route lookup';
     case 'arp':

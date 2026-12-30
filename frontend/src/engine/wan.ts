@@ -3,7 +3,7 @@
 // and which ports of a WAN cloud belong together.
 import type { CloudCfg, Device, Iface, Topology } from './types';
 import type { DerivedState } from './compute';
-import { findIface, hostOf, isHostType, mkIface } from './devices';
+import { findIface, hostOf, isHostType, mkIface, passes } from './devices';
 import { inPrefix, intToIp, ipToInt, isIp, networkOf } from './ip';
 import { backPath, key, l2Flood, linksAt, otherEnd, type L2Hop } from './l2';
 import { pppSecret } from './ppp';
@@ -56,7 +56,8 @@ export function cloudPorts(topo: Topology, d: Device): void {
 }
 /** ports that get a frame which has come in on a port of a cloud or modem */
 export function passOn(d: Device, port: string): string[] {
-  if (d.type === 'dslmodem' || d.type === 'cablemodem') return d.interfaces.filter((i) => i.name !== port).map((i) => i.name);
+  if (d.type === 'splitter' && port !== 'Coaxial0') return ['Coaxial0'];
+  if (d.type === 'dslmodem' || d.type === 'cablemodem' || passes(d.type)) return d.interfaces.filter((i) => i.name !== port).map((i) => i.name);
   const lines = d.cloud?.lines ?? [];
   if (/^(Modem|Coaxial)/.test(port)) return lines.filter((l) => l.port === port).map((l) => l.eth);
   if (port.startsWith('Serial')) return [];
@@ -360,3 +361,21 @@ function addressFor(topo: Topology, s: Server, used: Map<string, Set<string>>): 
 
 /** networks that both ends of a mapping use, for texts */
 export const sameNet = (a: Iface, ip: string) => !!a.ip && !!a.mask && inPrefix(ip, networkOf(a.ip, a.mask), a.mask);
+
+/** a TV has a picture when its coaxial cable leads to a WAN cloud (also through a splitter) */
+export function tvSignal(topo: Topology, st: DerivedState, d: Device): { ok: boolean; why?: string } {
+  let at = d;
+  let port = 'Coaxial0';
+  for (let n = 0; n < 8; n++) {
+    if (!st.up.get(key(at.id, port))?.line) return { ok: false, why: `${at.name} ${port}: no coaxial cable, or the other end is off.` };
+    const l = linksAt(st, at.id, port)[0];
+    const e = l && otherEnd(l, at.id, port);
+    if (!e) break;
+    at = topo.devices[e.device];
+    if (at.type === 'cloud') return { ok: true };
+    if (at.type !== 'splitter') return { ok: false, why: `The cable ends at ${at.name}, which has no TV signal. It must reach a coaxial port of the WAN cloud.` };
+    if (e.iface === 'Coaxial0') return { ok: false, why: `${at.name}: the cable of the provider goes into Coaxial0 (In), TV and modem into Coaxial1 and Coaxial2.` };
+    port = 'Coaxial0';
+  }
+  return { ok: false, why: 'The cable goes in a circle.' };
+}

@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, Download, Eye, KeyRound, Trash2, Upload, XCircle } from 'lucide-react';
 import { useApp, useSim } from '../lib/store';
+import { passes } from '../engine/devices';
 import { download } from '../lib/api';
 import { startOwnLab } from '../lib/missions';
 import type { OwnLab } from '../engine/ownlab';
@@ -89,7 +90,7 @@ export function RulesCard({ lab, change }: { lab: OwnLab; change: (p: Partial<Ow
   const toast = useApp((s) => s.toast);
   const nets = useMemo(() => varyNets(lab), [lab]);
   const [pw, setPw] = useState('');
-  const devs = Object.values(lab.start.devices).filter((d) => d.type !== 'hub');
+  const devs = Object.values(lab.start.devices).filter((d) => !passes(d.type));
   const flip = <T,>(l: T[] | undefined, x: T): T[] | undefined => {
     const n = l?.includes(x) ? l.filter((y) => y !== x) : [...(l ?? []), x];
     return n.length ? n : undefined;

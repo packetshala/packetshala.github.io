@@ -1,4 +1,15 @@
 Dashboard=Home page
+Physical=Physical (naksha)
+Logical=Logical
+World=Duniya
+Go inside=Andar jao
+Stands in=Kahan rakha hai
+Move to=Yahan le jao
+Map picture=Naksha lagao
+Other picture=Doosri photo
+Distances count=Asli doori gino
+Width (m)=Chaurai (m)
+Depth (m)=Gehrai (m)
 Network Simulator=Network Simulator
 Device Configuration=Device Configuration
 Practical Labs=Practical Labs

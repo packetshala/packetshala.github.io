@@ -9,7 +9,7 @@ import { key } from '../../engine/l2';
 import { DEFAULT_CLOCK_RATE } from '../../engine/cables';
 import { createDevice, emptyTopology, shortIfName } from '../../engine/devices';
 import { DEFAULT_MODEL, HW_MODULES, hardwarePorts, hwModel, hwModule, hwOf, modelsFor, moduleFits, type HwModel, type HwType, type ModuleSpec, type PortSpec, TYPE_LABEL } from '../../engine/hardware';
-import { C, LED, Label, ZoomView, portSize, staticPortInfo, type Led, type PanelCtx, type PortInfo } from './panel/kit';
+import { C, LED, Label, ZoomView, portSize, staticPortInfo, type Drawing, type Led, type PanelCtx, type PortInfo } from './panel/kit';
 import { drawPanel } from './panel/generic';
 import { changeModel, insertModule, powerOff, powerOn, removeModule } from '../../engine/hwops';
 import { isModified } from '../../engine/cli/ios';
@@ -133,6 +133,17 @@ function consolePlugs(topo: Topology, d: Device): Record<string, string> {
   const out: Record<string, string> = {};
   for (const l of topo.links) if ((l.cable === 'console' || l.cable === 'usb-console') && l.b.device === d.id) out[l.b.iface] = topo.devices[l.a.device]?.name ?? '?';
   return out;
+}
+
+/** the front of a device as a picture, for the rack of the physical view */
+export function panelOf(topo: Topology, dev: Device): Drawing | undefined {
+  const hw = hwOf(dev);
+  const model = hw ? hwModel(hw.model) : undefined;
+  if (!hw || !model) return undefined;
+  const ports = hardwarePorts(hw);
+  const st = getState(topo);
+  const no = () => {};
+  return drawPanel({ dev, model, hw, ports, infos: new Map(ports.map((p) => [p.name, portInfo(topo, st, dev, p)])), live: false, selPort: null, selSlot: null, consoles: {}, onPort: no, onSlot: no, onPower: no, hover: no });
 }
 
 export function PhysicalTab({ dev }: { dev: Device }) {

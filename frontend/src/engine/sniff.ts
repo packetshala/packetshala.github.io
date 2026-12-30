@@ -16,7 +16,7 @@ export interface Captured {
   step: SimStep; // the frame, as the packet flow shows it
 }
 const KEEP = 500;
-export const canSniff = (d: Device): boolean => isHostType(d.type) && !['printer', 'ipphone', 'camera'].includes(d.type);
+export const canSniff = (d: Device): boolean => d.type === 'sniffer' || isHostType(d.type) && !['printer', 'ipphone', 'camera'].includes(d.type);
 
 /** the devices that listen now */
 const box = new WeakMap<Topology, { rev: number; ids: Set<string> }>();
@@ -137,7 +137,7 @@ export function sniff(topo: Topology, st: DerivedState, s: SimStep, t = netTime(
     const outPort = l.a.device === w.from ? l.a.iface : l.b.iface;
     const inPort = l.a.device === w.from ? l.b.iface : l.a.iface;
     const frame: SimStep = { ...s, device: w.from, deviceName: from?.name ?? '', linkId: w.linkId, to: w.to, tag: w.tag, wires: undefined, others: undefined };
-    if (ears.has(w.from)) keep(from, { t, dir: 'out', step: frame });
+    if (ears.has(w.from) && from.type !== 'sniffer') keep(from, { t, dir: 'out', step: frame });
     if (ears.has(w.to)) keep(to, { t, dir: 'in', step: frame });
     for (const [sw, port, dir] of [[from, outPort, 'tx'], [to, inPort, 'rx']] as const) {
       if (!sw?.ios || !isSwitchType(sw.type)) continue;
@@ -166,6 +166,10 @@ function spanning(topo: Topology): boolean {
 
 /** why does a sniffer see nothing? */
 export function sniffHint(topo: Topology, st: DerivedState, d: Device): string | undefined {
+  if (d.type === 'sniffer') {
+    const down = d.interfaces.filter((x) => !st.up.get(key(d.id, x.name))?.line);
+    return down.length ? `Put the sniffer into a cable: one port to each side. ${down.map((x) => shortIfName(x.name)).join(' and ')} ${down.length > 1 ? 'have' : 'has'} no link yet.` : undefined;
+  }
   const i = d.interfaces.find((x) => st.up.get(key(d.id, x.name))?.line);
   if (!i) return `${d.name} has no cable, or the port is down.`;
   const l = linksAt(st, d.id, i.name)[0];

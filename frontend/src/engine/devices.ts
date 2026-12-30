@@ -24,9 +24,15 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'printer', label: 'Printer', model: 'Network Printer', prefix: 'Printer', ios: false, description: 'Network printer (end host).' },
   { type: 'ipcam', label: 'IP Camera', model: 'CCTV IP Camera', prefix: 'Camera', ios: false, description: 'CCTV camera (end host).' },
   { type: 'ipphone', label: 'IP Phone', model: 'IP Phone', prefix: 'Phone', ios: false, description: 'Desk phone with a port to the switch and a port for a PC. Learns its voice VLAN from the switch and its number from a router with telephony-service.' },
+  { type: 'analogphone', label: 'Analog Phone', model: 'Analog phone', prefix: 'OldPhone', ios: false, description: 'The old phone with a phone line: to a Home VoIP adapter, or to a modem port of the WAN cloud.' },
+  { type: 'homevoip', label: 'Home VoIP', model: 'Home VoIP adapter', prefix: 'HomeVoIP', ios: false, description: 'Lets an analog phone make calls over the network: it registers at a router with telephony-service.' },
+  { type: 'tv', label: 'TV', model: 'TV', prefix: 'TV', ios: false, description: 'Shows a picture when its coaxial cable reaches the provider (WAN cloud).' },
   { type: 'smartphone', label: 'Smartphone', model: 'Smartphone', prefix: 'Mobile', ios: false, description: 'Wi-Fi only. Web browser, e-mail and ping.' },
   { type: 'tablet', label: 'Tablet', model: 'Tablet', prefix: 'Tablet', ios: false, description: 'Wi-Fi only. Web browser, e-mail and ping.' },
   { type: 'hub', label: 'Hub', model: 'Hub', prefix: 'Hub', ios: false, description: 'Old 8-port repeater: sends every frame out of all other ports. One collision domain, half duplex, no MAC table.' },
+  { type: 'repeater', label: 'Repeater', model: 'Repeater', prefix: 'Repeater', ios: false, description: 'Two ports: makes the signal fresh again, so a copper line can be longer than 100 m. Layer 1, half duplex.' },
+  { type: 'bridge', label: 'Bridge', model: 'Bridge', prefix: 'Bridge', ios: false, description: 'Two ports with a MAC table: the grandfather of the switch. Frames for the same side do not cross it.' },
+  { type: 'sniffer', label: 'Sniffer', model: 'Network sniffer', prefix: 'Sniffer', ios: false, description: 'Put it into a cable: it passes everything on and shows every frame. No SPAN needed.' },
   { type: 'firewall', label: 'Firewall', model: 'Firewall', prefix: 'Firewall', ios: true, description: 'Cisco ASA with its own commands (nameif, object, NAT, access-group, VPN), or a simple firewall with a rule table.' },
   { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
   { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
@@ -34,6 +40,7 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'cloud', label: 'Cloud (WAN)', model: 'Carrier Ethernet Cloud', prefix: 'Cloud', ios: false, description: 'Network of a provider: Ethernet lines, Frame Relay, DSL, cable TV and phone lines.' },
   { type: 'dslmodem', label: 'DSL Modem', model: 'DSL modem', prefix: 'DSL', ios: false, description: 'Phone line to the provider (WAN cloud) on one side, Ethernet on the other side.' },
   { type: 'cablemodem', label: 'Cable Modem', model: 'Cable modem', prefix: 'CableModem', ios: false, description: 'TV cable (coaxial) to the provider (WAN cloud) on one side, Ethernet on the other side.' },
+  { type: 'splitter', label: 'Coax Splitter', model: 'Coaxial splitter', prefix: 'Splitter', ios: false, description: 'One TV cable in, two out: a cable modem and a TV on the same line.' },
   { type: 'celltower', label: 'Cell Tower', model: '4G cell tower', prefix: 'Tower', ios: false, description: 'Mobile network (4G): phones, tablets and routers with a 4G card reach the Internet through it.' },
   { type: 'internet', label: 'Internet', model: 'Internet (ISP edge)', prefix: 'Internet', ios: false, description: 'Simulated Internet with public hosts (8.8.8.8, www.example.com).' },
 ];
@@ -64,8 +71,12 @@ export function hasMail(t: DeviceType) {
   return t === 'pc' || t === 'laptop' || isMobile(t);
 }
 export function isHostType(t: DeviceType) {
-  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || isMobile(t);
+  return t === 'pc' || t === 'laptop' || t === 'server' || t === 'printer' || t === 'ipcam' || t === 'ipphone' || t === 'homevoip' || isMobile(t);
 }
+/** boxes that pass every frame on without an address of their own: they only make the cable longer */
+export const passes = (t: DeviceType): boolean => t === 'hub' || t === 'repeater' || t === 'bridge' || t === 'sniffer' || t === 'splitter';
+/** the ports share one cable: half duplex, one collision domain */
+export const isShared = (t: DeviceType): boolean => t === 'hub' || t === 'repeater';
 export function isRouterLike(t: DeviceType) {
   return t === 'router' || t === 'firewall' || t === 'wrouter';
 }
@@ -187,6 +198,23 @@ export function buildInterfaces(topo: Topology, type: DeviceType, hw?: HwState |
       list.push(mkIface(topo, 'Voice', 'vlan', 100000)); // the phone itself; the two ports are a small switch
       list.push(mkIface(topo, 'Switch', 'eth', 100000), mkIface(topo, 'PC', 'eth', 100000));
       break;
+    case 'repeater':
+    case 'bridge':
+    case 'sniffer':
+      for (let i = 0; i < 2; i++) list.push(mkIface(topo, `Ethernet${i}`, 'eth', 100000));
+      break;
+    case 'splitter':
+      for (let i = 0; i < 3; i++) list.push(mkIface(topo, `Coaxial${i}`, 'coax', 100000));
+      break;
+    case 'tv':
+      list.push(mkIface(topo, 'Coaxial0', 'coax', 100000));
+      break;
+    case 'analogphone':
+      list.push(mkIface(topo, 'Phone0', 'modem', 8000));
+      break;
+    case 'homevoip':
+      list.push(mkIface(topo, 'Ethernet0', 'eth', 100000), mkIface(topo, 'Phone0', 'modem', 8000));
+      break;
     case 'hub':
       for (let i = 1; i <= 8; i++) list.push(mkIface(topo, `Port${i}`, 'eth', 100000));
       break;
@@ -269,7 +297,8 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
     d.ios = defaultIos(type);
     d.startup = null;
   }
-  if (isHostType(type)) d.host = { dhcp: type === 'ipphone' };
+  if (isHostType(type)) d.host = { dhcp: type === 'ipphone' || type === 'homevoip', ...(type === 'homevoip' ? { soft: { on: true } } : {}) };
+  if (type === 'sniffer') d.runtime.sniff = true;
   if (type === 'laptop' || isMobile(type)) d.wifi = {};
   if (type === 'server') d.services = withImages(defaultServices());
   if (type === 'firewall') {

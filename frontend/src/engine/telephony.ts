@@ -14,7 +14,32 @@ export const voiceIf = (d: Device): Iface => (d.type === 'ipphone' ? d.interface
 export const isPhone = (d: Device): boolean => d.type === 'ipphone' || !!d.host?.soft?.on;
 const managerOf = (d: Device) => d.host?.soft?.tftp || d.host?.tftp;
 export const phoneMac = (d: Device) => voiceIf(d).mac;
-export const phoneType = (d: Device) => (d.type !== 'ipphone' ? 'CIPC' : d.hw?.model === 'CP-8841' ? '8841' : '7960');
+export const phoneType = (d: Device) => (d.type === 'homevoip' ? 'ata' : d.type !== 'ipphone' ? 'CIPC' : d.hw?.model === 'CP-8841' ? '8841' : '7960');
+
+/** what an analog phone hangs on: a Home VoIP adapter, or a modem port of the phone network */
+export function lineOf(topo: Topology, d: Device): { dev: Device; port: string; number?: string } | undefined {
+  const st = getState(topo);
+  if (!isUp(st, d.id, 'Phone0')) return undefined;
+  const l = topo.links.find((x) => [x.a, x.b].some((e) => e.device === d.id && e.iface === 'Phone0'));
+  const e = l && (l.a.device === d.id ? l.b : l.a);
+  const dev = e && topo.devices[e.device];
+  if (!dev || (dev.type !== 'homevoip' && dev.type !== 'cloud')) return undefined;
+  return { dev, port: e.iface, number: dev.type === 'cloud' ? dev.cloud?.phones[e.iface] : undefined };
+}
+/** a call over the old phone network: only the number counts */
+export function dialAnalog(topo: Topology, fromId: string, number: string): CallResult {
+  const no = (reason: string): CallResult => ({ ok: false, reason, steps: [] });
+  const me = lineOf(topo, topo.devices[fromId]);
+  if (!me) return no('no dial tone: the phone line is not connected');
+  if (!me.number) return no(`the provider has given no number to ${me.port} (Config of ${me.dev.name}, Phone numbers)`);
+  if (number === me.number) return no('That is the number of this phone.');
+  const to = Object.values(topo.devices).find((x) => x.type === 'analogphone' && x.id !== fromId && lineOf(topo, x)?.dev === me.dev && lineOf(topo, x)?.number === number);
+  if (!to) return no(`no phone has the number ${number}`);
+  if (to.runtime.call) return no(`${number} is busy`);
+  topo.devices[fromId].runtime.call = { with: to.id, num: number, state: 'calling' };
+  to.runtime.call = { with: fromId, num: me.number, state: 'ringing' };
+  return { ok: true, to, steps: [] };
+}
 
 export interface PhoneReg {
   registered: boolean;
@@ -126,7 +151,7 @@ export function bootPhones(topo: Topology): void {
   const phones = Object.values(topo.devices).filter((d) => isPhone(d) && d.host);
   if (!phones.length) return;
   for (const p of phones) {
-    if (!p.host!.dhcp || p.type !== 'ipphone') continue;
+    if (!p.host!.dhcp || (p.type !== 'ipphone' && p.type !== 'homevoip')) continue;
     const st = getState(topo);
     const v = voiceIf(p);
     if (!isUp(st, p.id, v.name)) {

@@ -3,7 +3,7 @@ import type { Device, SimStep, Topology } from './types';
 import { wiresOf } from './flow';
 import { getState } from './compute';
 import { deviceRoutes } from './compute';
-import { findIface, isHostType, isSwitchType, shortIfName } from './devices';
+import { findIface, isHostType, isSwitchType, passes, shortIfName } from './devices';
 
 export interface OsiLayer {
   n: 1 | 2 | 3 | 4 | 7;
@@ -90,7 +90,7 @@ export function visitAt(topo: Topology, steps: SimStep[], i: number): OsiVisit |
   const { in: a, out: b } = around(steps, i);
   const [inn, out] = [a === undefined ? undefined : steps[a], b === undefined ? undefined : steps[b]];
   const st = getState(topo);
-  const sw = isSwitchType(d.type) || d.type === 'hub' || d.type === 'ap' || d.type === 'cloud' || d.type === 'ipphone';
+  const sw = isSwitchType(d.type) || passes(d.type) || d.type === 'ap' || d.type === 'cloud' || d.type === 'ipphone';
   const from = (a ?? -1) + 1;
   const mine = steps.slice(from, (b ?? steps.length - 1) + 1).filter((x) => x.device === d.id && (x.msg === s.msg || x.kind === 'deliver'));
   const say = (...k: SimStep['kind'][]) => mine.filter((x) => k.includes(x.kind)).map((x) => x.text.replace(/^DROPPED: /, 'The packet is thrown away: '));
@@ -103,7 +103,7 @@ export function visitAt(topo: Topology, steps: SimStep[], i: number): OsiVisit |
 
   if (inn) {
     inLayers.push(l1(d, inPort, 'in', inn.enc));
-    if (d.type !== 'hub' && d.type !== 'cloud') {
+    if ((d.type === 'bridge' || !passes(d.type)) && d.type !== 'cloud') {
       const own = d.interfaces.some((x) => x.mac === inn.dstMac);
       const p = inPort ? findIface(d, inPort) : undefined;
       const oper = p && st.oper.get(`${d.id}|${st.bundle.get(`${d.id}|${p.name}`) ?? p.name}`);
@@ -156,7 +156,7 @@ export function visitAt(topo: Topology, steps: SimStep[], i: number): OsiVisit |
         outLayers.push({ n: 3, head: h3, what });
       }
     }
-    if (d.type !== 'hub' && d.type !== 'cloud') {
+    if ((d.type === 'bridge' || !passes(d.type)) && d.type !== 'cloud') {
       const what: string[] = [];
       if (only2) what.push(out.wires ? `The frame leaves by ${out.wires.length} ports.` : `The MAC table says: ${out.dstMac} is behind ${shortIfName(out.outIface ?? '')}.`);
       else if (out.enc === 'hdlc' || out.enc === 'ppp') what.push(`The packet goes into a ${out.enc.toUpperCase()} frame. It has no MAC addresses, so no ARP is needed.`);

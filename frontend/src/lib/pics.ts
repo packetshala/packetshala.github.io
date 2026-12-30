@@ -38,7 +38,7 @@ export function addPic(t: Topology, data: string): string {
 /** only pictures that are really in use, and only pictures (a file from somebody else could hold an address) */
 export function tidyPics(t: Topology) {
   if (!t.pics) return;
-  const used = new Set([...(t.shapes ?? []).map((s) => s.pic), ...Object.values(t.devices).map((d) => d.icon)]);
+  const used = new Set([...(t.shapes ?? []).map((s) => s.pic), ...Object.values(t.devices).map((d) => d.icon), ...(t.phys?.places ?? []).map((p) => p.pic)]);
   t.pics = Object.fromEntries(Object.entries(t.pics).filter(([k, v]) => used.has(k) && typeof v === 'string' && /^data:image\/(png|webp|jpeg);base64,/.test(v)));
   if (!Object.keys(t.pics).length) delete t.pics;
 }

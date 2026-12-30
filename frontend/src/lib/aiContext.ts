@@ -15,7 +15,7 @@ export const CONTEXT_LIMIT = 60_000; // characters (~15k tokens)
 
 const TYPE_LABEL: Record<string, string> = {
   router: 'router', switch: 'L2 switch', l3switch: 'L3 switch', pc: 'PC', laptop: 'laptop', server: 'server', printer: 'printer', ipcam: 'IP camera',
-  firewall: 'firewall', wrouter: 'wireless router', ap: 'access point', cloud: 'WAN cloud', internet: 'Internet', hub: 'hub', ipphone: 'IP phone', smartphone: 'smartphone', tablet: 'tablet',
+  firewall: 'firewall', wrouter: 'wireless router', ap: 'access point', cloud: 'WAN cloud', internet: 'Internet', hub: 'hub', repeater: 'repeater', bridge: 'bridge', sniffer: 'network sniffer', splitter: 'coaxial splitter', tv: 'TV', analogphone: 'analog phone', homevoip: 'Home VoIP adapter', ipphone: 'IP phone', smartphone: 'smartphone', tablet: 'tablet',
 };
 
 function linkOf(topo: Topology, dev: string, ifn: string) {

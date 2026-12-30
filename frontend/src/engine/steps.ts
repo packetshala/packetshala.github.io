@@ -3,7 +3,7 @@
 // with the cable, the direction, the 802.1Q tag and the message they belong to.
 import type { Device, NatEntry, NatPtEntry, Packet, SimMsg, SimStep, SimWire, Topology } from './types';
 import type { DerivedState } from './compute';
-import { findIface, shortIfName } from './devices';
+import { findIface, passes, shortIfName } from './devices';
 import { linksAt, portUp, type FloodResult, type L2Hop, type SentFrame } from './l2';
 import { CLOSE, type Line } from './talk';
 import type { TraceHop } from './load';
@@ -108,6 +108,12 @@ function hubCopies(ctx: SimCtx, d: Device, h: L2Hop): { linkId: string; device: 
   return out;
 }
 
+const PASS_TEXT: Partial<Record<Device['type'], string>> = {
+  repeater: 'Repeater makes the signal fresh and sends it on',
+  bridge: 'Bridge looks at the MAC address and passes the frame to the other side',
+  sniffer: 'Sniffer writes the frame down and passes it on, nobody notices',
+  splitter: 'Splitter passes the signal of the TV cable on',
+};
 const tagNote = (before: number | null | undefined, now: number | null | undefined) => (now ? ` (802.1Q tag ${now}${before ? '' : ' added'})` : before ? ` (802.1Q tag ${before} removed)` : '');
 
 /** a frame for one receiver on its way over the switches: one step for each cable */
@@ -119,12 +125,13 @@ export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o:
     const d = ctx.topo.devices[h.device];
     const next = ctx.topo.devices[path[i + 1].device];
     if (!d || !next || (i === 0 && !h.linkId)) continue;
-    const copies = d.type === 'hub' ? hubCopies(ctx, d, h) : [];
+    const copies = passes(d.type) ? hubCopies(ctx, d, h) : [];
     const enc = encOf(ctx, d, h.outPort, h.linkId);
     const s: Partial<SimStep> & { kind: SimStep['kind']; text: string } = { kind: 'l2', text: '' };
     const inOut = `${shortIfName(h.inPort || '')} -> ${shortIfName(h.outPort || '')}`;
     if (i === 0) Object.assign(s, o.first ?? { text: `Frame sent out ${shortIfName(h.outPort || '')} to ${next.name}${h.tag ? `, tagged VLAN ${h.tag}` : ''}` });
     else if (d.type === 'hub') s.text = `Hub repeats the frame out of ALL other ports${copies.length ? ` (${copies.map((c) => c.device.name).join(', ')} can see it too)` : ''}: ${h.inPort} -> ${h.outPort}`;
+    else if (passes(d.type)) s.text = `${PASS_TEXT[d.type]}: ${h.inPort} -> ${h.outPort}`;
     else if (d.type === 'ipphone') s.text = `IP phone passes the frame of the ${h.inPort === 'PC' ? 'PC to the switch' : 'switch to the PC'} (untagged): ${h.inPort} -> ${h.outPort}`;
     else if (h.outPort === 'CAPWAP') s.text = d.wlc ? `Controller sends the frame through the CAPWAP tunnel (UDP 5247) to ${next.name}` : `Access point packs the frame into the CAPWAP tunnel (UDP 5247) to the controller ${next.name}`;
     else if (h.inPort === 'CAPWAP') s.text = d.wlc ? `Controller takes the frame out of the tunnel and sends it to the network ${h.tag ? `with the tag of VLAN ${h.tag}` : 'untagged'}: ${inOut}` : `Access point takes the frame out of the tunnel and sends it by radio to ${next.name}`;
@@ -206,6 +213,7 @@ export function showFlood(ctx: SimCtx, d: Device, fl: FloodResult, head: Partial
       const ports = names.length > 8 ? `${names.slice(0, 7).join(', ')} and ${names.length - 7} more` : names.join(', ');
       if (ids.length > 1) return `${x.name} out of ${ports}`;
       if (x.type === 'hub') return `Hub repeats the ${o.word} out of ALL other ports: ${ports}`;
+      if (passes(x.type)) return `${PASS_TEXT[x.type]}: ${ports}`;
       if (x.type === 'ipphone') return `IP phone passes the ${o.word} on: ${ports}`;
       if (x.type === 'cloud') return `WAN cloud passes the ${o.word} on: ${ports}`;
       if (x.type === 'wlc') return `Controller passes the ${o.word} on inside the VLAN of this WLAN: ${ports}`;
