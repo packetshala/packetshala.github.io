@@ -15,7 +15,7 @@ type Block = Record<string, string[]>;
 function blocks(text: string): Map<string, Block> {
   const out = new Map<string, Block>();
   let cur: Block = {};
-  for (const l of text.split('\n')) {
+  for (const l of text.split(/\r?\n/)) {
     if (l.startsWith('## ')) out.set(l.slice(3).trim(), (cur = {}));
     else if (l.trim()) {
       const [, k, t] = /^(\S+) (.*)$/.exec(l)!;
@@ -62,7 +62,7 @@ export function quizKey(q: Pick<QuizQ, 'q' | 'e'>): string {
 export function quizHi(q: Pick<QuizQ, 'q' | 'e'>): { q: string; e: string } | undefined {
   quizMap ??= new Map(
     quiz
-      .split('\n')
+      .split(/\r?\n/)
       .filter(Boolean)
       .map((l) => {
         const [k, a, b] = l.split('|');

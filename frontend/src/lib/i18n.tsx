@@ -17,7 +17,7 @@ let dict: Map<string, string> | undefined;
 export const menuDict = () =>
   (dict ??= new Map(
     list
-      .split('\n')
+      .split(/\r?\n/)
       .filter((l) => l.includes('='))
       .map((l) => {
         const i = l.indexOf('=');

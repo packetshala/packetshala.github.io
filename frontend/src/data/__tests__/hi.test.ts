@@ -36,7 +36,7 @@ it('every question has a Hinglish text', () => {
 import { menuDict, trText } from '../../lib/i18n';
 it('menu texts: each once, and all of them exist in the program', async () => {
   const code = Object.values(import.meta.glob<string>(['../../**/*.tsx', '../../components/nav.ts', '!../../**/__tests__/**'], { query: '?raw', import: 'default', eager: true })).join('\n');
-  const lines = (await import('../hi/menu.txt?raw')).default.split('\n').filter(Boolean);
+  const lines = (await import('../hi/menu.txt?raw')).default.split(/\r?\n/).filter(Boolean);
   expect(new Set(lines.map((l) => l.split('=')[0])).size).toBe(lines.length);
   expect([...menuDict().keys()].filter((k) => !code.includes(k) && !code.includes(k.replace(/&/g, '&amp;')))).toEqual([]);
   expect(trText(' Save ', 'hi')).toBe(' Save karo ');

@@ -1,0 +1,2 @@
+# read as raw text by the app: the same line ends on Windows
+frontend/src/data/hi/*.txt text eol=lf
