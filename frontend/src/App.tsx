@@ -23,6 +23,7 @@ import { ProgressPage } from './pages/Progress';
 import { SettingsPage } from './pages/Settings';
 import { AssistantButton, AssistantPanel } from './components/Assistant';
 import { CommandPalette } from './components/CommandPalette';
+import { SelectionMenu } from './components/SelectionMenu';
 import { usePalette } from './components/paletteStore';
 import { useMenu } from './components/menuStore';
 import { NAV_GROUPS, SETTINGS_NAV, type NavItem } from './components/nav';
@@ -290,6 +291,7 @@ export default function App() {
       </main>
       <AssistantPanel />
       <CommandPalette />
+      <SelectionMenu />
       <Toasts />
     </div>
   );

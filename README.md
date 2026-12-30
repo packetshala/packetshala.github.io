@@ -359,4 +359,4 @@ For real-device behaviour, verify important configurations on Cisco Packet Trace
 
 ---
 
-Version 2.22.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).
+Version 2.23.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).

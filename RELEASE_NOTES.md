@@ -1,4 +1,10 @@
-**What is new in 2.22.0: work diary**
+**What is new in 2.23.0: translate selected text**
+
+- **Windows app:** select any text and right-click it: copy it, or **translate it to Hindi or Hinglish**. With the AI assistant set up, the translation appears right in the app. Google Translate always works, it opens in your web browser.
+- In the browser version, the right-click menu of Chrome or Edge offers its own translation.
+- `no ip host NAME` also works without the address.
+
+**Also in 2.22.0: work diary**
 
 - **Work diary** (button above the canvas): the app writes down by itself what you configure, on which device, with day and time. It does not matter if you type commands, paste them, or use the forms. Also new devices, cables, and addresses of PCs.
 - **Where did I stop?** When you open a network again, a line shows your last change and your own note for the next time.

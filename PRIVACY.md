@@ -33,6 +33,8 @@ The API key is saved as plain text in the file `ai.json` in that folder. Do not 
 
 The developer of PacketShala does not receive this data. The service handles it under its own rules: [Google Privacy Policy](https://policies.google.com/privacy) and [Gemini API terms](https://ai.google.dev/gemini-api/terms), or [Anthropic Privacy Policy](https://www.anthropic.com/legal/privacy). On Gemini's free tier Google may use what you send to improve its products, so do not type personal information. Google allows only people aged 18 or older to use a Gemini API key.
 
+*Translating selected text (Windows app).* When you select text, right-click it and choose *Translate (AI)*, the selected text is sent to the service of your AI assistant. *Google Translate* opens Google's page in your web browser with the selected text in the address. Nothing is sent before you choose one of them.
+
 **2. Updates.** The browser version is updated when you open it. The Microsoft Store installs updates of the Store edition. The GitHub edition asks GitHub for the newest version only when you press *Check for updates*; GitHub then sees your internet address, as every website does ([GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement)).
 
 **3. Links and reports.** Links open in your web browser. *Report* under an AI answer and *Report a problem* open a page on GitHub. Nothing is sent until you send it there yourself, and reports on GitHub are public.

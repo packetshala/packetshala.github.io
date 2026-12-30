@@ -434,7 +434,7 @@ export function AssistantPanel() {
 const REASONS = ['Inappropriate or offensive', 'Wrong or misleading', 'Something else'];
 
 /** Report an AI answer to the developer: a GitHub page that the user reads and sends. */
-function ReportAnswer({ item, onClose }: { item: ChatItem; onClose: () => void }) {
+export function ReportAnswer({ item, onClose }: { item: ChatItem; onClose: () => void }) {
   const [reason, setReason] = useState(REASONS[0]);
   const [text, setText] = useState(item.content);
   const url = reportUrl(`AI answer: ${reason}`, `**Problem:** ${reason}\n**AI:** ${item.meta ?? 'unknown'}\n\n**Answer:**\n${text}`);
