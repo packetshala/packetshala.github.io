@@ -205,7 +205,7 @@ function clientsOf(topo: Topology): Client[] {
       }
     if (d.host?.pppoe?.on) {
       const phys = d.interfaces.find((i) => i.kind === 'eth');
-      const l3 = d.interfaces.find((i) => i.kind === 'dialer');
+      const l3 = d.interfaces.find((i) => i.kind === 'dialer' && i.name !== 'VPN0');
       if (phys && l3) out.push({ d, phys, l3, user: d.host.pppoe.user, pw: d.host.pppoe.pw });
     }
     if (d.host?.dial?.on) {
@@ -287,7 +287,8 @@ function dialled(topo: Topology, st: DerivedState): void {
         const o = findIface(d, i.unnumbered);
         Object.assign(i, { ip: o?.ip, mask: o?.ip ? '255.255.255.255' : undefined });
       }
-      st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: false, proto: false });
+      const vpn = i.name === 'VPN0' && !!d.runtime.vpn?.ok;
+      st.up.set(key(d.id, i.name), { admin: !i.shutdown, line: vpn, proto: vpn });
     }
   const used = new Map<string, Set<string>>();
   for (const c of clientsOf(topo)) {

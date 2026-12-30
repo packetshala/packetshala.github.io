@@ -1,5 +1,7 @@
 // running-config / startup-config text generation + password encodings
 import { flowIfLines, flowLines } from './flowcmd';
+import { asaConfig } from './asa';
+import { securityIfLines, securityLines } from './security';
 import { pppPoolLines, wanIfLines, wanLines } from './wan';
 import { qosIfLines, qosLines, queueListLines } from './qos';
 import { mstIfLines, mstLines } from './mst';
@@ -100,7 +102,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.duplexSetting && i.duplexSetting !== 'auto') L.push(` duplex ${i.duplexSetting}`);
   if (i.encap === 'ppp' && !i.name.startsWith('Virtual')) L.push(' encapsulation ppp');
   if (i.encap === 'frame-relay') L.push(` encapsulation frame-relay${i.frIetf ? ' ietf' : ''}`);
-  L.push(...wanIfLines(i));
+  L.push(...wanIfLines(i), ...securityIfLines(i));
   if (i.pppAuth?.length) L.push(` ppp authentication ${i.pppAuth.join(' ')}${i.pppList ? ' ' + i.pppList : ''}`);
   if (i.papSent) L.push(` ppp pap sent-username ${i.papSent.user} password 0 ${i.papSent.password}`);
   if (i.clockRate) L.push(` clock rate ${i.clockRate}`);
@@ -120,6 +122,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
 }
 
 export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[] = d.interfaces, name = hostOf(d)): string {
+  if (ios.asa) return asaConfig(d, ios, ifaces, name);
   const L: string[] = [];
   L.push('Building configuration...', '', 'Current configuration : 0 bytes', '!', `version ${shortVersion(d)}`);
   const service = (x: string) => /^(no )?service /.test(x);
@@ -200,7 +203,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     }
     L.push('!');
   }
-  L.push(...qosLines(ios), ...wanLines(ios));
+  L.push(...qosLines(ios), ...wanLines(ios), ...securityLines(ios));
   const vpn = cryptoLines(ios);
   if (vpn.length) L.push(...vpn, '!');
   for (const i of ifOrder(d, ifaces)) {

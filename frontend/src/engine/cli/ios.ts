@@ -31,6 +31,8 @@ import { registerFhrpMore } from './fhrpmore';
 import { registerExtras } from './extras';
 import { registerQos } from './qos';
 import { registerWan } from './wan';
+import { registerSecurity } from './security';
+import { registerAsa } from './asa';
 import { registerFlow } from './flowcmd';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
@@ -51,7 +53,7 @@ import { pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } f
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'toptalk' | 'cmap' | 'pmap' | 'pclass' | 'ppolice' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer' | 'bba';
+export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'toptalk' | 'cmap' | 'pmap' | 'pclass' | 'ppolice' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer' | 'bba' | 'zone' | 'zonepair' | 'icmap' | 'ipmap' | 'ipclass' | 'ipscat' | 'ipsact' | 'ipsdef' | 'ipssig' | 'asaobj' | 'asasvc' | 'asagrp' | 'asacmap' | 'asapmap' | 'asapclass' | 'asadns' | 'asaike' | 'asatgi' | 'asatgg' | 'asagp' | 'asaweb' | 'ezvpn' | 'dynmap';
 
 export interface CliCtx {
   s: Session;
@@ -65,8 +67,8 @@ export type Cmd = CommandSpec<Handler>;
 
 export const COMMANDS: Cmd[] = [];
 
-function cmd(modes: string, pattern: string, handler: Handler, opts: { devs?: string; approx?: boolean } = {}) {
-  COMMANDS.push({ modes: modes.split(','), toks: compilePattern(pattern), handler, pattern, devs: opts.devs?.split(','), approx: opts.approx });
+function cmd(modes: string, pattern: string, handler: Handler, opts: { devs?: string; approx?: boolean; asa?: boolean } = {}) {
+  COMMANDS.push({ ...(opts.asa ? { asa: true } : {}), modes: modes.split(','), toks: compilePattern(pattern), handler, pattern, devs: opts.devs?.split(','), approx: opts.approx });
 }
 
 const EXEC = 'user,priv';
@@ -950,7 +952,7 @@ cmd(IFM, 'no ip helper-address [<ip:h>]', (c, a) => {
 });
 cmd(IFM, 'ip access-group <word:acl> {in|out}:dir', (c, a) => {
   for (const i of ifaces(c)) {
-    if (isL2Port(c, i)) return void c.out.push('% PacketShala: port ACLs on layer-2 ports are not simulated - apply the ACL to a routed interface or SVI.');
+    if (isL2Port(c, i) && str(a, 'dir') === 'out') return void c.out.push('% A port ACL on a layer 2 port works only for incoming packets ("in")');
     if (str(a, 'dir') === 'in') i.aclIn = str(a, 'acl');
     else i.aclOut = str(a, 'acl');
   }
@@ -1228,6 +1230,8 @@ registerFhrpMore(cmd);
 registerExtras(cmd);
 registerQos(cmd);
 registerWan(cmd);
+registerSecurity(cmd);
+registerAsa(cmd);
 registerFlow(cmd);
 registerEigrp(cmd);
 registerRip(cmd);
@@ -1246,8 +1250,9 @@ registerL3More(cmd);
 const subModes = [...new Set(COMMANDS.flatMap((c) => c.modes))].filter((m) => !['user', 'priv', 'config', 'vlandb', 'rom'].includes(m)).join(',');
 cmd(subModes, 'exit', (c) => {
   // a key belongs to its key chain, a class to its policy map
-  const up: Partial<Record<Mode, Mode>> = { keyid: 'keychain', pclass: 'pmap', ppolice: 'pclass' };
-  if (c.s.mode === 'keyid' || c.s.mode === 'pclass') c.s.sub = c.s.sub.split('|')[0];
+  const up: Partial<Record<Mode, Mode>> = { keyid: 'keychain', pclass: 'pmap', ppolice: 'pclass', ipclass: 'ipmap', asapclass: 'asapmap', ipssig: 'ipsdef', ipsact: c.s.sub.startsWith('s|') ? 'ipssig' : 'ipscat' };
+  if (c.s.mode === 'keyid' || c.s.mode === 'pclass' || c.s.mode === 'ipclass' || c.s.mode === 'asapclass') c.s.sub = c.s.sub.split('|')[0];
+  else if (c.s.mode === 'ipsact') c.s.sub = c.s.sub.split('|')[1] ?? '';
   c.s.setMode(up[c.s.mode] ?? 'config');
 });
 cmd('config,' + subModes, 'end', (c) => c.s.setMode('priv'));

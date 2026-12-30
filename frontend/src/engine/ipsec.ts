@@ -42,6 +42,10 @@ function ownerOf(topo: Topology, st: DerivedState, ip: string): { d: Device; i: 
 
 /** phase 1: both routers need one equal ISAKMP policy, the same pre-shared key and UDP 500 in both directions */
 function phase1(topo: Topology, st: DerivedState, a: Device, aIp: string, b: Device, bIp: string): { reason?: string; policy?: IsakmpPolicy } {
+  for (const [d, ip] of [[a, aIp], [b, bIp]] as const) {
+    const n = d.ios?.asa && d.interfaces.find((i) => i.ip === ip)?.zone;
+    if (n !== undefined && !d.ios!.asa!.ike?.includes(n)) return { reason: `phase 1: ${d.name} does not listen: "crypto ikev1 enable ${n}" is missing` };
+  }
   const pa = [...(cryptoOf(a)?.policies || [])].sort((x, y) => x.prio - y.prio);
   const pb = [...(cryptoOf(b)?.policies || [])].sort((x, y) => x.prio - y.prio);
   if (!pa.length) return { reason: `${a.name} has no "crypto isakmp policy"` };

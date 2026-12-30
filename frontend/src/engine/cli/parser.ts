@@ -33,6 +33,7 @@ export interface Args {
 }
 
 export interface CommandSpec<H> {
+  asa?: boolean; // only on a Cisco ASA
   modes: string[];
   toks: Tok[];
   handler: H;

@@ -40,7 +40,7 @@ export function tabsFor(d: Device): { id: Tab; label: string }[] {
   if (d.type === 'pc' || d.type === 'laptop') t.push({ id: 'terminal', label: 'Terminal' });
   if (d.type !== 'hub' && d.type !== 'dslmodem' && d.type !== 'cablemodem') t.push({ id: 'config', label: 'Config' });
   if (d.type === 'server') t.push({ id: 'services', label: 'Services' });
-  if (d.type === 'firewall') t.push({ id: 'rules', label: 'Firewall rules' });
+  if (d.type === 'firewall' && (!d.ios?.asa || d.firewall?.rules.length)) t.push({ id: 'rules', label: 'Firewall rules' });
   if (isHostType(d.type) && !phone) t.push({ id: 'browser', label: 'Web Browser' });
   if (hasMail(d.type)) t.push({ id: 'mail', label: 'Email' });
   if (['pc', 'laptop', 'server'].includes(d.type)) t.push({ id: 'tools', label: 'Tools' });

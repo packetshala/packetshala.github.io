@@ -18,6 +18,8 @@ import { dhcpTick } from './dhcp';
 import { ntpSync } from './services';
 import { slaTick } from './ipsla';
 import { wifiLogin } from './wifi';
+import { dot1xTick } from './security';
+import { vpnTick } from './vpnclient';
 import { wlcTick } from './wlc';
 import { trafficTick } from './load';
 import { nextMoment, stepsOf } from './background';
@@ -51,6 +53,8 @@ function second(topo: Topology, dt: number): boolean {
   if (slaTick(topo, st)) topo.rev++;
   wlcTick(topo);
   wifiLogin(topo);
+  dot1xTick(topo, getState(topo));
+  vpnTick(topo);
   trafficTick(topo, dt);
   sniffTick(topo, from, to);
   flowTick(topo);

@@ -8,6 +8,7 @@ import { findIface, isHostType, shortIfName } from './devices';
 import { wildMatch } from './ip';
 import { logMessage } from './console';
 import { ssidOf } from './wifi';
+import { dot1xBlocks } from './security';
 import { apsOf, wlcOf } from './wlc';
 import { passOn } from './wan';
 import { netTime } from './time';
@@ -188,6 +189,12 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     for (const port of st.l2Ports.get(dev) || []) {
       const tag = carry(st, dev, port, vlan);
       if (tag === undefined) continue;
+      const pi = findIface(d, port);
+      const locked = pi?.dot1x && dot1xBlocks(d, pi);
+      if (locked) {
+        if (portUp(st, dev, port)) drops.push({ device: dev, reason: locked, wave: path.length - 1 });
+        continue;
+      }
       // "switchport protected": nothing passes between two protected ports of a switch
       if (guarded && port !== inPort && findIface(d, port)?.protectedPort) {
         const l = linksAt(st, dev, port)[0];
@@ -237,13 +244,15 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
       return;
     }
     const tag = item.tag;
-    if ((isBridge(d) || d.type === 'router') && ifc.switchport) {
+    if ((isBridge(d) || d.type === 'router' || d.type === 'firewall') && ifc.switchport) {
       const logical = st.bundle.get(key(d.id, port)) || port;
       const o = st.oper.get(key(d.id, logical));
       if (!o) {
         if (st.span.has(key(d.id, port))) drop(`${d.name} ${shortIfName(port)} is a SPAN destination port ("monitor session"): it only sends copies and takes nothing in`);
         return;
       }
+      const locked = dot1xBlocks(d, ifc);
+      if (locked) return drop(locked);
       let vlan: number;
       if (o.mode === 'access') {
         if (tag !== null && tag !== o.voice) {

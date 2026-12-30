@@ -1,3 +1,4 @@
+import { defaultAsa, isAsaModel } from './asa';
 import { defaultWlc, wlcServices } from './wlc';
 import { withImages } from './images';
 import { sameSubnet } from './ip';
@@ -26,7 +27,7 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   { type: 'smartphone', label: 'Smartphone', model: 'Smartphone', prefix: 'Mobile', ios: false, description: 'Wi-Fi only. Web browser, e-mail and ping.' },
   { type: 'tablet', label: 'Tablet', model: 'Tablet', prefix: 'Tablet', ios: false, description: 'Wi-Fi only. Web browser, e-mail and ping.' },
   { type: 'hub', label: 'Hub', model: 'Hub', prefix: 'Hub', ios: false, description: 'Old 8-port repeater: sends every frame out of all other ports. One collision domain, half duplex, no MAC table.' },
-  { type: 'firewall', label: 'Firewall', model: 'NL-FW (simplified zone firewall)', prefix: 'Firewall', ios: true, description: 'IOS-style CLI + zone/security-level rule table, stateful.' },
+  { type: 'firewall', label: 'Firewall', model: 'Firewall', prefix: 'Firewall', ios: true, description: 'Cisco ASA with its own commands (nameif, object, NAT, access-group, VPN), or a simple firewall with a rule table.' },
   { type: 'wrouter', label: 'Wireless Router', model: 'NL-WRT (home router)', prefix: 'WRouter', ios: false, description: 'Internet port, 4 LAN ports, Wi-Fi, DHCP and NAT. GUI configured.' },
   { type: 'ap', label: 'Access Point', model: 'NL-AP (autonomous AP)', prefix: 'AP', ios: false, description: 'Bridges SSIDs to VLANs on its Ethernet uplink.' },
   { type: 'wlc', label: 'Wireless LAN Controller', model: 'Cisco 3504 WLC', prefix: 'WLC', ios: false, description: 'Manages lightweight access points: networks, security, VLANs and channels in one place. Settings page in the web browser of a PC.' },
@@ -50,7 +51,7 @@ export const hostOf = (d: Device): string => d.hostname ?? d.name;
 export const factoryName = (t: DeviceType): string => (t === 'firewall' ? 'ciscoasa' : isSwitchType(t) ? 'Switch' : 'Router');
 
 /** a switch, or a router with a switch card (HWIC-4ESW) */
-export const switches = (d: Device): boolean => isSwitchType(d.type) || (d.type === 'router' && d.interfaces.some((i) => i.switchport));
+export const switches = (d: Device): boolean => isSwitchType(d.type) || ((d.type === 'router' || d.type === 'firewall') && d.interfaces.some((i) => i.switchport));
 export function isSwitchType(t: DeviceType) {
   return t === 'switch' || t === 'l3switch';
 }
@@ -273,6 +274,17 @@ export function createDevice(topo: Topology, type: DeviceType, opts: { id?: stri
   if (type === 'server') d.services = withImages(defaultServices());
   if (type === 'firewall') {
     d.firewall = { rules: [] };
+    if (isAsaModel(d.hw?.model)) {
+      d.ios!.asa = defaultAsa();
+      if (d.hw?.model === 'ASA5505') {
+        // factory settings: ports 1-7 inside, port 0 outside
+        d.interfaces[0].accessVlan = 2;
+        for (const i of d.interfaces) Object.assign(i, { shutdown: false, swMode: 'access' });
+        d.ios!.vlans = { 1: { name: 'default' }, 2: { name: 'VLAN0002' } };
+        d.interfaces.push(mkIface(topo, 'Vlan1', 'vlan', 100000, { vlanId: 1, zone: 'inside', securityLevel: 100, ip: '192.168.1.1', mask: '255.255.255.0' }), mkIface(topo, 'Vlan2', 'vlan', 100000, { vlanId: 2, zone: 'outside', securityLevel: 0, dhcpClient: true }));
+        d.ios!.asa.dhcpd = { ranges: { inside: ['192.168.1.5', '192.168.1.36'] }, on: ['inside'], auto: 'outside' };
+      }
+    }
   }
   if (type === 'ap') {
     d.ssids = [{ ssid: 'PacketShala-WiFi', security: 'wpa2-psk', password: 'packetshala123', vlan: 1 }];

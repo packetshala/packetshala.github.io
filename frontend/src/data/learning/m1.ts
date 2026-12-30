@@ -141,14 +141,14 @@ Har port alag collision domain hai. Ek VLAN = ek broadcast domain. L2 switch rou
 - **Next-Generation Firewalls (NGFW)** add application awareness, IPS (intrusion prevention), URL filtering and malware protection.
 - An **IPS** inspects traffic for attack signatures and can block it inline.
 
-In PacketShala, the firewall device uses a simplified **zone + security-level** model with an ordered rule table (inspired by ASA concepts, not an exact emulation).`,
+In PacketShala you can use a **Cisco ASA** with its own commands (\`nameif\`, \`security-level\`, \`object network\`, \`access-group\`), a **zone-based firewall** on a router, or the simple firewall FW-4 with a rule table.`,
       hi: `**Firewall** network ke zones (inside, outside, DMZ) ke beech **security policy** lagata hai.
 
 - **Stateful** firewall connection yaad rakhta hai - andar se gaya request ka reply apne aap allow hota hai.
 - Zyada trusted zone se kam trusted zone jaana allowed; ulta blocked (jab tak rule na ho).
 - **NGFW** mein application control, IPS, URL filtering bhi hota hai.
 
-PacketShala ka firewall simplified zone/security-level model use karta hai (real ASA ka exact copy nahi).`,
+PacketShala mein **Cisco ASA** apne asli commands ke saath hai (\`nameif\`, \`object network\`, \`access-group\`), router par zone-based firewall hai, aur ek simple firewall FW-4 bhi, jismein rules ki table hai.`,
       example: 'Inside (security 100) PCs can browse the Internet (security 0). The Internet cannot start connections to the inside. A DMZ web server (security 50) is reachable from outside only because a rule permits TCP 80 to it.',
       diagram: `[Inside 100]---[ FW ]---[Outside 0]--- Internet
                   |

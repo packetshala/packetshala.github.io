@@ -79,6 +79,7 @@ export interface DnsQuery {
 /** the DNS servers of a device in order: its IPv4 settings, else the ones it learned with DHCPv6 */
 export function dnsServersOf(topo: Topology, d: Device): string[] {
   if (d.ios) return d.ios.nameServers;
+  if (d.runtime.vpn?.ok && d.runtime.vpn.dns) return [d.runtime.vpn.dns, ...(d.host?.dns ? [d.host.dns] : [])];
   if (d.host) return d.host.dns ? [d.host.dns, ...(d.host.dnsMore ?? [])] : dns6Of(topo, d);
   return d.wrouter?.dns ? [d.wrouter.dns] : [];
 }

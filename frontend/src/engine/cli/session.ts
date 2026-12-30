@@ -2,6 +2,8 @@
 // opened with ssh/telnet). Handles modes, prompts, password prompts, "?" help,
 // Tab completion, history, nested and suspended remote sessions, the text of a
 // starting device, ROMMON, and the messages a device prints by itself.
+import { isAsaModel } from '../asa';
+import { ASA_HIDES } from './asa';
 import { behindTty } from '../cables';
 import { applyMst } from './mst';
 import { listen, sshAsk, sshEnd, sshStart, telnetAsk, telnetEnd, telnetOpen } from '../talk';
@@ -128,6 +130,29 @@ const PROMPT: Record<string, string> = {
   archive: '(config-archive)#',
   arpacl: '(config-arp-nacl)#',
   bba: '(config-bba-group)#',
+  zone: '(config-sec-zone)#',
+  zonepair: '(config-sec-zone-pair)#',
+  icmap: '(config-cmap)#',
+  ipmap: '(config-pmap)#',
+  ipclass: '(config-pmap-c)#',
+  ipscat: '(config-ips-category)#',
+  ipsact: '(config-ips-category-action)#',
+  ipsdef: '(config-sigdef)#',
+  ipssig: '(config-sigdef-sig)#',
+  asaobj: '(config-network-object)#',
+  asasvc: '(config-service-object)#',
+  asagrp: '(config-object-group)#',
+  asacmap: '(config-cmap)#',
+  asapmap: '(config-pmap)#',
+  asapclass: '(config-pmap-c)#',
+  asadns: '(config-pmap)#',
+  asaike: '(config-ikev1-policy)#',
+  asatgi: '(config-tunnel-ipsec)#',
+  asatgg: '(config-tunnel-general)#',
+  asagp: '(config-group-policy)#',
+  asaweb: '(config-webvpn)#',
+  ezvpn: '(config-isakmp-group)#',
+  dynmap: '(config-crypto-map)#',
 };
 
 /** kinds of interfaces a device has or can create */
@@ -150,8 +175,9 @@ export interface Job {
 /** commands for this kind of device; a router with a switch card also knows the VLAN commands */
 const CARD = /^(\[no\] |no )?(switchport|vlan |name |vtp |spanning-tree|show (vlan|interfaces \S*\s*(trunk|switchport|status)|mac|spanning-tree)|state |shutdown vlan)/;
 const fitsDevice = (d: Device) => {
-  const card = d.type === 'router' && switches(d);
-  return (c: Cmd, t: string): boolean => !c.devs || c.devs.includes(t as never) || (card && c.devs.includes('switch' as never) && CARD.test(c.pattern));
+  const card = (d.type === 'router' || d.type === 'firewall') && switches(d);
+  const asa = d.type === 'firewall' && (!!d.ios?.asa || isAsaModel(d.hw?.model));
+  return (c: Cmd, t: string): boolean => (c.asa ? asa : !(d.ios?.asa && ASA_HIDES.test(c.pattern))) && (!c.devs || c.devs.includes(t as never) || (card && c.devs.includes('switch' as never) && CARD.test(c.pattern)));
 };
 
 export class Session {
@@ -497,6 +523,8 @@ export class Session {
     const d = this.d;
     if (!d) return { text: '% Device no longer exists' };
     if (this.job) return { text: '' }; // it runs until Ctrl+C
+    // comments of a pasted configuration
+    if (!this.isPc && !this.pending.length && !this.booting && (d.ios?.asa ? /^\s*(!|:|ASA Version )/ : /^\s*!/).test(raw)) return { text: '' };
     if (this.booting) {
       // a script does not wait: the rest of the start at once, then the line
       const out: string[] = [];

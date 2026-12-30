@@ -74,7 +74,7 @@ describe('help', () => {
     for (const c of COMMANDS) {
       const shape = c.pattern.replace(/<(\w+):\w+(:[^>]*)?>/g, (_m, t: string, r?: string) => `<${t}${r ?? ''}>`).replace(/\}:\w+/g, '}');
       for (const m of c.modes) for (const d of c.devs ?? ['router', 'switch', 'l3switch', 'firewall']) {
-        const k = `${m}|${d}|${shape}`;
+        const k = `${m}|${d}|${c.asa ? 'asa|' : ''}${shape}`;
         if (seen.has(k)) twice.push(k);
         seen.add(k);
       }

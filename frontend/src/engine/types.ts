@@ -234,6 +234,13 @@ export interface Iface {
   // --- firewall / wireless router zone information ---
   zone?: string;
   securityLevel?: number;
+  asaSetroute?: boolean; // "ip address dhcp setroute"
+  zsec?: string; // "zone-member security NAME" (router)
+  inspectIn?: string; // "ip inspect NAME in" (CBAC)
+  inspectOut?: string;
+  ipsIn?: string; // "ip ips NAME in"
+  ipsOut?: string;
+  dot1x?: { control?: 'auto' | 'force-authorized' | 'force-unauthorized'; pae?: boolean; guest?: number; authFail?: number };
 }
 
 /** one HSRP or VRRP group of an interface */
@@ -288,6 +295,7 @@ export interface AaaConfig {
   enable?: string[];
   exec?: string[]; // "aaa authorization exec default ...": who decides the privilege level
   acct?: string[]; // "aaa accounting exec default start-stop ..."
+  dot1x?: string[]; // "aaa authentication dot1x default ..."
   ppp?: Record<string, string[]>; // "aaa authentication ppp ..."
   maxFail?: number; // "aaa local authentication attempts max-fail N"
   radiusKey?: string; // global "radius-server key"
@@ -627,6 +635,7 @@ export interface Acl {
   type: 'standard' | 'extended';
   numbered: boolean;
   entries: AclEntry[];
+  asa?: boolean; // made from the ASA configuration
 }
 
 export interface DhcpPool {
@@ -679,6 +688,8 @@ export interface IsakmpPolicy {
   lifetime?: number;
 }
 export interface CryptoMapEntry {
+  life?: number; // ASA: lifetime of the security association
+  dyn?: string; // "ipsec-isakmp dynamic NAME"
   name: string;
   seq: number;
   peer?: string;
@@ -695,6 +706,10 @@ export interface CryptoConfig {
   sets: { name: string; transforms: string[]; mode?: 'tunnel' | 'transport' }[];
   maps: CryptoMapEntry[];
   profiles: { name: string; sets: string[]; pfs?: string }[];
+  // remote access (Easy VPN)
+  groups?: { name: string; key?: string; pool?: string; acl?: string; dns?: string; domain?: string; mask?: string }[];
+  dyn?: { name: string; seq: number; sets?: string[]; reverse?: boolean }[];
+  mapOpts?: Record<string, { authen?: string; author?: string; respond?: boolean }>;
   extra?: string[]; // global lines that are only stored
 }
 
@@ -881,6 +896,15 @@ export interface IosConfig {
   eigrp6?: Eigrp6Process[];
   rip6?: Rip6Process[];
   genPrefix?: Record<string, string>; // "ipv6 general-prefix NAME 2001:DB8::/48"
+  asa?: AsaConfig;
+  // firewall of a router
+  zones?: string[]; // "zone security NAME"
+  icmaps?: InspectClass[]; // "class-map type inspect"
+  ipmaps?: { name: string; classes: { cls: string; action?: 'inspect' | 'pass' | 'drop'; log?: boolean }[] }[];
+  zonePairs?: { name: string; src: string; dst: string; policy?: string }[];
+  inspects?: Record<string, string[]>; // "ip inspect name NAME PROTOCOL"
+  ips?: { names?: Record<string, string>; location?: string; notify?: boolean; categories?: Record<string, boolean>; sigs?: Record<string, { enabled?: boolean; retired?: boolean; actions?: string[] }> }; // categories: true = retired
+  dot1x?: boolean; // "dot1x system-auth-control"
   bba?: Record<string, { vt?: number }>; // "bba-group pppoe NAME"
   ipPools?: { name: string; start: string; end: string }[]; // "ip local pool"
   prefixPools?: { name: string; prefix: string; len: number }[]; // "ipv6 local pool NAME 2001:DB8::/40 48"
@@ -980,7 +1004,9 @@ export interface HostConfig {
   tftp?: string; // IP phone: call manager address from DHCP option 150
   vlan?: number; // IP phone: voice VLAN in which it got its address (0 = untagged)
   os?: 'windows' | 'linux' | 'macos'; // command prompt style (default Windows)
+  dot1x?: { on: boolean; user: string; pw: string }; // login at the switch port
   soft?: { on: boolean; tftp?: string }; // phone program (IP Communicator)
+  vpn?: { on: boolean; server: string; group: string; key: string; user: string; pw: string }; // VPN client
   pppoe?: { on: boolean; user: string; pw: string }; // PPPoE dialer
   dial?: { on: boolean; number: string; user: string; pw: string }; // dial-up modem
   pppGw?: string; // other end of the PPP connection
@@ -1137,6 +1163,43 @@ export interface WRouterCfg {
 }
 
 /** settings of a WAN cloud (provider) */
+// ---- Cisco ASA
+export interface AsaObject {
+  name: string;
+  kind: 'host' | 'subnet' | 'range' | 'service';
+  a?: string;
+  b?: string; // mask, or the end of a range
+  svc?: string; // "tcp eq 80"
+  desc?: string;
+  nat?: { in: string; out: string; dynamic: boolean; to: string; svc?: { proto: string; real: number; mapped: number } };
+}
+export interface AsaConfig {
+  objs: AsaObject[];
+  groups: { name: string; kind: 'network' | 'service' | 'protocol' | 'icmp-type'; proto?: string; items: string[] }[];
+  acls: { name: string; lines: string[] }[];
+  access: { acl: string; dir: 'in' | 'out' | 'global'; iface?: string }[];
+  nat: { in: string; out: string; real: string; mapped: string; dst?: string; dynamic: boolean }[]; // "nat (inside,outside) source ..."
+  same: string[]; // "same-security-traffic permit ..."
+  inspect: string[];
+  dhcpd: { ranges: Record<string, [string, string]>; on: string[]; dns?: string[]; domain?: string; lease?: number; auto?: string };
+  mgmt: { kind: 'ssh' | 'telnet' | 'http'; ip: string; mask: string; iface: string }[];
+  httpOn?: boolean;
+  sshTime?: number;
+  telnetTime?: number;
+  aaa?: string[]; // "ssh", "telnet", "enable", "http"
+  ike?: string[]; // "crypto ikev1 enable outside"
+  tunnels: { name: string; type?: string; key?: string; pool?: string; policy?: string }[];
+  policies: { name: string; internal?: boolean; attrs: string[] }[]; // group-policy
+  webvpn?: string[];
+  domain?: string;
+  passwd?: string;
+  extra?: string[]; // lines that are only stored
+}
+export interface InspectClass {
+  name: string;
+  any?: boolean;
+  match: { by: 'protocol' | 'acl' | 'class'; v: string }[];
+}
 export interface CloudCfg {
   pvcs: { a: { port: string; dlci: number }; b: { port: string; dlci: number } }[]; // Frame Relay
   lmi?: Record<string, 'cisco' | 'ansi' | 'q933a'>;
@@ -1245,6 +1308,10 @@ export interface Runtime {
   netflow?: import('./netflow').FlowRecord[]; // flows that a collector has received
   capwap?: { wlc?: string; how?: string; since?: number; why?: string }; // the controller of a lightweight access point
   wlcLog?: string[];
+  vpn?: { ok: boolean; why?: string; ip?: string; server?: string; gw?: string; iface?: string; pub?: string; port?: number; split?: string; dns?: string; at: number };
+  zpf?: Record<string, { hits: number }>; // zone pair|class
+  ipsHits?: Record<string, number>;
+  dot1x?: Record<string, { k: string; ok: boolean; why?: string; user?: string; mac?: string; at: number; vlan?: number }>;
   dnsCache?: { name: string; ip: string; server: string; until: number }[]; // answers that a PC or DNS server remembers
   eap?: { k: string; ok: boolean; why?: string; t: number }; // Wi-Fi login with RADIUS
   sniff?: boolean; // the packet capture of a PC runs

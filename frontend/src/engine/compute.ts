@@ -2,6 +2,7 @@
 // link/interface status, DTP trunk negotiation, EtherChannel bundling,
 // per-VLAN spanning tree, OSPF adjacencies + SPF, and routing tables.
 // Results are cached per topology revision.
+import { syncAsa } from './asa';
 import { cloudPorts, computeWan, type WanInfo } from './wan';
 import { wirelessLinks } from './wifi';
 import { spanPorts } from './sniff';
@@ -341,6 +342,7 @@ function objectIsDown(d: Device, st: DerivedState, id: number, depth: number): b
 // ---------------------------------------------------------------------------
 export function computeState(topo: Topology): DerivedState {
   for (const d of Object.values(topo.devices)) if (d.type === 'wrouter') syncWRouter(d);
+    else if (d.type === 'firewall') syncAsa(d);
     else if (d.type === 'cloud' && !d.interfaces.some((i) => i.kind === 'serial')) cloudPorts(topo, d);
   syncTimeRanges(topo);
 
@@ -568,7 +570,11 @@ export function computeState(topo: Topology): DerivedState {
         if (po) st.oper.set(key(d.id, i.name), mkOper(d, po, i));
         continue;
       }
-      st.oper.set(key(d.id, i.name), mkOper(d, i, i));
+      const op = mkOper(d, i, i);
+      // 802.1X: guest VLAN, or the VLAN after a failed login
+      const gv = i.dot1x?.control === 'auto' && d.ios?.dot1x ? d.runtime.dot1x?.[i.name] : undefined;
+      if (gv?.ok && gv.vlan && op.mode === 'access') op.access = gv.vlan;
+      st.oper.set(key(d.id, i.name), op);
       ports.push(i.name);
     }
     st.l2Ports.set(d.id, ports);

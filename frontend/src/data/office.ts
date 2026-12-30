@@ -840,8 +840,8 @@ So if the web server is compromised, it still cannot open connections into the L
 
 **Port security** (\`maximum 1\`, \`sticky\`, \`violation restrict\`) stops users plugging in extra switches or rogue devices. Unused ports are shut down.
 
-PacketShala's firewall is a simplified model (zones, levels, a rule table) - not a full ASA/FTD.`,
-  limitations: 'Simplified firewall model (zones + security levels + rule table, stateful replies). Not ASA/FTD syntax.',
+This design uses the simple firewall FW-4 (zones, levels, a rule table). The same design works with a Cisco ASA and its own commands: place an ASA 5506-X.`,
+  limitations: 'This lab uses the simple firewall FW-4 (zones + security levels + rule table, stateful replies), not ASA commands.',
   spec: {
     devices: [at('Internet', 'internet', 2, 0), at('FW1', 'firewall', 2, 1), at('SW2', 'switch', 3.6, 1), at('Server1', 'server', 4.6, 1, 'WebSrv'), at('SW1', 'switch', 2, 2.1), at('PC1', 'pc', 1.4, 3.2), at('PC2', 'pc', 2.6, 3.2)],
     links: [

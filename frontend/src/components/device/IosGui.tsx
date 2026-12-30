@@ -5,7 +5,7 @@ import { applyConfig } from '../../engine/scenario';
 import { getState } from '../../engine/compute';
 import { key } from '../../engine/l2';
 import { isPhysical } from '../../engine/devices';
-import { isIp, isValidMask, maskToPrefix } from '../../engine/ip';
+import { isIp, isValidMask, maskToPrefix, sameSubnet } from '../../engine/ip';
 import type { Device, Iface } from '../../engine/types';
 import { Badge, Button, Callout, Code, Field, Input, Select, Toggle } from '../ui';
 import { saveStartup, isModified } from '../../engine/cli/ios';
@@ -56,7 +56,7 @@ export function IosGui({ dev }: { dev: Device }) {
         </div>
         <div className="flex gap-2">
           <Input value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="enable secret" type="password" />
-          <Button onClick={() => (run(`enable secret ${secret}`), setSecret(''))} disabled={!secret}>
+          <Button onClick={() => (run(`enable ${dev.ios!.asa ? 'password' : 'secret'} ${secret}`), setSecret(''))} disabled={!secret}>
             Set enable secret
           </Button>
         </div>
@@ -133,7 +133,7 @@ export function IosGui({ dev }: { dev: Device }) {
                   <span>
                     ip route {r.prefix} {r.mask} {r.nextHop || r.iface} {r.ad !== 1 ? r.ad : ''}
                   </span>
-                  <button className="cursor-pointer text-bad" onClick={() => run(`no ip route ${r.prefix} ${r.mask} ${r.nextHop || r.iface}`)} aria-label="Remove route">
+                  <button className="cursor-pointer text-bad" onClick={() => run(dev.ios!.asa ? `no route ${dev.interfaces.find((i) => i.name === r.iface)?.zone ?? 'outside'} ${r.prefix} ${r.mask} ${r.nextHop}` : `no ip route ${r.prefix} ${r.mask} ${r.nextHop || r.iface}`)} aria-label="Remove route">
                     <Trash2 size={14} />
                   </button>
                 </div>
@@ -143,7 +143,7 @@ export function IosGui({ dev }: { dev: Device }) {
                 <Input value={rt.mask} onChange={(e) => setRt({ ...rt, mask: e.target.value })} placeholder="Mask" />
                 <Input value={rt.nh} onChange={(e) => setRt({ ...rt, nh: e.target.value })} placeholder="Next hop / exit if" />
               </div>
-              <Button disabled={!isIp(rt.prefix) || !isValidMask(rt.mask) || !rt.nh} onClick={() => run(`ip route ${rt.prefix} ${rt.mask} ${rt.nh}`)}>
+              <Button disabled={!isIp(rt.prefix) || !isValidMask(rt.mask) || !rt.nh} onClick={() => run(dev.ios!.asa ? `route ${dev.interfaces.find((i) => i.ip && i.mask && isIp(rt.nh) && sameSubnet(i.ip, rt.nh, i.mask))?.zone ?? 'outside'} ${rt.prefix} ${rt.mask} ${rt.nh}` : `ip route ${rt.prefix} ${rt.mask} ${rt.nh}`)}>
                 <Plus size={14} /> Add static route
               </Button>
             </>

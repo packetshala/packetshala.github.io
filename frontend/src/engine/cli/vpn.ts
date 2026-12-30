@@ -1,5 +1,6 @@
 // CLI for tunnel interfaces (GRE) and IPsec site-to-site VPN.
 import { keep } from './keep';
+import { ezvpnLines } from './security';
 import type { CryptoMapEntry, Device, Iface, IosConfig, IsakmpPolicy, Packet, Topology } from '../types';
 import type { Args } from './parser';
 import type { CliCtx } from './ios';
@@ -440,7 +441,12 @@ export function cryptoLines(ios: IosConfig): string[] {
   for (const k of o.keys) L.push(`crypto isakmp key ${k.key} address ${k.ip}${k.mask ? ' ' + k.mask : ''}`);
   for (const s of o.sets) L.push(`crypto ipsec transform-set ${s.name} ${s.transforms.join(' ')}`, ...(s.mode ? [` mode ${s.mode}`] : []), '!');
   for (const p of o.profiles) L.push(`crypto ipsec profile ${p.name}`, ...(p.sets.length ? [` set transform-set ${p.sets.join(' ')}`] : []), '!');
+  L.push(...ezvpnLines(ios));
   for (const m of [...o.maps].sort((x, y) => x.name.localeCompare(y.name) || x.seq - y.seq)) {
+    if (m.dyn) {
+      L.push(`crypto map ${m.name} ${m.seq} ipsec-isakmp dynamic ${m.dyn}`, '!');
+      continue;
+    }
     L.push(`crypto map ${m.name} ${m.seq} ipsec-isakmp`);
     if (m.desc) L.push(` description ${m.desc}`);
     if (m.peer) L.push(` set peer ${m.peer}`);

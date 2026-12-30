@@ -1,4 +1,17 @@
-**What is new in 2.12.0: WAN**
+**What is new in 2.13.0: firewalls and security**
+
+- **Cisco ASA with its own commands:** `nameif`, `security-level`, `route outside 0 0`, `object network` and `object-group`, `nat (inside,outside)`, `access-list` with subnet masks, `access-group`, inspection (`inspect icmp`), `dhcpd`, management with `ssh` and `aaa`, its own `show running-config`, `show nat`, `show xlate`, `show nameif`. New model: ASA 5505 with switch ports.
+- **VPN:** site-to-site between an ASA and a router. **Remote access:** a PC has a VPN client, and a router (Easy VPN) or ASA lets it into the office, also from behind a home router, with split tunnel.
+- **Zone-based firewall** on routers: zones, `class-map type inspect`, `policy-map type inspect`, zone pairs, and the zone self. The older **CBAC** (`ip inspect`) works too.
+- **IPS** on routers: categories, signatures such as 2004 (ping), alarms and `deny-packet-inline`.
+- **802.1X:** a switch port stays closed until the PC logs in, checked by a RADIUS server. With guest VLAN and VLAN for failed logins.
+- **Access lists on switch ports** (port ACL).
+- **Fixed:** the comment lines (`!`) of a pasted configuration no longer give "Invalid input" in the terminal.
+- **36 new commands** in the Command Reference (now 506).
+- New firewalls that you place are an ASA 5506-X. The simple firewall FW-4 with its rule table is still there (Physical tab), and old projects work as before.
+- **Honest limits:** no real encryption is calculated. The ASA has no contexts, no failover and no web pages (ASDM, WebVPN). The IPS knows five ICMP signatures.
+
+**Also in 2.12.0: WAN**
 
 - **Frame Relay:** the WAN cloud is a Frame Relay switch now. Virtual circuits with DLCIs, LMI (cisco, ansi, q933a), inverse ARP, static maps, point-to-point and multipoint sub-interfaces. `show frame-relay map`, `pvc` and `lmi` tell what is wrong.
 - **OSPF without broadcasts:** the network types non-broadcast and point-to-multipoint, with `neighbor`. **Split horizon** has an effect in EIGRP and RIP, and can be switched off.

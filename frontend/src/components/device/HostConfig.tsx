@@ -1,3 +1,5 @@
+import { dot1xTick } from '../../engine/security';
+import { getState } from '../../engine/compute';
 import { NIC_LABEL, nicsOf, setNics, type NicKind } from '../../engine/hardware';
 import { clientNic } from '../../engine/dhcp';
 import { SECURITY, addWifiCard, channelOf, dbm, isEnt, metres, removeWifiCard, scan, setMobileData, simOf, wifiLogin, wifiSpeed, wifiState } from '../../engine/wifi';
@@ -129,6 +131,7 @@ export function HostConfig({ dev }: { dev: Device }) {
         <p className="text-xs text-muted">Only the commands of the Command Prompt change; the network settings stay the same. Type help there to see the list.</p>
       </section>}
       {(dev.type === 'laptop' || (dev.wifi && !isMobile(dev.type))) && <WifiForm dev={dev} onApply={bump} />}
+      {['pc', 'laptop'].includes(dev.type) && <PortLogin dev={dev} onApply={bump} />}
       {['pc', 'server', 'printer', 'laptop'].includes(dev.type) && <NetworkCards dev={dev} onApply={bump} />}
       {['pc', 'server', 'printer'].includes(dev.type) && (
         <Button
@@ -143,6 +146,48 @@ export function HostConfig({ dev }: { dev: Device }) {
         </Button>
       )}
     </div>
+  );
+}
+
+/** 802.1X supplicant: the login at the switch port */
+function PortLogin({ dev, onApply }: { dev: Device; onApply: () => void }) {
+  const topo = useSim((s) => s.topo);
+  const h = dev.host!;
+  const [f, setF] = useState({ user: h.dot1x?.user ?? '', pw: h.dot1x?.pw ?? '' });
+  const set = (on: boolean) => {
+    h.dot1x = { on, ...f };
+    topo.rev++;
+    dot1xTick(topo, getState(topo));
+    onApply();
+  };
+  const port = Object.values(topo.devices).flatMap((d) => Object.entries(d.runtime.dot1x ?? {}).filter(([, r]) => r.mac && dev.interfaces.some((i) => i.mac === r.mac)).map(([n, r]) => ({ d, n, r })))[0];
+  return (
+    <section className="space-y-2">
+      <h4 className="font-semibold">Login at the switch port (802.1X)</h4>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="802.1X user">
+          <Input value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} />
+        </Field>
+        <Field label="802.1X password">
+          <Input type="password" value={f.pw} onChange={(e) => setF({ ...f, pw: e.target.value })} />
+        </Field>
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" disabled={!f.user} onClick={() => set(true)}>
+          Log in
+        </Button>
+        {h.dot1x?.on && (
+          <Button size="sm" variant="ghost" onClick={() => set(false)}>
+            Log out
+          </Button>
+        )}
+      </div>
+      {port && (
+        <Callout tone={port.r.ok ? 'ok' : 'warn'}>
+          {port.d.name} {port.n}: {port.r.ok ? `authorized${port.r.vlan ? ` in VLAN ${port.r.vlan}` : ''}` : `not authorized, ${port.r.why}`}
+        </Callout>
+      )}
+    </section>
   );
 }
 

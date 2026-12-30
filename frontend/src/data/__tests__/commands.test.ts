@@ -12,9 +12,10 @@ it('every reference example runs in PacketShala', () => {
   for (const r of COMMAND_REF) {
     const sw = switchCats.includes(r.category) || switchCmds.test(r.cmd) || /switchport/.test(r.purpose + r.syntax);
     const l3 = /ip routing|no switchport|trunk encapsulation|power inline/.test(r.cmd);
-    const type = l3 ? 'l3switch' : sw ? 'switch' : 'router';
+    const asa = r.category === 'ASA firewall';
+    const type = asa ? 'firewall' : l3 ? 'l3switch' : sw ? 'switch' : 'router';
     const topo = emptyTopology();
-    const d = createDevice(topo, type);
+    const d = createDevice(topo, type, asa ? { model: 'ASA5506-X' } : {});
     topo.devices[d.id] = d;
     const s = new Session(topo, d.id);
     const pre: Record<string, string[]> = {

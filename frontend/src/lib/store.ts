@@ -380,7 +380,7 @@ export const useSim = create<SimState>((set, get) => ({
   past: [],
   future: [],
   clipboard: null,
-  newModels: { ...DEFAULT_MODEL },
+  newModels: { ...DEFAULT_MODEL, firewall: 'ASA5506-X' }, // the labs use the simple model
   load: (t, meta = {}) => {
     resetSessions();
     begin(t);

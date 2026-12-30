@@ -1,5 +1,8 @@
 // Layer-3 packet simulation: routing decisions, ARP, NAT/PAT, ACLs, firewall
 // policy, ICMP errors. Used by ping, traceroute and application checks.
+import { VPN_IF, vpnClient, vpnTakes } from './vpnclient';
+import { asaCheck, asaSelf } from './asa';
+import { inspected, ipsCheck, portAcl, zoneCheck } from './security';
 import { ttyOf } from './cables';
 import { wanNext } from './wan';
 import type { Device, Iface, NatEntry, Packet, SimMsg, SimStep, Topology } from './types';
@@ -131,9 +134,13 @@ const ribOf = (st: DerivedState, d: Device, vrf: string | undefined) => (vrf ? s
 
 function routeLookup(ctx: SimCtx, d: Device, dst: string, vrf?: string): Egress | { error: string; icmp?: boolean } {
   const st = ctx.st;
+  if (d.runtime.vpn?.ok) {
+    const i = findIface(d, VPN_IF);
+    if (i?.ip && vpnTakes(ctx.topo, d, dst) && !l3Ifaces(d, st).some((x) => x !== i && sameSubnet(dst, x.ip!, x.mask!))) return { iface: i, nextHop: dst };
+  }
   if (d.host?.pppGw && (d.host.pppoe?.on || d.host.dial?.on)) {
     // a PC with a PPP connection sends everything there that is not in its own network
-    const p = d.interfaces.find((i) => (i.kind === 'dialer' || i.kind === 'modem') && i.ip && !!st.up.get(key(d.id, i.name))?.proto);
+    const p = d.interfaces.find((i) => ((i.kind === 'dialer' && i.name !== VPN_IF) || i.kind === 'modem') && i.ip && !!st.up.get(key(d.id, i.name))?.proto);
     if (p && !l3Ifaces(d, st).some((i) => i !== p && sameSubnet(dst, i.ip!, i.mask!))) return { iface: p, nextHop: d.host.pppGw };
   }
   if (isHostType(d.type) || d.type === 'ap' || d.type === 'wlc' || d.type === 'switch' || (d.type === 'l3switch' && !deviceRoutes(d))) {
@@ -382,8 +389,10 @@ function natOutsideToInside(ctx: SimCtx, d: Device, pkt: Packet): Packet | null 
   return null;
 }
 
-export function firewallCheck(d: Device, inIf: Iface | undefined, outIf: Iface, pkt: Packet): { permit: boolean; text: string } {
+export function firewallCheck(d: Device, inIf: Iface | undefined, outIf: Iface, pkt: Packet, real = pkt, vpn = false, count = true): { permit: boolean; text: string } {
   if (d.type !== 'firewall' || !d.firewall) return { permit: true, text: '' };
+  const asa = d.ios?.asa;
+  if (asa && !d.firewall.rules.length) return inIf ? asaCheck(d, inIf, outIf, pkt, real, vpn, count) : { permit: true, text: 'traffic from the firewall itself' };
   if (pkt.reply) return { permit: true, text: 'stateful inspection: reply to an existing connection permitted' };
   if (pkt.proto === 'icmp' && pkt.icmpType !== 'echo') return { permit: true, text: 'ICMP error permitted' };
   const fz = inIf?.zone || 'self';
@@ -619,12 +628,18 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
         if (inIf.aclIn && !acl.missing && !fromVpn) {
           const txt = acl.entry ? `"${entryText(d.ios.acls[inIf.aclIn], acl.entry)}"` : 'implicit "deny any" at the end';
           logAcl(ctx, d, inIf.aclIn, acl.entry, pkt, inIf);
-          if (!acl.permit) {
+          const seen = acl.permit ? undefined : inspected(d, inIf, undefined, pkt);
+          if (!acl.permit && !seen) {
             dbgIp(ctx, d, pkt, () => ipText.denied(pkt, inIf));
             step(ctx, d, { kind: 'acl', text: `Inbound ACL ${inIf.aclIn} on ${shortIfName(inIf.name)} DENIES the packet (${txt})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
             return fail(`blocked by inbound ACL ${inIf.aclIn} on ${d.name} ${shortIfName(inIf.name)} (${txt})`, 'unreachable', 13);
           }
-          step(ctx, d, { kind: 'acl', text: `Inbound ACL ${inIf.aclIn} on ${shortIfName(inIf.name)} permits (${txt})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+          step(ctx, d, { kind: seen ? 'fw' : 'acl', text: seen ? `Firewall (ip inspect ${seen}): answer of a connection from inside, so it may pass the ACL ${inIf.aclIn}` : `Inbound ACL ${inIf.aclIn} on ${shortIfName(inIf.name)} permits (${txt})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+        }
+        const bad = inIf.ipsIn ? ipsCheck(topo, d, inIf, 'in', pkt, ctx.commit) : undefined;
+        if (bad) {
+          step(ctx, d, { kind: 'fw', text: `IPS: ${bad}`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
+          return fail(`${d.name}: ${bad}`);
         }
         // "ip verify unicast source reachable-via": is the way back to the sender the same interface (rx), or is there a way at all (any)?
         if (inIf.urpf && !fromVpn) {
@@ -673,6 +688,10 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       }
       if (mine.includes(pkt.dst)) {
         const at = inIf;
+        const self = d.ios?.asa && !fromVpn && inIf.zone ? asaSelf(d, inIf, pkt) : undefined;
+        if (self) return fail(`${d.name}: ${self}`);
+        const z = isRouter && !fromVpn ? zoneCheck(topo, d, inIf, undefined, pkt, ctx.commit) : undefined;
+        if (z && !z.permit) return fail(`${d.name}: zone-based firewall: ${z.text}`);
         if (flow && ctx.commit) flowIngress(topo, d, at, flow, 'Local', undefined, ctx.weight);
         dbgIp(ctx, d, pkt, () => ipText.rcvd(pkt, at));
         dbgIcmp(ctx, d, pkt);
@@ -768,7 +787,8 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
         if (egress.aclOut && !acl.missing) {
           const txt = acl.entry ? `"${entryText(d.ios.acls[egress.aclOut], acl.entry)}"` : 'implicit "deny any" at the end';
           logAcl(ctx, d, egress.aclOut, acl.entry, pkt, inIf);
-          if (!acl.permit) {
+          const seen = acl.permit ? undefined : inspected(d, inIf, egress, pkt);
+          if (!acl.permit && !seen) {
             dbgIp(ctx, d, pkt, () => ipText.denied(pkt, inIf));
             step(ctx, d, { kind: 'acl', text: `Outbound ACL ${egress.aclOut} on ${shortIfName(egress.name)} DENIES the packet (${txt})`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
             return fail(`blocked by outbound ACL ${egress.aclOut} on ${d.name} ${shortIfName(egress.name)} (${txt})`, 'unreachable', 13);
@@ -776,7 +796,14 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
           step(ctx, d, { kind: 'acl', text: `Outbound ACL ${egress.aclOut} on ${shortIfName(egress.name)} permits (${txt})`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
         }
       }
-      const fw = firewallCheck(d, inIf, egress, pkt);
+      const z = d.ios.zones?.length ? zoneCheck(topo, d, inIf, egress, pkt, ctx.commit) : undefined;
+      if (z) {
+        step(ctx, d, { kind: 'fw', text: `Zone-based firewall: ${z.text}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: z.permit ? 'ok' : 'drop' });
+        if (!z.permit) return fail(`${d.name}: zone-based firewall: ${z.text}`);
+      }
+      const out = egress.ipsOut ? ipsCheck(topo, d, egress, 'out', pkt, ctx.commit) : undefined;
+      if (out) return fail(`${d.name}: ${out}`);
+      const fw = firewallCheck(d, inIf, egress, pkt, beforeNat ?? pkt, fromVpn, ctx.commit);
       if (fw.text) {
         if (!fw.permit) {
           step(ctx, d, { kind: 'fw', text: `Firewall: ${fw.text}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt), status: 'drop' });
@@ -806,6 +833,20 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
     const natted = beforeNat;
     beforeNat = undefined;
     // ---------------- tunnel interface and IPsec: the packet travels inside a new packet ----------------
+    if (egress.name === VPN_IF && d.host) {
+      const s = topo.devices[d.runtime.vpn!.server!];
+      const v = d.runtime.vpn!;
+      step(ctx, d, { kind: 'vpn', text: `VPN client: the packet is encrypted and put into a UDP packet to ${v.gw} (port 4500)`, outIface: egress.name, srcIp: pkt.src, dstIp: pkt.dst, proto: 'ESP' });
+      const r = sendPacket(ctx, d.id, { src: '', dst: v.gw!, proto: 'udp', sport: 4500, dport: 4500, ttl: 128, inner: pkt, reply: pkt.reply, app: 'IPsec' }, { noIcmpErrors: true, depth: depth + 1 });
+      ctx.cur = pkt;
+      if (!r.ok || r.device !== s) return fail(`the VPN server ${v.gw} is not reachable any more: ${r.reason ?? 'another device answers'}`);
+      if (ctx.commit) Object.assign(v, { pub: r.pkt.src, port: r.pkt.sport ?? 4500 });
+      step(ctx, s, { kind: 'vpn', text: `${s.name} decrypts the packet of the VPN client; ${pkt.src} -> ${pkt.dst} goes on`, inIface: v.iface, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+      d = s;
+      inIf = findIface(s, v.iface!);
+      fromVpn = true;
+      continue;
+    }
     if (isRouter && d.ios && (egress.kind === 'tunnel' || egress.cryptoMap)) {
       const v = throughTunnel(ctx, d, egress, pkt, depth);
       ctx.cur = pkt;
@@ -833,6 +874,13 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       return fail(nh.error, isRouter ? 'unreachable' : undefined);
     }
     const dstMac = findIface(nh.dev, nh.iface)!.mac;
+    const pa = portAcl(topo, nh.path, pkt, ctx.commit);
+    if (pa) {
+      const cut = nh.path.findIndex((h) => h.device === pa.at.id);
+      describeL2(ctx, nh.path.slice(0, cut + 1), pkt, egress.mac, dstMac);
+      d = pa.at;
+      return fail(pa.reason);
+    }
     describeL2(ctx, nh.path, pkt, egress.mac, dstMac);
     pkt = onTheWire(ctx, nh.path, pkt, qo && { path: qo.path, at: servicePolicy(d, egress, 'out')!.at.name });
     ctx.cur = pkt;
@@ -878,6 +926,15 @@ function throughTunnel(ctx: SimCtx, d: Device, egress: Iface, pkt: Packet, depth
     }
     step(ctx, far, { kind: 'vpn', text: `${far.name} ${shortIfName(f.iface.name)}: the outer header is removed${secure ? ' and the packet is decrypted' : ''}; the original packet ${pkt.src} -> ${pkt.dst} goes on`, inIface: f.iface.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     return { dev: far, iface: f.iface, ipsec: false };
+  }
+  const pc = vpnClient(topo, d, pkt.dst);
+  if (pc) {
+    const v = pc.runtime.vpn!;
+    step(ctx, d, { kind: 'vpn', text: `${pkt.dst} is the VPN client ${pc.name}: the packet is encrypted and sent in a UDP packet to ${v.pub}:${v.port}`, outIface: egress.name, srcIp: egress.ip, dstIp: v.pub, proto: 'ESP' });
+    const r = sendPacket(ctx, d.id, { src: egress.ip!, dst: v.pub!, proto: 'udp', sport: 4500, dport: v.port, ttl: 255, inner: pkt, reply: true, app: 'IPsec' }, { noIcmpErrors: true, depth: depth + 1 });
+    if (!r.ok || r.device !== pc) return { error: `the VPN client ${pc.name} is not reachable: ${r.reason ?? 'another device has got the packet'}` };
+    step(ctx, pc, { kind: 'vpn', text: `VPN client of ${pc.name}: decrypts the packet`, inIface: VPN_IF, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
+    return { dev: pc, iface: findIface(pc, VPN_IF)!, ipsec: true };
   }
   const m = cryptoMatch(d, egress, pkt);
   if (!m) return undefined;

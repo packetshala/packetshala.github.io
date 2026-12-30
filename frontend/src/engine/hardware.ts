@@ -386,6 +386,16 @@ HW_MODELS.push(
     vendor: 'PacketShala',
   }),
   fwModel({
+    id: 'ASA5505',
+    name: 'Cisco ASA 5505',
+    series: 'ASA 5500',
+    year: 2006,
+    era: 'Legacy',
+    summary: '8 switch ports (Ethernet0/0-0/7). The interfaces with names are VLANs: Vlan1 inside, Vlan2 outside. Common in Packet Tracer labs.',
+    ports: range(8).map((i) => ({ ...eth(`Ethernet0/${i}`, FE), sw: true })),
+    vendor: 'Cisco',
+  }),
+  fwModel({
     id: 'ASA5506-X',
     name: 'Cisco ASA 5506-X',
     series: 'ASA 5500-X with FirePOWER',

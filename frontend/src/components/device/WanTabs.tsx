@@ -6,6 +6,7 @@ import { useApp, useSim } from '../../lib/store';
 import { getState } from '../../engine/compute';
 import { mkIface } from '../../engine/devices';
 import { cloudOf } from '../../engine/wan';
+import { vpnConnect, vpnDrop } from '../../engine/vpnclient';
 import type { CloudCfg, Device } from '../../engine/types';
 import { Button, Callout, Field, Input, Select, Tabs } from '../ui';
 import { useBump } from './WifiParts';
@@ -254,6 +255,45 @@ export function DialTab({ dev }: { dev: Device }) {
       <p className="text-xs text-muted">
         The router needs a modem card (WIC-1AM): <span className="font-mono">interface Modem0/0/0</span>, <span className="font-mono">ip address</span>, <span className="font-mono">encapsulation ppp</span>, <span className="font-mono">ppp authentication pap</span>, <span className="font-mono">peer default ip address 10.0.0.2</span>, <span className="font-mono">no shutdown</span>.
       </p>
+    </div>
+  );
+}
+
+export function VpnTab({ dev }: { dev: Device }) {
+  const topo = useSim((s) => s.topo);
+  const bump = useBump();
+  const h = dev.host!;
+  const [f, setF] = useState({ server: h.vpn?.server ?? '', group: h.vpn?.group ?? '', key: h.vpn?.key ?? '', user: h.vpn?.user ?? '', pw: h.vpn?.pw ?? '' });
+  const v = dev.runtime.vpn;
+  const field = (k: keyof typeof f, label: string, secret = false) => (
+    <Field label={label}>
+      <Input type={secret ? 'password' : 'text'} value={f[k]} onChange={(e) => setF({ ...f, [k]: secret ? e.target.value : e.target.value.trim() })} />
+    </Field>
+  );
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="grid grid-cols-2 gap-2">
+        {field('server', 'VPN server (IP address)')}
+        {field('group', 'Group name')}
+        {field('key', 'Group password', true)}
+        {field('user', 'VPN user')}
+        {field('pw', 'VPN password', true)}
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" variant="primary" disabled={!f.server || !f.group} onClick={() => ((h.vpn = { on: true, ...f }), vpnConnect(topo, dev), bump())}>
+          Connect
+        </Button>
+        {h.vpn?.on && (
+          <Button size="sm" onClick={() => ((h.vpn = { on: false, ...f }), vpnDrop(topo, dev), bump())}>
+            Disconnect
+          </Button>
+        )}
+      </div>
+      {h.vpn?.on && v && (
+        <Callout tone={v.ok ? 'ok' : 'warn'}>
+          {v.ok ? `Connected to ${topo.devices[v.server!]?.name}. Your address in the office: ${v.ip}. ${v.split ? 'Only the office networks go through the tunnel (split tunnel).' : 'Everything goes through the tunnel.'}` : `Not connected: ${v.why}`}
+        </Callout>
+      )}
     </div>
   );
 }
