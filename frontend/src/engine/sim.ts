@@ -16,6 +16,10 @@ import { tunnelFor } from './tunnel';
 import { natptOwns, toV6 } from './natpt';
 import { glbpPick } from './fhrp';
 import { policyFor } from './pbr';
+import { runPolicy, servicePolicy, sizeOf, trustPath } from './qos';
+import { meets } from './load';
+import { listening } from './sniff';
+import { FLOW_PORT, flowEgress, flowIngress } from './netflow';
 import { sendPacket6 } from './sim6';
 import { describeL2, newMsg, packetMsg, protoLabel, showFlood, showPath, sayer, step, tcpTalk, type SimCtx, type Walk, wrongDevice } from './steps';
 
@@ -39,7 +43,7 @@ export function newCtx(topo: Topology, commit = true): SimCtx {
 }
 
 /** count the frame on every interface it passes (show interfaces) and note damaged links */
-function countFrames(ctx: SimCtx, path: L2Hop[]) {
+export function countFrames(ctx: SimCtx, path: L2Hop[], bytes = 118) {
   const bump = (dev: string, port: string, dir: 'in' | 'out') => {
     const d = ctx.topo.devices[dev];
     if (!d) return;
@@ -50,6 +54,8 @@ function countFrames(ctx: SimCtx, path: L2Hop[]) {
     const c = (all[port] = all[port] || { in: 0, out: 0, crc: 0, late: 0, coll: 0, lost: 0 });
     const n = ctx.weight ?? 1;
     c[dir] += n;
+    const b = dir === 'in' ? 'inB' : 'outB';
+    c[b] = (c[b] ?? 0) + n * bytes;
     if (!p?.issue) return;
     // the first frame is damaged, then one in lossEvery
     const every = p.lossEvery ?? 4;
@@ -68,6 +74,24 @@ function countFrames(ctx: SimCtx, path: L2Hop[]) {
     if (h.inPort) bump(h.device, h.inPort, 'in');
     if (h.outPort) bump(h.device, h.outPort, 'out');
   }
+}
+
+/** the frame leaves: switches may change its mark, full lines make it wait or lose it; a running flow notes its way */
+export function onTheWire(ctx: SimCtx, path: L2Hop[], pkt: Packet, q?: { path: string[]; at: string }): Packet {
+  const p = trustPath(ctx, path, pkt);
+  if (!ctx.trace) countFrames(ctx, path, sizeOf(p) + 18);
+  path.forEach((h, n) => {
+    if (!h.outPort) return;
+    const hop = { dev: h.device, iface: h.outPort, pkt: n ? p : pkt, ...(n === 0 && q ? { path: q.path, at: q.at } : {}), police: n === 0 ? (ctx.pol ?? []) : [], ...(n === 0 && ctx.via ? { via: ctx.via } : {}) };
+    if (n === 0) ctx.pol = [];
+    if (ctx.trace) return void ctx.trace.push(hop);
+    const m = ctx.quiet ? undefined : meets(ctx.topo, hop);
+    if (!m || (m.loss < 0.001 && m.delay < 0.05)) return;
+    ctx.loss = 1 - (1 - (ctx.loss ?? 0)) * (1 - m.loss);
+    ctx.delay = (ctx.delay ?? 0) + m.delay;
+    if (m.loss > 0.005 || m.delay > 5) step(ctx, ctx.topo.devices[h.device], { kind: 'info', text: `The line behind ${shortIfName(h.outPort)} is full: the packet waits about ${Math.round(m.delay)} ms in the queue${m.loss > 0.005 ? `, and ${Math.round(m.loss * 100)} of 100 packets of this kind are lost` : ''}`, outIface: h.outPort, srcIp: pkt.src, dstIp: pkt.dst, status: 'info' });
+  });
+  return p;
 }
 
 /** all IPs owned by a device (up interfaces) */
@@ -534,7 +558,10 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
   const depth = opts.depth ?? 0;
   const originDev = devId;
   const vrf = () => (inIf ? inIf.vrf : pkt0.vrf);
+  let flow: Packet | undefined; // the packet as it came in, for NetFlow
   const fail = (reason: string, icmpType?: 'unreachable' | 'time-exceeded', code?: number): Omit<Delivery, 'range'> => {
+    if (flow && ctx.commit) flowIngress(topo, d, inIf, flow, 'Null', undefined, ctx.weight);
+    flow = undefined;
     step(ctx, d, { kind: 'drop', text: `DROPPED: ${reason}`, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
     const res: Omit<Delivery, 'range'> = { ok: false, pkt, reason, dropAt: d.id, hops };
     if (icmpType === 'unreachable' && inIf?.noUnreach) return res; // "no ip unreachables"
@@ -564,6 +591,7 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       // ---------------- received on inIf ----------------
       const mine = ownedIps(d, st, inIf.vrf ?? '');
       const isRouter = deviceRoutes(d);
+      flow = isRouter && d.ios ? pkt : undefined;
       if (isRouter && d.ios) {
         const plain: Iface = inIf;
         const must = fromVpn ? undefined : mustBeEncrypted(d, plain, pkt);
@@ -585,6 +613,12 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
           const back = lpm(rib, pkt.src);
           const via = back?.nh.some((h) => h.iface === inIf!.name || (!h.iface && h.ip && lpm(rib, h.ip, back)?.nh.some((x) => x.iface === inIf!.name)));
           if (!back || back.mask === '0.0.0.0' ? inIf.urpf === 'any' || !via : inIf.urpf === 'rx' && !via) return fail(`${d.name}: unicast reverse path forwarding drops the packet: the source ${pkt.src} is not reachable ${inIf.urpf === 'rx' ? `through ${shortIfName(inIf.name)}` : 'at all'} (a false source address?)`);
+        }
+        const qi = runPolicy(ctx, d, inIf, 'in', pkt, inIf);
+        if (qi?.drop) return fail(qi.drop);
+        if (qi) {
+          pkt = qi.pkt;
+          ctx.pol?.push(...qi.police);
         }
         if (inIf.nat === 'outside') {
           const np = natOutsideToInside(ctx, d, pkt);
@@ -620,6 +654,7 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       }
       if (mine.includes(pkt.dst)) {
         const at = inIf;
+        if (flow && ctx.commit) flowIngress(topo, d, at, flow, 'Local', undefined, ctx.weight);
         dbgIp(ctx, d, pkt, () => ipText.rcvd(pkt, at));
         dbgIcmp(ctx, d, pkt);
         step(ctx, d, { kind: 'deliver', text: `Packet delivered to ${d.name} (${pkt.dst})`, inIface: inIf.name, srcIp: pkt.src, dstIp: pkt.dst, proto: protoLabel(pkt) });
@@ -732,6 +767,20 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
       }
     }
 
+    const qo = isRouter && d.ios ? runPolicy(ctx, d, egress, 'out', pkt, inIf) : undefined;
+    if (qo?.drop) return fail(qo.drop);
+    if (qo) {
+      pkt = qo.pkt;
+      ctx.cur = pkt;
+      ctx.pol?.push(...qo.police);
+    }
+    if (pkt.group !== undefined) pkt = { ...pkt, group: undefined };
+    if (isRouter && d.ios && ctx.commit) {
+      if (flow) flowIngress(topo, d, inIf, flow, egress.name, eg.nextHop, ctx.weight);
+      flowEgress(topo, d, egress, pkt, inIf?.name, eg.nextHop, ctx.weight);
+    }
+    ctx.via = isRouter && d.ios && ctx.trace ? { inIf: inIf?.name, nh: eg.nextHop, inPkt: flow, egress: egress.name } : undefined;
+    flow = undefined;
     fromVpn = false;
     const natted = beforeNat;
     beforeNat = undefined;
@@ -764,7 +813,8 @@ function walk(ctx: SimCtx, devId: string, pkt0: Packet, opts: SendOpts): Omit<De
     }
     const dstMac = findIface(nh.dev, nh.iface)!.mac;
     describeL2(ctx, nh.path, pkt, egress.mac, dstMac);
-    countFrames(ctx, nh.path);
+    pkt = onTheWire(ctx, nh.path, pkt, qo && { path: qo.path, at: servicePolicy(d, egress, 'out')!.at.name });
+    ctx.cur = pkt;
     d = nh.dev;
     inIf = findIface(d, nh.iface);
     // the Internet remembers where each source came from (return routing)
@@ -863,6 +913,8 @@ export interface PingResult {
   srcIp?: string;
   unreachableFrom?: string;
   lossy?: boolean; // packets are lost on a damaged link
+  delay?: number; // ms that the packet and its answer wait in full queues
+  full?: number; // full lines: part of the packets that is lost (0 ... 1)
 }
 
 let icmpId = 1;
@@ -913,15 +965,25 @@ export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts
   let unreachableFrom: string | undefined;
   let stable: string | null = null;
   let lossEvery: number | undefined;
+  let varies = listening(topo); // somebody looks at every single packet
+  let full = 0;
+  let delay: number | undefined;
+  let sum = 0.5; // full lines: the losses are spread evenly
+  const dropped = () => {
+    sum += full;
+    if (sum < 1) return false;
+    sum -= 1;
+    return true;
+  };
   for (let i = 0; i < count; i++) {
     // a damaged link loses one packet in N
-    const lost = lossEvery !== undefined && (i + 2) % lossEvery === 0;
+    const lost = (lossEvery !== undefined && (i + 2) % lossEvery === 0) || (full > 0 && dropped());
     if (stable !== null) {
       results.push(stable === '!' && lost ? '.' : stable);
       continue;
     }
     // from the second echo on nothing changes any more: one walk stands for all the others
-    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, i === 1 ? { ...opts, weight: count - 1 } : opts);
+    const { ctx, fwd, back } = echoOnce(topo, srcId, dst, i === 1 && !varies ? { ...opts, weight: count - 1 } : opts);
     srcIp = srcIp || fwd.pkt.src;
     let r: string;
     if (fwd.ok && back && back.ok && back.device?.id === srcId) {
@@ -941,13 +1003,32 @@ export function ping(topo: Topology, srcId: string, dst: string, count = 5, opts
     }
     if (i === 0) steps = ctx.steps;
     if (ctx.lossEvery) lossEvery = ctx.lossEvery;
-    if (i >= 1) stable = r;
+    if (ctx.varies) varies = true;
+    if (ctx.loss) full = ctx.loss;
+    if (ctx.delay) delay = ctx.delay;
+    // a policer looks at every packet; without one the next packets have the same fate
+    if (i >= 1 && (!varies || i > 1000)) stable = r;
     results.push(r === '!' && lost ? '.' : r);
   }
   const ok = results.includes('!');
   if (ok) reason = undefined;
-  return { results, replyFrom, ttl, steps, reason, ok, dstIp: dst, srcIp, unreachableFrom, lossy: ok && lossEvery !== undefined };
+  return { results, replyFrom, ttl, steps, reason, ok, dstIp: dst, srcIp, unreachableFrom, lossy: ok && lossEvery !== undefined, delay, full: full || undefined };
 }
+
+/** the times of the answers in ms: on a full line they are long, and every one is different */
+export function echoTimes(r: { results: string[]; delay?: number }): number[] {
+  const d = r.delay ?? 0;
+  return r.results.map((_, k) => (d < 1 ? 0 : Math.max(1, Math.round(d * [1, 0.72, 1.24, 0.9, 1.12, 0.81, 1.05][k % 7]))));
+}
+/** "0/1/4": what IOS writes behind "round-trip min/avg/max" */
+export function minAvgMax(r: { results: string[]; delay?: number }, normal: string): string {
+  const t = echoTimes(r).filter((_, k) => r.results[k] === '!');
+  if ((r.delay ?? 0) < 1 || !t.length) return normal;
+  return `${Math.min(...t)}/${Math.round(t.reduce((a, b) => a + b, 0) / t.length)}/${Math.max(...t)}`;
+}
+/** why some answers are missing or late */
+export const fullLineHint = (r: { full?: number; delay?: number }): string | undefined =>
+  r.full && r.full > 0.005 ? `! PacketShala hint: a line on the way is full, so ${Math.round(r.full * 100)} of 100 packets are lost. Look at "show interfaces" (output rate, Total output drops) or "show policy-map interface".` : (r.delay ?? 0) > 20 ? '! PacketShala hint: a line on the way is full: the packets wait in the queue.' : undefined;
 
 export interface TraceHop {
   ttl: number;
@@ -1028,6 +1109,8 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
     if ((port === 80 || port === 443) && h.services.includes('http')) return { ok: true };
     return no(`${h.name} (${ip}) does not offer service on ${proto}/${port}`);
   }
+  if (port === 162 && proto === 'udp' && isHostType(d.type)) return { ok: true }; // SNMP traps: every PC can show them
+  if (proto === 'udp' && isHostType(d.type) && d.host && port === (d.host.flowPort ?? FLOW_PORT)) return { ok: true }; // NetFlow collector
   if (d.services) {
     const s = d.services;
     const map: Record<number, boolean> = { 53: s.dns.enabled, 80: s.http.enabled, 443: s.http.enabled && s.http.https, 21: s.ftp.enabled, 69: s.tftp.enabled, 123: s.ntp.enabled, 514: s.syslog.enabled, 67: s.dhcp.enabled, 22: !!s.ssh?.enabled, 49: !!s.aaa?.enabled, 1645: !!s.aaa?.enabled, 1812: !!s.aaa?.enabled, 25: !!s.mail?.enabled, 110: !!s.mail?.enabled };
@@ -1047,6 +1130,7 @@ export function serviceListening(d: Device, proto: string, port: number, ip: str
     if (d.ios.tel?.on && (port === 69 || port === (d.ios.tel.port ?? 2000) || port === 1720)) return { ok: true }; // call manager for IP phones
     if (port === 53 && d.ios.extraLines.includes('ip dns server')) return { ok: true };
     if (port === 123 && (d.ios.ntp?.master || d.ios.ntpServers.length)) return { ok: true };
+    if (port === 161) return d.ios.snmpCommunities.length || d.ios.snmp?.users?.length ? { ok: true } : no(`${d.name}: no SNMP agent runs ("snmp-server community NAME ro" starts it)`);
     if ((port === 80 && d.ios.http) || (port === 443 && d.ios.https)) return { ok: true };
     return no(`${d.name}: connection refused on port ${port}`);
   }

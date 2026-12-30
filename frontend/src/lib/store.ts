@@ -475,6 +475,7 @@ export const useSim = create<SimState>((set, get) => ({
     const t = get().topo;
     delete t.devices[id];
     t.links = t.links.filter((l) => l.a.device !== id && l.b.device !== id);
+    if (t.traffic) t.traffic = t.traffic.filter((f) => f.from !== id);
     sessions.delete(id);
     t.rev++;
     set({ selected: null });

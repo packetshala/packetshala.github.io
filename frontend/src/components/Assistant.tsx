@@ -486,7 +486,7 @@ export function AssistantButton({ className, compact, iconOnly }: { className?: 
   const open = useAssistant((s) => s.open);
   const toggle = useAssistant((s) => s.toggle);
   return (
-    <Button size="sm" variant={open ? 'primary' : 'default'} onClick={toggle} className={className} title="AI assistant: ask how to do anything" aria-label="AI assistant">
+    <Button size="sm" variant={open ? 'primary' : 'default'} onClick={toggle} className={className} title="AI assistant: ask how to do anything" aria-label="Ask AI assistant">
       <Sparkles size={14} className="shrink-0" /> {iconOnly ? null : compact ? 'Ask AI' : 'AI Assistant'}
     </Button>
   );

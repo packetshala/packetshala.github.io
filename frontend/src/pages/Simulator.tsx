@@ -166,7 +166,7 @@ function Simulator() {
             <Button size="sm" variant={placing?.type === 'note' ? 'primary' : 'default'} onClick={(e) => set({ placing: placing?.type === 'note' ? null : { type: 'note', sticky: e.ctrlKey || e.metaKey }, pendingConnect: null })} title="Place a note on the canvas (N)">
               <StickyNote size={13} /> Note
             </Button>
-            <Button size="sm" variant={pick ? 'primary' : 'default'} onClick={() => set({ pduPick: pick ? null : {}, placing: null, pendingConnect: null })} title="Send a packet: click the sender, then the receiver, and watch it move (P)" aria-label="Send a packet">
+            <Button size="sm" variant={pick ? 'primary' : 'default'} onClick={() => set({ pduPick: pick ? null : {}, placing: null, pendingConnect: null })} title="Send a packet: click the sender, then the receiver, and watch it move (P)" aria-label="Send packet: click the sender, then the receiver">
               <Mail size={13} /> <span className="max-md:hidden">Send packet</span>
             </Button>
             <DrawMenu />

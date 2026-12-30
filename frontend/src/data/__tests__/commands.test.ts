@@ -5,7 +5,7 @@ import { emptyTopology, createDevice } from '../../engine/devices';
 
 const ERR = /^% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)/;
 const switchCats = ['Switching', 'STP & EtherChannel'];
-const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session|arp access-list|^permit ip mac|mac address-table|dtp|vlan database|vlan id|ip source binding|port-channel|errdisable/;
+const switchCmds = /switchport|cable-diagnostics|counters errors|port-security|dhcp snooping|arp inspection|show interfaces status|spanning|channel|^vtp|monitor session|arp access-list|^permit ip mac|mac address-table|dtp|vlan database|vlan id|ip source binding|port-channel|errdisable|remote-span/;
 
 it('every reference example runs in PacketShala', () => {
   const bad: string[] = [];
@@ -57,6 +57,9 @@ it('every reference example runs in PacketShala', () => {
       timerange: ['enable', 'configure terminal', 'time-range T'],
       vrf: ['enable', 'configure terminal', 'ip vrf T'],
       mst: ['enable', 'configure terminal', 'spanning-tree mst configuration'],
+      cmap: ['enable', 'configure terminal', 'class-map match-any T'],
+      pmap: ['enable', 'configure terminal', 'policy-map T'],
+      pclass: ['enable', 'configure terminal', 'class-map T', 'match any', 'exit', 'policy-map T', 'class T'],
     };
     if (r.cmd === 'clock rate' || r.cmd === 'encapsulation ppp') pre.if = ['enable', 'configure terminal', 'interface s0/1/0'];
     if (r.cmd === 'ppp authentication') pre.if = ['enable', 'configure terminal', 'interface s0/1/0', 'encapsulation ppp'];

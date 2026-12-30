@@ -1,4 +1,5 @@
 // CLI for static port forwarding (NAT), STP root / loop guard, VTP, SPAN, IPv6 access lists and DHCPv6.
+import { registerSpan } from './span';
 import { stpGroups } from '../stp';
 import type { Dhcp6Pool, Iface, IosConfig } from '../types';
 import type { Args } from './parser';
@@ -156,41 +157,7 @@ function registerSwitching(cmd: Reg) {
     c.out.push(p ? `VTP Password: ${p}` : 'The VTP password is not configured.');
   }, { devs: SW });
 
-  // ---- SPAN: the configuration is kept, copied frames are not simulated
-  const span = '% PacketShala note: the SPAN session is stored and shown, but the copied frames are not simulated.';
-  cmd('config', 'monitor session <num:n:1-66> source interface <rest:x>', (c, a) => {
-    const m = /^(.+?)(?:\s+(both|rx|tx))?$/i.exec(str(a, 'x').trim())!;
-    const i = findIface(c.d, m[1].replace(/\s+/g, ''));
-    if (!i) return void c.out.push('% Invalid interface');
-    setLine(c, new RegExp(`^monitor session ${a.n} source interface ${i.name}( |$)`), `monitor session ${a.n} source interface ${i.name}${m[2] ? ' ' + m[2].toLowerCase() : ''}`);
-    c.out.push(span);
-  }, { devs: SW, approx: true });
-  cmd('config', 'monitor session <num:n:1-66> source vlan <vlist:v>', (c, a) => {
-    setLine(c, new RegExp(`^monitor session ${a.n} source vlan `), `monitor session ${a.n} source vlan ${str(a, 'v')}`);
-    c.out.push(span);
-  }, { devs: SW, approx: true });
-  cmd('config', 'monitor session <num:n:1-66> destination interface <if:if>', (c, a) => {
-    const i = findIface(c.d, str(a, 'if'));
-    if (!i) return void c.out.push('% Invalid interface');
-    setLine(c, new RegExp(`^monitor session ${a.n} destination `), `monitor session ${a.n} destination interface ${i.name}`);
-  }, { devs: SW, approx: true });
-  cmd('config', 'no monitor session <num:n:1-66>', (c, a) => setLine(c, new RegExp(`^monitor session ${a.n} `)), { devs: SW, approx: true });
-  const showSpan = (c: CliCtx, only?: string) => {
-    const ids = [...new Set(ios(c).extraLines.filter((l) => l.startsWith('monitor session ')).map((l) => l.split(' ')[2]))].filter((x) => !only || x === only).sort();
-    if (!ids.length) return void c.out.push('No SPAN configuration is present in the system.');
-    for (const id of ids) {
-      const l = ios(c).extraLines.filter((x) => x.startsWith(`monitor session ${id} `));
-      const src = l.filter((x) => x.includes(' source interface ')).map((x) => x.split(' source interface ')[1].split(' '));
-      const vl = l.find((x) => x.includes(' source vlan '));
-      const dst = l.find((x) => x.includes(' destination '))?.split(' destination interface ')[1];
-      c.out.push(`Session ${id}`, '---------', 'Type                     : Local Session');
-      if (src.length) c.out.push('Source Ports             :', ...src.map(([p, d]) => `    ${pad(d === 'rx' ? 'RX Only' : d === 'tx' ? 'TX Only' : 'Both', 21)}: ${shortIfName(p)}`));
-      if (vl) c.out.push(`Source VLANs             : ${vl.split(' source vlan ')[1]}`);
-      c.out.push(`Destination Ports        : ${dst ? shortIfName(dst) : '(none)'}`, '    Encapsulation        : Native', '          Ingress        : Disabled', '');
-    }
-  };
-  cmd(EXEC, 'show monitor', (c) => showSpan(c), { devs: SW, approx: true });
-  cmd(EXEC, 'show monitor session <num:n:1-66>', (c, a) => showSpan(c, String(Number(a.n))), { devs: SW, approx: true });
+  registerSpan(cmd);
 }
 
 /** why a neighbour switch does not take the VLAN list */

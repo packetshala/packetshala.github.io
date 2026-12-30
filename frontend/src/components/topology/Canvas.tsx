@@ -37,6 +37,8 @@ import { edgeLayout, midLabelOffset } from './edgeLabels';
 import { center, ICON_BOX, type Internal } from './geometry';
 import { PacketLayer, useFollowPacket, useStayInSight, type Lanes } from './PacketLayer';
 import { stepColor, wayOn } from './flowStyle';
+import { loadsOf } from '../../engine/load';
+import { rateText } from '../device/TrafficTab';
 import { hostPart, linkAddressing, problemLabel, problemText, showsIpOnCable } from '../../engine/portmap';
 import { Map as MapIcon } from 'lucide-react';
 import { create } from 'zustand';
@@ -72,6 +74,8 @@ export type LinkEdge = Edge<
     net?: string;
     /** the two ends do not fit together (different subnets, masks, same IP) */
     warn?: { label: string; text: string };
+    /** running traffic: how full the cable is, in percent */
+    load?: { pct: number; text: string };
   },
   'link'
 >;
@@ -397,6 +401,11 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
   const midText = data.warn ? `! ${data.warn.label}` : data.net;
   const portBoxes = data.showPorts && data.link.cable !== 'wireless' ? L.boxes : [];
   const midOff = midText ? midLabelOffset(midText, len, exitA, exitB, ux, uy, portBoxes) : null;
+  // the load of the cable: on the cable when there is room between the port labels, else beside it, away from the subnet
+  const loadText = data.load ? (data.load.pct > 100 ? 'full' : `${Math.max(1, data.load.pct)} %`) : '';
+  const room = portBoxes.length && L.inLine ? portBoxes[1].along - portBoxes[1].ha - portBoxes[0].along - portBoxes[0].ha : Infinity;
+  const loadW = Math.abs(ux) * (loadText.length * 6.3 + 12) + Math.abs(uy) * 16;
+  const loadOff = room > loadW + 6 ? { dx: 0, dy: 0 } : midOff ? { dx: -midOff.dx, dy: -midOff.dy } : { dx: -uy * 15, dy: ux * 15 };
   if (!midOff && hasIp && !data.warn) {
     // no room for the subnet: write the whole address at each end instead, if that fits
     const full = layout(data.ipA?.full, data.ipB?.full);
@@ -490,6 +499,18 @@ const LinkEdgeView = memo(function LinkEdgeView({ id, source, target, data, sele
         <EdgeLabelRenderer>
           <PortLabel x={posA.x} y={posA.y} linkId={data.link.id} end="a" off={offA} port={portA + dceA} ip={ipA} k={keyA} owner={sn.data && 'dev' in sn.data ? (sn.data as { dev: Device }).dev.name : ''} full={data.link.a.iface} lit={hoverK === keyA} />
           <PortLabel x={posB.x} y={posB.y} linkId={data.link.id} end="b" off={offB} port={portB + dceB} ip={ipB} k={keyB} owner={tn.data && 'dev' in tn.data ? (tn.data as { dev: Device }).dev.name : ''} full={data.link.b.iface} lit={hoverK === keyB} />
+        </EdgeLabelRenderer>
+      )}
+      {data.load && (
+        <EdgeLabelRenderer>
+          <div
+            className={cx('nodrag nopan pointer-events-auto absolute cursor-help rounded border bg-panel px-1 font-mono text-[10px] leading-tight font-semibold', data.load.pct > 100 ? 'border-bad text-bad' : data.load.pct >= 80 ? 'border-warn text-warn' : 'border-ok text-ok')}
+            style={{ transform: `translate(-50%,-50%) translate(${mid.x + loadOff.dx}px,${mid.y + loadOff.dy}px)` }}
+            title={data.load.text}
+            data-testid="link-load"
+          >
+            {loadText}
+          </div>
         </EdgeLabelRenderer>
       )}
       {midText && (
@@ -695,6 +716,14 @@ export function buildFlow(
     }
   }
   const regs = Object.values(topo.devices).some((d) => d.type === 'ipphone') ? phoneRegs(topo) : undefined;
+  // running traffic (traffic generators, calls): the fuller direction of every cable
+  const { ports } = loadsOf(topo);
+  const loadOn = (l: Link): NonNullable<LinkEdge['data']>['load'] => {
+    const [best] = [l.a, l.b].flatMap((e) => { const p = ports.get(`${e.device}|${e.iface}`); return p ? [{ e, p }] : []; }).sort((x, y) => y.p.offered / y.p.cap - x.p.offered / x.p.cap);
+    if (!best) return undefined;
+    const { e, p } = best;
+    return { pct: Math.round((p.offered / p.cap) * 100), text: `${topo.devices[e.device].name} ${shortIfName(e.iface)} sends ${rateText(p.sent)} of ${rateText(p.cap)}${p.offered > p.sent * 1.001 ? `; ${rateText(p.offered)} want to go out` : ''}` };
+  };
   const nodes: AnyNode[] = Object.values(topo.devices).map((d) => ({
     id: d.id,
     type: 'device',
@@ -733,6 +762,7 @@ export function buildFlow(
           bState: isConsoleCable(l.cable) ? (st.off.has(l.b.device) ? 'down' : 'up') : endState(st, l.b.device, l.b.iface),
           showPorts: opts.showPorts,
           ...addr.get(l.id),
+          load: ports.size ? loadOn(l) : undefined,
         },
       });
     });

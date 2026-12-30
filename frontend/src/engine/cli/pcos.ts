@@ -6,7 +6,7 @@ import { isMulticast, manyOut, manyView, pingMany } from '../many';
 import type { Device, DnsType, Iface } from '../types';
 import type { Session } from './session';
 import { dnsView, pingView, traceView } from '../flow';
-import { ping, traceroute, appRequest } from '../sim';
+import { echoTimes, fullLineHint, ping, traceroute, appRequest } from '../sim';
 import { dhcpRelease, dhcpRenew, dnsQuery, dnsResolve, dnsServerOf, httpGet, type DnsQuery } from '../services';
 import { getState } from '../compute';
 import { key } from '../l2';
@@ -238,7 +238,8 @@ export const WIN_HELP = `
   scp <file> <user>@<host>:<file>  Secure copy (also from a router with "ip scp server enable")
   tftp <host> put|get <file>       TFTP client
   dir, type <file>                 Files on this PC
-  tnc <host> -port <n>             Test one TCP port (PowerShell Test-NetConnection)`;
+  tnc <host> -port <n>             Test one TCP port (PowerShell Test-NetConnection)
+  snmpwalk -v 2c -c <community> <host> interfaces   Read a device with SNMP (also snmpget, snmpset)`;
 
 /** returns true when the command was handled here */
 export function runWinExtra(s: Session, args: string[], out: string[]): boolean {
@@ -372,6 +373,7 @@ const LINUX_HELP = `Linux commands (PacketShala simulated host):
   curl http://<host>/                       Fetch a web page
   ssh <user>@<host>, scp, sftp, ftp         Remote login and file transfer
   ansible-playbook -i hosts.ini site.yml    Run a playbook (files: Ansible tab)
+  snmpwalk -v 2c -c <community> <host> system   Read a device with SNMP (also snmpget, snmpset)
   ls, cat <file>, hostname, clear`;
 const MAC_HELP = `macOS commands (PacketShala simulated host):
   ifconfig [en0]                            Addresses and link state
@@ -389,6 +391,7 @@ const MAC_HELP = `macOS commands (PacketShala simulated host):
   curl http://<host>/                       Fetch a web page
   ssh <user>@<host>, scp, sftp, ftp         Remote login and file transfer
   ansible-playbook -i hosts.ini site.yml    Run a playbook (files: Ansible tab)
+  snmpwalk -v 2c -c <community> <host> system   Read a device with SNMP (also snmpget, snmpset)
   ls, cat <file>, hostname, clear`;
 
 function v6Of(s: Session, i: Iface) {
@@ -517,8 +520,9 @@ function unixPing(s: Session, o: ReturnType<typeof parsePing>, out: string[]) {
   }
   const r = ping(s.topo, d.id, r0.ip!, o.count, { size: o.size + 28, df: o.df });
   out.push(`PING ${o.host} (${r0.ip}) ${o.size}(${o.size + 28}) bytes of data.`);
+  const ms = echoTimes(r);
   r.results.forEach((x, k) => {
-    if (x === '!') out.push(`${o.size + 8} bytes from ${r0.ip}: icmp_seq=${k + 1} ttl=${r.ttl} time=0.${40 + (k % 9)} ms`);
+    if (x === '!') out.push(`${o.size + 8} bytes from ${r0.ip}: icmp_seq=${k + 1} ttl=${r.ttl} time=${ms[k] || '0'}.${40 + (k % 9)} ms`);
     else if (x === 'U') out.push(`From ${r.unreachableFrom} icmp_seq=${k + 1} Destination Host Unreachable`);
     else if (x === 'M') out.push(`From ${r.unreachableFrom} icmp_seq=${k + 1} Frag needed and DF set`);
     else if (isMac(d)) out.push(`Request timeout for icmp_seq ${k}`);
@@ -526,6 +530,7 @@ function unixPing(s: Session, o: ReturnType<typeof parsePing>, out: string[]) {
   const ok = r.results.filter((x) => x === '!').length;
   out.push('', `--- ${o.host} ping statistics ---`, `${o.count} packets transmitted, ${ok} received, ${Math.round(((o.count - ok) / o.count) * 100)}% packet loss`);
   if (!r.ok && r.reason) out.push(`! PacketShala hint: ${r.reason}`);
+  else if (fullLineHint(r)) out.push(fullLineHint(r)!);
   s.lastSim = pingView(d, r, { name: o.host, before: 'steps' in r0 ? r0.steps : [] });
 }
 

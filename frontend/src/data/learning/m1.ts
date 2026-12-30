@@ -695,7 +695,7 @@ Speed mismatch ho to link **down** ho jaata hai. Dono side auto rakho ya dono sa
         { q: 'What does a VRF give a router?', o: ['More interfaces', 'Several separate routing tables', 'Faster CPU', 'A virtual IP for HSRP'], a: 1, e: 'Each VRF is its own routing and forwarding table; subnets may overlap between VRFs.' },
         { q: 'How do VMs on one host usually connect to the physical network?', o: ['Through a virtual switch and the physical NIC', 'Directly to the router', 'Through a console cable', 'They cannot'], a: 0, e: 'vNIC -> vSwitch -> physical NIC (often a trunk).' },
       ],
-      exercise: 'PacketShala does not simulate hypervisors, containers or VRFs. Draw one server with three VMs in VLAN 10 and 20, its vSwitch, and the trunk to a switch, then build the switch side in PacketShala: VLAN 10 and 20 and a trunk port toward the host, plus a Server on a VLAN 10 access port standing in for one VM.',
+      exercise: 'PacketShala does not simulate hypervisors or containers. Draw one server with three VMs in VLAN 10 and 20, its vSwitch, and the trunk to a switch, then build the switch side in PacketShala: VLAN 10 and 20 and a trunk port toward the host, plus a Server on a VLAN 10 access port standing in for one VM. For the VRFs: on a router enter "ip vrf RED" and "ip vrf BLUE", put one interface into each with "ip vrf forwarding", give both the same address, and compare "show ip route vrf RED" with "show ip route".',
     },
   ],
 };

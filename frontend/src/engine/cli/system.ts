@@ -534,6 +534,7 @@ export const DEBUGS: [string, string][] = [
   ['ipv6 icmp', 'ICMP packet debugging is on'],
   ['ipv6 nd', 'ICMP Neighbor Discovery events debugging is on'],
   ['ip policy', 'Policy routing debugging is on'],
+  ['snmp packets', 'SNMP packet debugging is on'],
   ['ip sla trace', 'IPSLA-INFRA_TRACE: debugging for all operations'],
   ['ipv6 nat', 'IPv6 NAT-PT debugging is on'],
   ['ipv6 rip', 'RIP Routing Protocol debugging is on'],
@@ -1004,13 +1005,27 @@ function registerMisc(cmd: Reg) {
 
   // ---- SNMP
   const snmp = (c: CliCtx) => (ios(c).snmp = ios(c).snmp ?? {});
-  cmd('config', 'snmp-server community <word:n> [{RO|RW|ro|rw}:m] [<word:acl>]', (c, a) => {
+  const community = (c: CliCtx, a: Args) => {
     const o = ios(c);
     const fresh = !o.snmpCommunities.length;
     o.snmpCommunities = o.snmpCommunities.filter((s) => s.name !== str(a, 'n'));
-    o.snmpCommunities.push({ name: str(a, 'n'), mode: ((a.m as string) ?? 'RO').toUpperCase() as 'RO', ...(a.acl ? { acl: str(a, 'acl') } : {}) });
+    o.snmpCommunities.push({ name: str(a, 'n'), mode: ((a.m as string) ?? 'RO').toUpperCase() as 'RO', ...(a.acl ? { acl: str(a, 'acl') } : {}), ...(a.view ? { view: str(a, 'view') } : {}) });
     if (fresh && !c.s.quiet) logMessage(c.topo, c.d, `%SNMP-5-WARMSTART: SNMP agent on host ${hostOf(c.d)} is undergoing a warm start`);
+  };
+  cmd('config', 'snmp-server community <word:n> [{RO|RW|ro|rw}:m] [<word:acl>]', community);
+  cmd('config', 'snmp-server community <word:n> view <word:view> [{RO|RW|ro|rw}:m] [<word:acl>]', community);
+  cmd('config', 'snmp-server trap-source <if:if>', (c, a) => {
+    const i = findIface(c.d, str(a, 'if'));
+    if (!i) return void c.out.push('% Invalid interface');
+    snmp(c).source = i.name;
   });
+  cmd('config', 'no snmp-server trap-source [<if:if>]', (c) => void delete snmp(c).source);
+  for (const l of ['snmp-server ifindex persist', 'snmp-server manager']) {
+    cmd('config', l, (c) => storeLine(c, l), { approx: true });
+    cmd('config', `no ${l}`, (c) => storeLine(c, l, false), { approx: true });
+  }
+  cmd(EXEC, 'show snmp mib ifmib ifindex', (c) => c.out.push(c.d.interfaces.map((i, n) => `${i.name}: Ifindex = ${n + 1}`).join('\n')));
+  cmd(EXEC, 'show snmp engineID', (c) => c.out.push(`Local SNMP engineID: 800000090300${(c.d.interfaces[0]?.mac ?? '').replace(/\W/g, '').toUpperCase()}`, 'Remote Engine ID          IP-addr    Port'));
   cmd('config', 'no snmp-server community <word:n> [{RO|RW|ro|rw}]', (c, a) => void (ios(c).snmpCommunities = ios(c).snmpCommunities.filter((s) => s.name !== str(a, 'n'))));
   cmd('config', 'no snmp-server', (c) => {
     ios(c).snmpCommunities = [];

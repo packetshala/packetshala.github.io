@@ -88,7 +88,7 @@ You do **not** need Node.js to use PacketShala. The user interface is shipped al
 | **Troubleshooting** | 28 tickets (wrong IP or mask, wrong gateway, shutdown interface, broken or too long cable, duplex and speed mismatch, VLAN mismatch, trunk error, static route, OSPF, DHCP, DNS, ACL, NAT, four IPv6 tickets and four office tickets with IP phones, e-mail and a hub, each group on a network of its own). Each has symptoms, hints and a full explanation after you solve it. A *random ticket* combines two faults. |
 | **Office scenarios** | 8 realistic designs (small office, 50-user VLSM office, multi-floor L3 core, guest Wi-Fi, CCTV network, dual ISP, secured DMZ and branch over serial) with 22 challenges. |
 | **Quiz & exams** | Topic quizzes, random quizzes, timed exams with 20, 50 or 100 questions, and practical exams that use the simulator. Includes history, review of wrong answers and weak areas. The bank has more than 300 questions. |
-| **Command reference** | About 419 IOS commands with mode, syntax, examples and notes. Commands that are only approximated are marked. |
+| **Command reference** | About 452 IOS commands with mode, syntax, examples and notes. Commands that are only approximated are marked. |
 | **Notes** | Create, search, bookmark and tag notes. Export them as Markdown or JSON. |
 | **Progress** | Charts of quiz scores and activity, module and lab progress, strong and weak areas, and exam history. |
 | **AI assistant** | A CCNA tutor built in (button at the bottom of the sidebar, and **Ask AI** in the simulator). Ask in Hinglish, Hindi or English: "router aur PC kaise connect karun?", "mera ping kyun fail ho raha hai?", "is lab ka next step?". With *Include my network* ticked it reads a text snapshot of your devices, addresses, cables and running-configs, so it can point at the real mistake; the *network snapshot sent* link under your question shows exactly what was sent. In labs it gives hints before full solutions; it is switched off in practical exams. Needs internet and a key for one of two services (Settings > AI assistant): **Google Gemini** (free tier with per-minute and daily limits; key from aistudio.google.com, no card) or **Claude by Anthropic** (paid per use, a few US cents per question with Claude Opus 5.5, less with Sonnet or Haiku). For Gemini, PacketShala picks the newest Flash model by itself and switches when Google retires a model. It explains and suggests; it cannot change your network, and it can be wrong. |
@@ -116,6 +116,7 @@ Browser (React + TypeScript)                Python (FastAPI)              SQLite
   - IPv6: global, EUI-64 and link-local addresses, `ipv6 unicast-routing`, SLAAC for PCs (prefix from the router advertisement, router link-local as gateway), static IPv6 hosts, Neighbor Discovery (NS/NA, solicited-node multicast), IPv6 static and default routes, OSPFv3 with areas, EIGRP for IPv6, RIPng, prefix delegation, tunnels (manual, 6to4, ISATAP, GRE), ping and traceroute;
   - inter-VLAN routing (router-on-a-stick and SVIs);
   - DHCP (router pools, server pools and relay), DNS (including a forwarder), HTTP and SSH reachability;
+  - QoS (marking, policing, shaping, LLQ, CBWFQ, WRED), running traffic and the load of every line, SNMP, NetFlow, SPAN;
   - NAT and PAT, policy based routing, IP SLA with tracked routes, VRF;
   - standard, extended and named ACLs;
   - a simplified zone firewall, wireless SSIDs and saved or running configuration.
@@ -324,12 +325,13 @@ PacketShala tries hard to be correct for the CCNA syllabus, but it is a model, n
 
 - **Not real Cisco IOS.** Output formats are close to IOS but simplified. Unsupported commands answer `% Invalid input`. Real IOS has thousands of commands; PacketShala implements the ones used in CCNA practice (listed in *Command Reference*).
 - **Simulated, not measured.**
-  - There are no real packets on a wire. The time of the network runs (hellos, ages, spanning tree states, HSRP hold times, leases), but a ping always answers after about one millisecond.
+  - There are no real packets on a wire. The time of the network runs (hellos, ages, spanning tree states, HSRP hold times, leases). A ping answers after about one millisecond, or later when a line on the way is full.
+  - Load: the traffic generators and phone calls are calculated as rates (kbit/s), not packet by packet. From that come the queues, the loss and the delay of QoS.
   - Routing protocols find new routes at once. When a neighbour behind a switch fails, OSPF, EIGRP and RIP notice it at once instead of after the dead timer. Areas, stub areas, NSSA, virtual links, summaries and authentication work.
 - **Hardware models are a port/slot catalogue.** Each model has the real interface names, port counts and slot numbering, but every model runs the same PacketShala engine, so feature differences between real platforms (and things like stacking, RAM or licences) are not simulated. PoE is: a switch model with PoE has a power budget (`show power inline`), and an access point, camera or IP phone set to "Powered by the switch" stays off without it. Panel drawings are original PacketShala illustrations, not product photos (real photos are copyrighted). For PCs, laptops, servers, printers, cameras, access points, wireless routers, cloud and internet the PacketShala interface names stay the same on every model (FastEthernet0, Wireless0, Radio0, Ethernet1-4 ...); the model changes the drawing, port labels and specs. Extra ports a real device has (server NIC 2-4, iDRAC/iLO, USB, HDMI, VGA ...) are drawn and explained on hover but marked "not simulated". HWIC-4ESW-style switch modules on routers are not included.
 - **Approximated features.**
   - HSRP, VRRP and GLBP (state, priority, preempt, tracking), the firewall (simplified security levels and zones), wireless (SSID and password association, no RF) and IP cameras or printers are simplified.
-  - Speed, duplex, cable length and cable faults decide if a link is up, half duplex or damaged. A damaged link loses pings and counts CRC errors or late collisions in a fixed pattern. There is no real signal and no bandwidth.
+  - Speed, duplex, cable length and cable faults decide if a link is up, half duplex or damaged. A damaged link loses pings and counts CRC errors or late collisions in a fixed pattern. There is no real signal.
   - Storm control: the settings and the show output work, but there is no traffic storm in the simulator that it could stop. RA guard, port security, BPDU guard, DHCP snooping and DAI really block.
   - AAA: a server has RADIUS and TACACS+ with clients, keys and users. Rights per command are not simulated.
   - Ansible on a PC (Linux or macOS): a small part written for PacketShala, with the modules ios_command, ios_config, ios_vlans, ios_hostname, ios_facts, ios_ping and debug, variables, loops, `when` and `--check`. No roles, no Jinja filters except `default`.
@@ -337,7 +339,7 @@ PacketShala tries hard to be correct for the CCNA syllabus, but it is a model, n
   - IP phones: a router works as call manager (`telephony-service`). Registration, numbers, dial-peers and the way of the voice packets are simulated, but there is no sound, no voicemail, no SIP phones and no Cisco Unified Communications Manager.
   - E-mail: SMTP and POP3 between PacketShala's own servers. No encryption, no IMAP, no attachments. No message ever leaves the simulator.
   - Hub: one collision domain and half duplex. Collisions are explained and counted only for a duplex mismatch.
-  - `snmp-server` is accepted but has limited effect.
+  - SNMP: about 60 objects of the usual MIBs (system, interfaces, IP, routes, ARP, bridge, CDP, VLANs) with real values. NetFlow: versions 1, 5 and 9 for IPv4, no Flexible NetFlow.
   - IP SLA: the probes icmp-echo, tcp-connect, http and dns with success or failure. No jitter probes and no measured times.
   - VRF: connected and static routes. OSPF, EIGRP, RIP and BGP run in the global table only.
   - With two `ip nat inside source ... interface X overload` rules, PacketShala picks the rule that matches the outgoing interface. Real IOS needs route-maps for that.
@@ -357,4 +359,4 @@ For real-device behaviour, verify important configurations on Cisco Packet Trace
 
 ---
 
-Version 2.8.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).
+Version 2.9.0 · Made for learning · Data stays on your computer (only questions you send to the AI assistant go out).

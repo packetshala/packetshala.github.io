@@ -1,4 +1,5 @@
 // IPv6 commands: addressing, static routes, OSPFv3, show commands, ping/traceroute.
+import { fullLineHint, minAvgMax } from '../sim';
 import { netTime } from '../time';
 import type { Device, Iface, Ospf6Process, Topology } from '../types';
 import type { Args } from './parser';
@@ -328,8 +329,9 @@ export function doPing6(c: CliCtx, host: string, count: number, source?: string,
   c.out.push(r.results.join(''));
   const ok = r.results.filter((x) => x === '!').length;
   if (r.results.includes('B')) c.out.push('! PacketShala note: B = a router on the way sent "Packet too big". Now this router knows the MTU of the way (show ipv6 mtu) and cuts the packets itself.');
-  c.out.push(`Success rate is ${Math.round((ok / count) * 100)} percent (${ok}/${count})${ok ? ', round-trip min/avg/max = 0/1/2 ms' : ''}`);
+  c.out.push(`Success rate is ${Math.round((ok / count) * 100)} percent (${ok}/${count})${ok ? `, round-trip min/avg/max = ${minAvgMax(r, '0/1/2')} ms` : ''}`);
   if (!r.ok && r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
+  else if (fullLineHint(r)) c.out.push(fullLineHint(r)!);
   else if (r.results[0] === '.' && ok) c.out.push('! PacketShala note: the first packet was lost while Neighbor Discovery (NDP) resolved the next-hop MAC address.');
   c.s.lastSim = pingView(c.d, r);
 }

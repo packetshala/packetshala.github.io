@@ -100,6 +100,13 @@ export interface Iface {
   bpdufilter?: boolean;
   stpVlan?: Record<number, { cost?: number; prio?: number }>; // "spanning-tree vlan 10 cost 5"
   stpMst?: Record<number, { cost?: number; prio?: number }>; // "spanning-tree mst 1 cost 5"
+  flowIn?: boolean; // "ip flow ingress"
+  flowOut?: boolean;
+  qosIn?: string; // "service-policy input"
+  qosOut?: string;
+  fairQueue?: [number, number, number]; // "fair-queue": threshold, dynamic queues, reservable queues
+  prioGroup?: number; // "priority-group"
+  custList?: number; // "custom-queue-list"
   stpLink?: 'point-to-point' | 'shared'; // "spanning-tree link-type"
   portfastTrunk?: boolean; // "spanning-tree portfast trunk"
   noPortfast?: boolean; // "spanning-tree portfast disable" (against the global default)
@@ -702,6 +709,93 @@ export interface UserAccount {
   secret?: boolean; // stored with "secret" (hashed display)
 }
 
+/** one line of a class map: "match ip dscp ef", "match not protocol http" */
+export interface ClassMatch {
+  not?: boolean;
+  by: 'acl' | 'any' | 'class' | 'cos' | 'dscp' | 'prec' | 'group' | 'if' | 'dmac' | 'smac' | 'proto';
+  v: string; // list, class, interface, MAC address or protocol
+  list?: number[]; // DSCP, precedence, CoS or group numbers
+  ip?: boolean; // "match ip dscp": IPv4 only
+  http?: { host?: string; url?: string; mime?: string };
+}
+export interface ClassMap {
+  name: string;
+  any?: boolean; // match-any
+  desc?: string;
+  match: ClassMatch[];
+}
+export interface QosShare {
+  kbps?: number;
+  percent?: number;
+  remaining?: number; // percent of what is left
+}
+/** what a policer does with a packet: send, throw away, or send with another mark */
+export interface PoliceAct {
+  do: 'transmit' | 'drop' | 'dscp' | 'prec';
+  v?: number;
+}
+export interface PolicyClass {
+  name: string; // of the class map, or class-default
+  bw?: QosShare; // "bandwidth"
+  prio?: QosShare & { burst?: number }; // "priority": the low latency queue
+  police?: { cir: number; bc: number; be?: number; conform: PoliceAct; exceed: PoliceAct; violate?: PoliceAct }; // bit/s, bytes
+  shape?: number; // "shape average", bit/s
+  limit?: number; // "queue-limit"
+  wred?: 'dscp' | 'prec' | 'plain'; // "random-detect"
+  wredTab?: Record<string, [number, number, number]>; // "dscp 46" -> thresholds and mark probability
+  fair?: boolean;
+  set?: { dscp?: number; prec?: number; cos?: number; group?: number };
+  child?: string; // "service-policy" inside a class
+}
+export interface PolicyMap {
+  name: string;
+  desc?: string;
+  classes: PolicyClass[];
+}
+/** a line of "priority-list" or "queue-list" */
+export interface QueueRule {
+  q: number; // priority: 0 high ... 3 low; custom: 0-16
+  proto?: 'ip' | 'ipv6'; // undefined = "default"
+  list?: number;
+  tcp?: number;
+  udp?: number;
+}
+export interface QueueList {
+  rules: QueueRule[];
+  bytes?: Record<number, number>; // custom queue -> byte count
+  limits?: Record<number, number>; // queue -> packets
+}
+/** counters of one class on one interface */
+export interface QosCount {
+  n: number; // packets
+  b: number; // bytes
+  ok?: number; // the policer let them pass
+  okB?: number;
+  ex?: number; // too much
+  exB?: number;
+  vi?: number; // much too much
+  viB?: number;
+  mark?: number;
+  drop?: number; // the queue was full
+  tok?: number; // tokens in the bucket, bytes
+  tok2?: number;
+  t?: number;
+}
+
+/** traffic that runs all the time (traffic generator of a PC) */
+export interface TrafficFlow {
+  id: string;
+  from: string; // device
+  to: string; // address
+  name?: string;
+  proto: 'tcp' | 'udp';
+  dport: number;
+  dscp?: number;
+  kbps: number; // TCP: at most
+  size?: number; // bytes of the packets
+  on?: boolean;
+}
+
 /** an MST region: the switches with the same name, revision and table */
 export interface MstConfig {
   name?: string;
@@ -725,11 +819,16 @@ export interface IosConfig {
   staticRoutes: StaticRoute[];
   defaultGateway?: string;
   ospf: OspfProcess[];
-  vlans: Record<number, { name: string; shutdown?: boolean }>;
+  vlans: Record<number, { name: string; shutdown?: boolean; rspan?: boolean }>;
   stpMode: 'pvst' | 'rapid-pvst' | 'mst';
   mst?: MstConfig; // "spanning-tree mst configuration"
   mstPriority?: Record<number, number>; // instance -> priority
   mstTimers?: { hello?: number; fwd?: number; age?: number; hops?: number };
+  flow?: { dests?: { ip: string; port: number }[]; version?: 1 | 5 | 9; source?: string; active?: number; inactive?: number; entries?: number; top?: { n?: number; sort?: 'bytes' | 'packets' } }; // NetFlow
+  classMaps?: ClassMap[];
+  policyMaps?: PolicyMap[];
+  prioLists?: Record<number, QueueList>; // "priority-list"
+  queueLists?: Record<number, QueueList>; // "queue-list"
   stpPriority: Record<number, number>;
   stpTimers?: Record<number, { hello?: number; fwd?: number; age?: number }>; // "spanning-tree vlan 1 forward-time 10"
   macAging?: number; // "mac address-table aging-time" (seconds, default 300)
@@ -751,7 +850,7 @@ export interface IosConfig {
   nameServers: string[];
   ntpServers: string[];
   loggingHosts: string[];
-  snmpCommunities: { name: string; mode: 'RO' | 'RW'; acl?: string }[];
+  snmpCommunities: { name: string; mode: 'RO' | 'RW'; acl?: string; view?: string }[];
   cdpRun: boolean;
   lldpRun: boolean;
   ipv6Routing: boolean;
@@ -836,6 +935,7 @@ export interface SnmpCfg {
   contact?: string;
   chassis?: string;
   traps?: string[]; // "snmp-server enable traps ..."
+  source?: string; // "snmp-server trap-source"
   hosts?: { ip: string; version: string; community: string; kind: 'traps' | 'informs' }[];
   views?: { name: string; oid: string; how: 'included' | 'excluded' }[];
   groups?: { name: string; level: 'noauth' | 'auth' | 'priv'; read?: string; write?: string; acl?: string }[];
@@ -843,6 +943,7 @@ export interface SnmpCfg {
 }
 
 export interface HostConfig {
+  flowPort?: number; // UDP port of the NetFlow collector (default 9996)
   dhcp: boolean;
   gateway?: string;
   dns?: string;
@@ -1063,6 +1164,12 @@ export interface Runtime {
   nbrAt?: Record<string, number>; // ... and since which a neighbour is up
   names?: Record<string, string>; // names a DNS server has answered
   snmp?: { in: number; bad: number; get: number; set: number; out: number; trap: number }; // counters of the SNMP agent
+  flows?: Record<string, import('./netflow').FlowEntry>; // NetFlow cache
+  flowStat?: import('./netflow').FlowStat;
+  netflow?: import('./netflow').FlowRecord[]; // flows that a collector has received
+  sniff?: boolean; // the packet capture of a PC runs
+  cap?: import('./sniff').Captured[];
+  traps?: import('./snmp').TrapEntry[]; // SNMP traps that a PC or server has received
   image?: string; // name of the software image that runs
   imageVer?: string;
   dhcpStat?: Record<string, number>; // DHCP server messages
@@ -1087,6 +1194,7 @@ export interface Runtime {
   pmtu?: Record<string, { mtu: number; t: number }>; // IPv6 path MTU by destination
   nd?: ArpEntry[]; // IPv6 neighbour cache (NDP)
   ctr?: Record<string, IfCounters>; // frames of simulated traffic per interface
+  qos?: Record<string, QosCount>; // interface|direction|policy>class
   aaa?: Record<string, { req: number; ok: number; no: number; to: number }>; // AAA requests per server
   sa?: IpsecSa[]; // IPsec security associations that carried traffic
   call?: { with: string; num: string; name?: string; state: 'calling' | 'ringing' | 'talking'; audio?: string }; // IP phone
@@ -1111,6 +1219,9 @@ export interface IfCounters {
   late: number; // late collisions
   coll: number;
   lost: number; // frames lost on the cable
+  inB?: number; // bytes
+  outB?: number;
+  drop?: number; // the output queue was full
   pi?: number; // frames since the last damaged one, in and out
   po?: number;
 }
@@ -1206,6 +1317,7 @@ export interface Topology {
   live?: boolean; // the time runs: ports need their 30 seconds, elections are remembered ...
   quick?: boolean; // the time runs, but nobody waits for spanning tree, OSPF or HSRP
   scenarios?: import('./flow').Scenario[]; // lists of saved tests
+  traffic?: TrafficFlow[]; // traffic generators
   mission?: boolean; // a lab, ticket or exam: "show interfaces" does not name the fault
 }
 
@@ -1229,6 +1341,9 @@ export interface Packet {
   flags?: string; // TCP flags: "SYN", "SYN, ACK", "RST, ACK"
   reply?: boolean; // reply direction (used by stateful firewall)
   size?: number; // bytes of the IP packet (extended ping); undefined = small
+  cos?: number; // class of service of the 802.1Q tag, when a router has set it
+  group?: number; // "set qos-group": only inside of one router
+  http?: { host?: string; url?: string }; // what a browser asks for
   df?: boolean; // don't fragment
   inner?: Packet; // the packet inside a GRE or ESP packet
   about?: Pick<Packet, 'proto' | 'src' | 'sport'>; // an ICMP error carries the first bytes of the packet it is about

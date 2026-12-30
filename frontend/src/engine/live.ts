@@ -17,6 +17,10 @@ import { aclLogTick } from './dbg';
 import { dhcpTick } from './dhcp';
 import { ntpSync } from './services';
 import { slaTick } from './ipsla';
+import { trafficTick } from './load';
+import { nextMoment, stepsOf } from './background';
+import { sniff, sniffers } from './sniff';
+import { flowTick } from './netflow';
 import { syncTimeRanges } from './timerange';
 import { fmt6 } from './ip6';
 import { maskToPrefix } from './ip';
@@ -43,6 +47,9 @@ function second(topo: Topology, dt: number): boolean {
   if (restarts(topo, from, to)) topo.rev++;
   if (recover(topo, to)) topo.rev++;
   if (slaTick(topo, st)) topo.rev++;
+  trafficTick(topo, dt);
+  sniffTick(topo, from, to);
+  flowTick(topo);
   if (syncTimeRanges(topo)) topo.rev++;
   let seen = age(topo, st, to);
   if (topo.rev !== rev) announce(topo);
@@ -58,6 +65,13 @@ function second(topo: Topology, dt: number): boolean {
   if (idleSessions(topo)) seen = true;
   runJobs(topo); // the terminal looks for this text by itself
   return seen || topo.rev !== rev || feedCount() !== lines;
+}
+
+/** a sniffer also sees what the devices send by themselves: BPDUs, hellos, updates */
+function sniffTick(topo: Topology, from: number, to: number) {
+  if (!sniffers(topo).size) return;
+  const st = getState(topo);
+  for (let m = nextMoment(topo, from); m && m.t <= to; m = nextMoment(topo, m.t)) for (const s of stepsOf(topo, m)) if (s.linkId) sniff(topo, st, s, s.t);
 }
 
 /** the wait timer of OSPF, the hold time of HSRP or the start of a device is over: calculate again */

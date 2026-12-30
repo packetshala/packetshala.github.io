@@ -57,6 +57,7 @@ export function storeIfLine(c: CliCtx, line: string, on = true, prefix = line) {
 export function storeLine(c: CliCtx, line: string, on = true, prefix = line) {
   ios(c).extraLines = ios(c).extraLines.filter((x) => !x.startsWith(prefix));
   if (on) ios(c).extraLines.push(line);
+  c.topo.rev++;
 }
 
 /** ask questions one after the other (extended ping, copy ...) */
@@ -677,6 +678,8 @@ function registerPhy(cmd: Reg) {
       if (/^n/i.test(v.trim())) return '';
       if (n) delete c.d.runtime.ctr?.[n];
       else delete c.d.runtime.ctr;
+      // the counters of "show policy-map interface"; the token bucket of a policer goes on
+      for (const [k, x] of Object.entries(c.d.runtime.qos ?? {})) if (!n || k.startsWith(`${n}|`)) c.d.runtime.qos![k] = { n: 0, b: 0, tok: x.tok, tok2: x.tok2, t: x.t };
       return n ? `%CLEAR-5-COUNTERS: Clear counter on interface ${n} by console` : '%CLEAR-5-COUNTERS: Clear counter on all interfaces by console';
     });
   });

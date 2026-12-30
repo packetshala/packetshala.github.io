@@ -4,7 +4,7 @@ import type { SimStep } from '../types';
 import type { Session } from './session';
 import { CliError } from './session';
 import { pingView, traceView } from '../flow';
-import { ping, traceroute } from '../sim';
+import { echoTimes, fullLineHint, ping, traceroute } from '../sim';
 import { dhcpRelease, dhcpRenew, dnsResolve, dnsResolve6 } from '../services';
 import { netTime } from '../time';
 import { isIp, isValidMask, macToWindows, sameSubnet } from '../ip';
@@ -12,6 +12,7 @@ import { fmt6, isIp6, parse6, parseCidr6 } from '../ip6';
 import { dns6Of, getState6, hostNic6 } from '../compute6';
 import { ping6, traceroute6 } from '../sim6';
 import { runUnix, runWinExtra, winPingOpts, WIN_HELP } from './pcos';
+import { runSnmp, SNMP_TOOLS } from './snmptool';
 import { manyOut, manyView, pingMany } from '../many';
 
 const HELP = `Available commands (PacketShala simulated host):
@@ -42,6 +43,8 @@ export function runPc(s: Session, line: string, out: string[]): string | void {
 }
 
 /** a moment of the network time on the clock of this PC, as Windows writes it */
+const roundTrip = (t: number[]) => (t.some((x) => x > 0) ? `    Minimum = ${Math.min(...t)}ms, Maximum = ${Math.max(...t)}ms, Average = ${Math.round(t.reduce((a, b) => a + b, 0) / t.length)}ms` : '    Minimum = 0ms, Maximum = 1ms, Average = 0ms');
+
 function winDate(topo: Session['topo'], at: number): string {
   const t = new Date(Date.now() - (netTime(topo) - at));
   return `${t.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} ${t.toLocaleTimeString('en-US')}`;
@@ -93,6 +96,7 @@ function run(s: Session, line: string, out: string[]): string | void {
       if (all) out.push(`   NetBIOS over Tcpip. . . . . . . . : Enabled`);
     }
   };
+  if (SNMP_TOOLS.includes(c)) return runSnmp(s, line, out);
   if (d.host?.os === 'linux' || d.host?.os === 'macos') return runUnix(s, args, out);
   if (runWinExtra(s, args, out)) return;
   switch (c) {
@@ -182,10 +186,12 @@ function run(s: Session, line: string, out: string[]): string | void {
         const r = ping6(s.topo, d.id, host, count, o.size !== 32 ? { size: o.size + 48 } : {});
         const ip6 = r.dstIp.toLowerCase();
         out.push('', `Pinging ${ip6} with ${o.size} bytes of data:`, '');
-        for (const x of r.results) out.push(x === '!' ? `Reply from ${ip6}: time<1ms` : 'Request timed out.');
+        const t6 = echoTimes(r);
+        r.results.forEach((x, n) => out.push(x === '!' ? `Reply from ${ip6}: time${t6[n] ? `=${t6[n]}` : '<1'}ms` : 'Request timed out.'));
         const okN = r.results.filter((x) => x === '!').length;
         out.push('', `Ping statistics for ${ip6}:`, `    Packets: Sent = ${count}, Received = ${okN}, Lost = ${count - okN} (${Math.round(((count - okN) / count) * 100)}% loss),`);
         if (!r.ok && r.reason) out.push('', `! PacketShala hint: ${r.reason}`);
+        else if (fullLineHint(r)) out.push('', fullLineHint(r)!);
         s.lastSim = pingView(d, r);
         return;
       }
@@ -218,24 +224,31 @@ function run(s: Session, line: string, out: string[]): string | void {
       if (o.ever && s.topo.live && !s.quiet) {
         out.push('', from, '');
         let [sent, got] = [0, 0];
+        const times: number[] = [];
+        let carry = 0.5; // full lines: the losses are spread evenly
         s.startJob({
           every: 1000,
           step: () => {
             sent++;
             const e = ping(s.topo, d.id, ip, 1, more);
             record(e.steps);
-            const x = e.results[0];
+            carry += e.full ?? 0;
+            const x = e.ok && carry >= 1 ? '.' : e.ok ? '!' : e.results[0];
+            if (carry >= 1) carry -= 1;
             if (x !== '.') got++;
-            return x === '!' ? `Reply from ${ip}: bytes=${o.size} time<1ms TTL=${e.ttl}` : x === 'U' ? `Reply from ${e.unreachableFrom}: Destination host unreachable.` : x === 'M' ? `Reply from ${e.unreachableFrom}: Packet needs to be fragmented but DF set.` : 'Request timed out.';
+            const ms = echoTimes({ results: Array(sent).fill('!'), delay: e.delay })[sent - 1];
+            if (x === '!') times.push(ms);
+            return x === '!' ? `Reply from ${ip}: bytes=${o.size} time${ms ? `=${ms}` : '<1'}ms TTL=${e.ttl}` : x === 'U' ? `Reply from ${e.unreachableFrom}: Destination host unreachable.` : x === 'M' ? `Reply from ${e.unreachableFrom}: Packet needs to be fragmented but DF set.` : 'Request timed out.';
           },
-          end: () => [`Ping statistics for ${ip}:`, `    Packets: Sent = ${sent}, Received = ${got}, Lost = ${sent - got} (${sent ? Math.round(((sent - got) / sent) * 100) : 0}% loss),`, ...(got ? ['Approximate round trip times in milli-seconds:', '    Minimum = 0ms, Maximum = 1ms, Average = 0ms'] : []), 'Control-C', '^C'].join('\n'),
+          end: () => [`Ping statistics for ${ip}:`, `    Packets: Sent = ${sent}, Received = ${got}, Lost = ${sent - got} (${sent ? Math.round(((sent - got) / sent) * 100) : 0}% loss),`, ...(got ? ['Approximate round trip times in milli-seconds:', roundTrip(times)] : []), 'Control-C', '^C'].join('\n'),
         });
         return;
       }
       const r = ping(s.topo, d.id, ip, count, more);
       out.push('', `Pinging ${host !== ip ? `${host} [${ip}]` : ip} with ${o.size} bytes of data:`, '');
-      for (const x of r.results) {
-        if (x === '!') out.push(`Reply from ${ip}: bytes=${o.size} time<1ms TTL=${r.ttl}`);
+      const ms = echoTimes(r);
+      for (const [n, x] of r.results.entries()) {
+        if (x === '!') out.push(`Reply from ${ip}: bytes=${o.size} time${ms[n] ? `=${ms[n]}` : '<1'}ms TTL=${r.ttl}`);
         else if (x === 'M' || (o.df && o.size + 28 > 1500)) out.push(r.unreachableFrom ? `Reply from ${r.unreachableFrom}: Packet needs to be fragmented but DF set.` : 'Packet needs to be fragmented but DF set.');
         else if (x === 'U') out.push(`Reply from ${r.unreachableFrom}: Destination host unreachable.`);
         else out.push('Request timed out.');
@@ -243,8 +256,9 @@ function run(s: Session, line: string, out: string[]): string | void {
       const ok = r.results.filter((x) => x === '!').length;
       const recv = r.results.filter((x) => x !== '.').length;
       out.push('', `Ping statistics for ${ip}:`, `    Packets: Sent = ${count}, Received = ${recv}, Lost = ${count - recv} (${Math.round(((count - recv) / count) * 100)}% loss),`);
-      if (ok) out.push('Approximate round trip times in milli-seconds:', '    Minimum = 0ms, Maximum = 1ms, Average = 0ms');
+      if (ok) out.push('Approximate round trip times in milli-seconds:', roundTrip(ms.filter((_, n) => r.results[n] === '!')));
       if (!r.ok && r.reason) out.push('', `! PacketShala hint: ${r.reason}`);
+      else if (fullLineHint(r)) out.push('', fullLineHint(r)!);
       else if (r.lossy) out.push('', '! PacketShala hint: a link on the way damages packets (duplex mismatch or a bad cable). Check "show interfaces" on the switches and routers.');
       s.lastSim = pingView(d, r, { name: host, before });
       return;

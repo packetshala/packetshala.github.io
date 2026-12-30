@@ -43,6 +43,9 @@ export const MODES = {
   timerange: 'Time range config (config-time-range)#',
   vrf: 'VRF config (config-vrf)#',
   mst: 'MST region config (config-mst)#',
+  cmap: 'Class map config (config-cmap)#',
+  pmap: 'Policy map config (config-pmap)#',
+  pclass: 'Policy map class config (config-pmap-c)#',
 } as const;
 
 type M = keyof typeof MODES;
@@ -59,7 +62,7 @@ const c = (category: string, cmd: string, mode: M, purpose: string, syntax: stri
   approx,
 });
 
-export const CATEGORIES = ['Basics', 'Interfaces', 'Switching', 'STP & EtherChannel', 'Routing', 'OSPF', 'EIGRP', 'RIP', 'BGP', 'VPN', 'IP phones', 'IPv6', 'IP Services', 'NAT', 'Security', 'ACL', 'Verification', 'Management'];
+export const CATEGORIES = ['Basics', 'Interfaces', 'Switching', 'STP & EtherChannel', 'Routing', 'OSPF', 'EIGRP', 'RIP', 'BGP', 'VPN', 'IP phones', 'IPv6', 'IP Services', 'QoS', 'NAT', 'Security', 'ACL', 'Verification', 'Management'];
 
 export const COMMAND_REF = [
   // ---------------- Basics
@@ -134,6 +137,8 @@ export const COMMAND_REF = [
   c('Switching', 'show vlan id', 'priv', 'One VLAN with its ports.', 'show vlan {id <n>|name <name>|summary}', 'show vlan id 1', ['show vlan brief']),
   c('Switching', 'errdisable recovery cause', 'config', 'A port that closed itself (BPDU guard, port security ...) opens again after the interval.', 'errdisable recovery cause {all|bpduguard|psecure-violation|...}', 'errdisable recovery cause bpduguard\nerrdisable recovery interval 60', ['show errdisable recovery']),
   c('Switching', 'show errdisable recovery', 'priv', 'Which causes recover by themselves, and how many seconds a closed port still waits.', 'show errdisable recovery', 'show errdisable recovery', ['errdisable recovery cause']),
+  c('Switching', 'mls qos', 'config', 'Switch on QoS on a switch. From now on every port without trust takes the marks (DSCP) away.', 'mls qos', 'mls qos', ['mls qos trust']),
+  c('Switching', 'mls qos trust', 'if', 'The trust border: keep the marks that come in here, always or only from a Cisco IP phone.', 'mls qos trust {dscp|cos|device cisco-phone}', 'mls qos trust device cisco-phone', ['mls qos']),
   // ---------------- STP & EtherChannel
   c('STP & EtherChannel', 'spanning-tree vlan root', 'config', 'Make this switch the root (primary) or backup root (secondary) for VLANs.', 'spanning-tree vlan <list> root {primary|secondary}', 'spanning-tree vlan 1 root primary', ['show spanning-tree']),
   c('STP & EtherChannel', 'spanning-tree vlan priority', 'config', 'Set the bridge priority (multiple of 4096) - lower wins.', 'spanning-tree vlan <list> priority <0-61440>', 'spanning-tree vlan 1 priority 4096', ['show spanning-tree']),
@@ -362,7 +367,7 @@ export const COMMAND_REF = [
   c('IP Services', 'ip name-server', 'config', 'DNS server the router itself uses.', 'ip name-server <ip>', 'ip name-server 8.8.8.8', ['ip domain-lookup']),
   c('IP Services', 'ntp server', 'config', 'Synchronise the clock with an NTP server.', 'ntp server <ip>', 'ntp server 192.168.1.10', ['show ntp status']),
   c('IP Services', 'logging host', 'config', 'Send syslog messages to a server.', 'logging host <ip>', 'logging host 192.168.1.10', ['logging trap']),
-  c('IP Services', 'snmp-server community', 'config', 'SNMPv2c community string (read-only or read-write).', 'snmp-server community <string> {RO|RW}', 'snmp-server community PacketShalaRO RO', ['show running-config'], undefined, true),
+  c('IP Services', 'snmp-server community', 'config', 'SNMP version 1 and 2c: the password of a management station (read-only or read-write).', 'snmp-server community <string> [view <name>] {ro|rw} [<acl>]', 'snmp-server community PacketShalaRO ro', ['show snmp', 'snmp-server host']),
   c('IP Services', 'ip address dhcp', 'if', 'The router port gets its address from a DHCP server (typical for an Internet line).', 'ip address dhcp', 'ip address dhcp', ['show dhcp lease', 'renew dhcp']),
   c('IP Services', 'show dhcp lease', 'priv', 'Address, mask, server and gateway that this router got with DHCP.', 'show dhcp lease', 'show dhcp lease', ['ip address dhcp']),
   c('IP Services', 'renew dhcp', 'priv', 'Ask for a DHCP address again. "release dhcp" gives it back.', '{renew|release} dhcp <interface>', 'renew dhcp g0/0', ['ip address dhcp']),
@@ -373,6 +378,24 @@ export const COMMAND_REF = [
   c('IP Services', 'ip http server', 'config', 'Web page of the router. The browser asks for the enable password.', 'ip http server', 'ip http server', ['ip http secure-server']),
   c('IP Services', 'ntp authenticate', 'config', 'Take the time only from servers with the right key.', 'ntp authenticate', 'ntp authentication-key 1 md5 Time123\nntp trusted-key 1\nntp authenticate', ['ntp server']),
   c('IP Services', 'ntp master', 'config', 'The router is an NTP server itself.', 'ntp master [<stratum>]', 'ntp master 5', ['show ntp status']),
+  // ---------------- QoS
+  c('QoS', 'class-map', 'config', 'What belongs together: voice, web, a department. match-all = every line must fit, match-any = one is enough.', 'class-map [match-all|match-any] <name>', 'class-map match-any WEB\n match protocol http\n match access-group 101', ['match (class-map)', 'policy-map']),
+  c('QoS', 'match (class-map)', 'cmap', 'One condition of a class: mark, access list, protocol, interface or another class. "not" turns it around.', 'match [not] {ip dscp <v>|ip precedence <v>|access-group {<n>|name <acl>}|protocol <p>|input-interface <if>|class-map <name>|cos <n>|any}', 'match ip dscp ef\nmatch not protocol ftp', ['class-map']),
+  c('QoS', 'policy-map', 'config', 'What happens with every class. It does something only after "service-policy" on an interface.', 'policy-map <name>, then class <class-map>', 'class-map VOICE\n match ip dscp ef\npolicy-map WAN\n class VOICE\n  priority 128\n class class-default\n  fair-queue', ['service-policy', 'show policy-map interface']),
+  c('QoS', 'priority (class)', 'pclass', 'Low latency queue (LLQ): served first, for voice. On a full line it gets at most this rate.', 'priority {<kbps>|percent <n>}', 'priority 128', ['policy-map', 'bandwidth (class)']),
+  c('QoS', 'bandwidth (class)', 'pclass', 'The class gets at least this much when the line is full (CBWFQ).', 'bandwidth {<kbps>|percent <n>|remaining percent <n>}', 'bandwidth percent 30', ['policy-map', 'priority (class)']),
+  c('QoS', 'police', 'pclass', 'More than this rate is thrown away or gets another mark. A burst may pass at once.', 'police <bit/s> [<burst>] [conform-action <a>] [exceed-action <a>] [violate-action <a>]', 'police 256000 8000 conform-action transmit exceed-action drop', ['shape average']),
+  c('QoS', 'shape average', 'pclass', 'More than this rate waits in a queue instead of being thrown away.', 'shape average <bit/s>', 'shape average 512000', ['police']),
+  c('QoS', 'set ip dscp', 'pclass', 'Give the packets of the class a mark, so that the next routers know them.', 'set ip {dscp|precedence} <value>', 'set ip dscp af21', ['match (class-map)']),
+  c('QoS', 'random-detect', 'pclass', 'WRED: throw some packets away early, first the ones with the higher drop precedence (AF13 before AF11).', 'random-detect [dscp-based|prec-based]', 'bandwidth 256\nrandom-detect dscp-based', ['bandwidth (class)']),
+  c('QoS', 'service-policy', 'if', 'Use a policy map on an interface. Queues work only for outgoing packets.', 'service-policy {input|output} <policy-map>', 'policy-map MARK\n class class-default\n  set ip dscp af11\ninterface g0/0\n service-policy input MARK', ['policy-map', 'show policy-map interface']),
+  c('QoS', 'show policy-map interface', 'priv', 'Packets, rate, drops and marks of every class: the most important QoS command.', 'show policy-map interface [<interface>] [input|output]', 'show policy-map interface', ['service-policy']),
+  c('QoS', 'show policy-map', 'priv', 'The policy maps with their classes.', 'show policy-map [<name>]', 'show policy-map', ['policy-map']),
+  c('QoS', 'show class-map', 'priv', 'The class maps with their conditions.', 'show class-map [<name>]', 'show class-map', ['class-map']),
+  c('QoS', 'fair-queue', 'if', 'Weighted fair queueing: every talk gets its own queue, small ones do not wait for big ones.', 'fair-queue', 'fair-queue', ['show queueing', 'priority-list']),
+  c('QoS', 'priority-list', 'config', 'The old priority queueing: four queues, the high one always goes first.', 'priority-list <1-16> {protocol ip {high|medium|normal|low} [tcp <port>|udp <port>|list <acl>]|default {high|medium|normal|low}}', 'priority-list 1 protocol ip high udp 16384\ninterface g0/0\n priority-group 1', ['queue-list', 'show queueing']),
+  c('QoS', 'queue-list', 'config', 'The old custom queueing: every queue may send so many bytes, then the next one.', 'queue-list <1-16> {protocol ip <queue> [tcp <port>]|default <queue>|queue <n> byte-count <bytes>}', 'queue-list 2 protocol ip 1 tcp 80\nqueue-list 2 queue 1 byte-count 3000\ninterface g0/0\n custom-queue-list 2', ['priority-list', 'show queueing']),
+  c('QoS', 'show queueing', 'priv', 'Settings of the fair, priority and custom queues.', 'show queueing [fair|priority|custom]', 'show queueing', ['fair-queue', 'priority-list']),
   // ---------------- NAT
   c('NAT', 'ip nat inside / outside', 'if', 'Mark interfaces as NAT inside (private) or outside (public).', 'ip nat {inside|outside}', 'ip nat inside', ['ip nat inside source']),
   c('NAT', 'ip nat inside source static', 'config', 'Static one-to-one NAT (e.g. publish a server).', 'ip nat inside source static <inside-local> <inside-global>', 'ip nat inside source static 192.168.1.100 203.0.113.5', ['show ip nat translations']),
@@ -486,7 +509,7 @@ export const COMMAND_REF = [
   c('Management', 'configure replace', 'priv', 'Go back to exactly the configuration in a file, without a restart ("copy" would only merge it).', 'configure replace flash:<file>', 'copy running-config flash:good.cfg\nconfigure replace flash:good.cfg', ['copy running-config flash:']),
   c('Management', 'clock set', 'priv', 'Set the device clock manually.', 'clock set <hh:mm:ss> <day> <month> <year>', 'clock set 10:00:00 1 Jan 2025', ['ntp server']),
   c('Management', 'show clock', 'priv', 'Show the current time.', 'show clock', 'show clock', ['ntp server']),
-  c('Management', 'monitor session', 'config', 'SPAN: copy the traffic of a port to another port, where a sniffer is connected.', 'monitor session <n> {source|destination} interface <if>', 'monitor session 1 source interface fa0/1\nmonitor session 1 destination interface fa0/24', ['show monitor'], undefined, true),
+  c('Management', 'monitor session', 'config', 'SPAN: copy the traffic of a port to another port, where a sniffer is connected.', 'monitor session <n> {source|destination} interface <if>', 'monitor session 1 source interface fa0/1\nmonitor session 1 destination interface fa0/24', ['show monitor']),
   c('Management', 'config-register', 'config', '0x2102: normal start. 0x2142: start without the saved configuration (password recovery).', 'config-register <0xNNNN>', 'config-register 0x2102', ['reload']),
   c('Management', 'boot system', 'config', 'The image file for the next start.', 'boot system flash:<file>', 'boot system flash:', ['show flash:', 'copy tftp: flash:']),
   c('Management', 'copy tftp: flash:', 'priv', 'Get a new software image from a TFTP server.', 'copy tftp: flash:', 'copy tftp: flash:', ['boot system']),
@@ -498,6 +521,20 @@ export const COMMAND_REF = [
   c('Management', 'path (archive)', 'archive', 'Where the copies are stored.', 'path flash:<name>', 'path flash:backup\nwrite-memory', ['archive']),
   c('Management', 'show archive', 'priv', 'List of the saved configurations.', 'show archive', 'show archive', ['archive']),
   c('Management', 'resume', 'priv', 'Back to a Telnet or SSH connection left with Ctrl+Shift+6, x.', 'resume [<n>]', 'resume', ['show sessions', 'disconnect']),
+  c('Management', 'snmp-server host', 'config', 'Where to send SNMP traps. An inform is a trap that is confirmed.', 'snmp-server host <ip> [informs] version {1|2c|3 {noauth|auth|priv}} <community>', 'snmp-server enable traps\nsnmp-server host 192.168.1.20 version 2c public', ['snmp-server community', 'snmp-server enable traps']),
+  c('Management', 'snmp-server enable traps', 'config', 'Which traps are sent: all, or one kind like snmp linkdown, config, ospf, hsrp.', 'snmp-server enable traps [<kind>]', 'snmp-server enable traps', ['snmp-server host']),
+  c('Management', 'snmp-server group', 'config', 'SNMP version 3: a group with a security level and views. priv = everything is encrypted.', 'snmp-server group <name> v3 {noauth|auth|priv} [read <view>] [write <view>]', 'snmp-server group ADMINS v3 priv', ['snmp-server user', 'snmp-server view']),
+  c('Management', 'snmp-server user', 'config', 'SNMP version 3: a user with a password and an encryption key.', 'snmp-server user <name> <group> v3 auth {md5|sha} <password> priv {des|3des|aes 128} <password>', 'snmp-server group ADMINS v3 priv\nsnmp-server user tina ADMINS v3 auth sha Auth1234 priv aes 128 Priv1234', ['snmp-server group']),
+  c('Management', 'snmp-server view', 'config', 'A part of the MIB tree: what a group or community may see.', 'snmp-server view <name> <tree> {included|excluded}', 'snmp-server view BASIC system included', ['snmp-server group']),
+  c('Management', 'show snmp', 'priv', 'Counters of the SNMP agent; more with community, host, user, group and view.', 'show snmp [community|host|user|group|view]', 'show snmp', ['snmp-server community']),
+  c('Management', 'remote-span', 'vlan', 'A VLAN that only carries copies from one switch to another (RSPAN).', 'remote-span', 'remote-span', ['monitor session (RSPAN)']),
+  c('Management', 'monitor session (RSPAN)', 'config', 'SPAN over two switches: the first sends the copies into a remote-span VLAN, the last one takes them out.', 'monitor session <n> {destination|source} remote vlan <vlan>', 'vlan 99\n remote-span\n exit\nmonitor session 1 source interface fa0/1\nmonitor session 1 destination remote vlan 99', ['monitor session', 'remote-span']),
+  c('Management', 'show monitor session', 'priv', 'SPAN sessions: sources, destination, direction.', 'show monitor session [<n>|all|local|remote]', 'show monitor session all', ['monitor session']),
+  c('Management', 'ip flow ingress', 'if', 'NetFlow: note who talks to whom with the packets that come in here (egress: that go out).', 'ip flow {ingress|egress}', 'ip flow ingress', ['show ip cache flow', 'ip flow-export destination']),
+  c('Management', 'ip flow-export destination', 'config', 'Send the finished flows to a collector.', 'ip flow-export destination <ip> <udp-port>, ip flow-export version {5|9}', 'ip flow-export destination 192.168.1.20 9996\nip flow-export version 5', ['ip flow ingress', 'show ip flow export']),
+  c('Management', 'show ip cache flow', 'priv', 'The flows of now, with ports in hex (0050 = 80).', 'show ip cache [verbose] flow', 'show ip cache flow', ['ip flow ingress']),
+  c('Management', 'show ip flow export', 'priv', 'Where the flows go, and how many were sent.', 'show ip flow export', 'show ip flow export', ['ip flow-export destination']),
+  c('Management', 'ip flow-top-talkers', 'config', 'List of the biggest talkers, shown with "show ip flow top-talkers".', 'ip flow-top-talkers, then top <n> and sort-by {bytes|packets}', 'ip flow-top-talkers\n top 10\n sort-by bytes', ['ip flow ingress']),
 ];
 
 export type CommandEntry = (typeof COMMAND_REF)[number];

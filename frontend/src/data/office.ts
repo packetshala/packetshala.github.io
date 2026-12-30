@@ -733,8 +733,8 @@ ip route 0.0.0.0 0.0.0.0 198.51.100.1 10    ! AD 10 - floating, used only if the
 \`\`\`
 When G0/1 goes down the primary route is removed from the table and the floating route is installed.
 
-**Limitation:** a static route only disappears if the *interface* goes down. If the ISP fails further away, real routers use **IP SLA + track** to remove the route - PacketShala does not simulate IP SLA. Also, real IOS needs route-maps (\`match interface\`) to choose the NAT rule per ISP; PacketShala picks the "interface ... overload" rule that matches the exit interface.`,
-  limitations: 'Failover is detected only by interface state (no IP SLA). Per-ISP NAT selection is approximated (see design notes).',
+**Limitation:** a static route only disappears if the *interface* goes down. If the ISP fails further away, use **IP SLA + track**: \`ip sla 1\` with \`icmp-echo 8.8.8.8\`, \`track 1 ip sla 1 reachability\`, and \`track 1\` at the end of the first route. Also, real IOS needs route-maps (\`match interface\`) to choose the NAT rule per ISP; PacketShala picks the "interface ... overload" rule that matches the exit interface.`,
+  limitations: 'This design detects a failure by the interface state; "ip sla" with "track" can be added for failures further away. Per-ISP NAT selection is approximated (see design notes).',
   spec: {
     devices: [at('ISP1', 'internet', 0.8, 0, 'ISP1'), at('ISP2', 'internet', 3.2, 0, 'ISP2'), at('R1', 'router', 2, 1), at('SW1', 'switch', 2, 2), at('PC1', 'pc', 1.4, 3.1), at('PC2', 'pc', 2.6, 3.1)],
     links: [

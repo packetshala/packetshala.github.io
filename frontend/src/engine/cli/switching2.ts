@@ -660,7 +660,7 @@ function registerPorts(cmd: Reg) {
   each('switchport priority extend {cos|trust}:k [<num:n:0-7>]', (i, a) => keep(i, 'switchport priority extend', `switchport priority extend ${str(a, 'k')}${a.n === undefined ? '' : ' ' + a.n}`), { approx: true });
   each('no switchport priority extend', (i) => keep(i, 'switchport priority extend'));
 
-  // ---- QoS trust (the effect belongs to the QoS queues)
+  // ---- QoS trust: engine/qos.ts trustOf()
   cmd('config', 'mls qos', (c) => storeLine(c, 'mls qos'), { devs: SW });
   cmd('config', 'no mls qos', (c) => storeLine(c, 'mls qos', false), { devs: SW });
   each('mls qos trust {cos|dscp}:t', (i, a) => void (i.mlsTrust = str(a, 't') as 'cos'));
@@ -673,7 +673,7 @@ function registerPorts(cmd: Reg) {
   const qos = (c: CliCtx, i: Iface) => {
     const on = ios(c).extraLines.includes('mls qos');
     const t = i.mlsTrust === 'phone' ? 'trust cos' : i.mlsTrust ? `trust ${i.mlsTrust}` : 'not trusted';
-    return `${i.name}${on ? '' : '\nQoS is disabled. When QoS is enabled, following settings will be applied'}\ntrust state: ${t}\ntrust mode: ${t}\ntrust enabled flag: ena\nCOS override: dis\ndefault COS: ${i.mlsCos ?? 0}\nDSCP Mutation Map: Default DSCP Mutation Map\nTrust device: ${i.mlsTrust === 'phone' ? 'cisco-phone' : 'none'}\nqos mode: port-based`;
+    return `${i.name}${on ? '' : '\nQoS is disabled. When QoS is enabled, following settings will be applied'}\ntrust state: ${t}\ntrust mode: ${t}\ntrust enabled flag: ena\nCOS override: ${i.extra?.includes('mls qos cos override') ? 'ena' : 'dis'}\ndefault COS: ${i.mlsCos ?? 0}\nDSCP Mutation Map: Default DSCP Mutation Map\nTrust device: ${i.mlsTrust === 'phone' ? 'cisco-phone' : 'none'}\nqos mode: port-based`;
   };
   cmd(EXEC, 'show mls qos interface', (c) => c.out.push(c.d.interfaces.filter((i) => i.kind === 'eth').map((i) => qos(c, i)).join('\n\n')), { devs: SW });
   cmd(EXEC, 'show mls qos interface <if:if>', (c, a) => {

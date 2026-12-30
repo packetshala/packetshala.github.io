@@ -20,10 +20,11 @@ import { ServerServices } from './ServerServices';
 import { AnsibleTab } from './AnsibleTab';
 import { MailTab } from './MailTab';
 import { PhoneTab } from './PhoneTab';
+import { ToolsTab } from './ToolsTab';
 import { FirewallRules, InternetConfig, PoePower, SsidEditor, WRouterConfig } from './OtherConfig';
 import { Session } from '../../engine/cli/session';
 
-type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'info';
+type Tab = 'physical' | 'terminal' | 'cli' | 'config' | 'services' | 'rules' | 'desktop' | 'browser' | 'mail' | 'phone' | 'ansible' | 'tools' | 'info';
 
 export function tabsFor(d: Device): { id: Tab; label: string }[] {
   const t: { id: Tab; label: string }[] = [];
@@ -39,6 +40,7 @@ export function tabsFor(d: Device): { id: Tab; label: string }[] {
   if (d.type === 'firewall') t.push({ id: 'rules', label: 'Firewall rules' });
   if (isHostType(d.type) && !phone) t.push({ id: 'browser', label: 'Web Browser' });
   if (hasMail(d.type)) t.push({ id: 'mail', label: 'Email' });
+  if (['pc', 'laptop', 'server'].includes(d.type)) t.push({ id: 'tools', label: 'Tools' });
   if (unix && (d.type === 'pc' || d.type === 'laptop')) t.push({ id: 'ansible', label: 'Ansible' });
   t.push({ id: 'info', label: 'Info' });
   return t;
@@ -89,6 +91,7 @@ export function DevicePanel({
         {tab === 'mail' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <MailTab key={dev.id} dev={dev} />)}
         {tab === 'phone' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <PhoneTab key={dev.id} dev={dev} />)}
         {tab === 'ansible' && <AnsibleTab dev={dev} />}
+        {tab === 'tools' && (dev.hw?.off ? <PoweredOff dev={dev} onPhysical={() => setTab('physical')} /> : <ToolsTab key={dev.id} dev={dev} />)}
         {tab === 'info' && <Info key={dev.host?.os} dev={dev} />}
       </div>
       </div>

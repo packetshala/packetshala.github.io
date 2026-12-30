@@ -1,12 +1,14 @@
 // IPv6 packet simulation: routing decisions, Neighbor Discovery (NDP),
 // hop limit, firewall policy. Used by IPv6 ping and traceroute.
+import { listening } from './sniff';
+import { runPolicy, servicePolicy } from './qos';
 import { dbg } from './dbg';
 import { netTime } from './time';
 import type { Device, Iface, Packet, SimStep, Topology } from './types';
 import { getState, type DerivedState } from './compute';
 import { findIface, isHostType, shortIfName } from './devices';
 import { backPath, key, l2Flood, learnAlongPath, type L2Hop } from './l2';
-import { firewallCheck, newCtx, sendAny, sendPacket, serviceListening, type AppResult } from './sim';
+import { firewallCheck, newCtx, sendAny, sendPacket, serviceListening, type AppResult, onTheWire } from './sim';
 import { toV4 } from './natpt';
 import { outerProto, tunnelFor } from './tunnel';
 import { intToIp } from './ip';
@@ -218,6 +220,12 @@ function walk6(ctx: SimCtx, s6: State6, devId: string, pkt0: Packet, opts: Send6
           if (!a.permit) return fail(`blocked by the inbound IPv6 ACL ${inIf.acl6In} on ${d.name} ${shortIfName(inIf.name)} (${a.text})`);
         }
       }
+      const qi = d.ios ? runPolicy(ctx, d, inIf, 'in', pkt, inIf) : undefined;
+      if (qi?.drop) return fail(qi.drop);
+      if (qi) {
+        pkt = qi.pkt;
+        ctx.pol?.push(...qi.police);
+      }
       const four = toV4(ctx, d, inIf, pkt);
       if (four && 'error' in four) return fail(four.error);
       if (four) {
@@ -298,6 +306,13 @@ function walk6(ctx: SimCtx, s6: State6, devId: string, pkt0: Packet, opts: Send6
       }
       return { ...r, tooBig: mtu6(egress) };
     }
+    const qo = d.ios && forwards6(d) ? runPolicy(ctx, d, egress, 'out', pkt, inIf) : undefined;
+    if (qo?.drop) return fail(qo.drop);
+    if (qo) {
+      pkt = qo.pkt;
+      ctx.cur = pkt;
+      ctx.pol?.push(...qo.police);
+    }
     if (egress.kind === 'tunnel') {
       const v = tunnel6(ctx, d, egress, pkt, [eg.nextHop, dst]);
       ctx.cur = pkt;
@@ -309,6 +324,8 @@ function walk6(ctx: SimCtx, s6: State6, devId: string, pkt0: Packet, opts: Send6
     const nh = ndResolve(ctx, s6, d, egress, eg.nextHop, parse6(pkt.src) ?? undefined);
     if ('error' in nh) return fail(nh.error);
     describeL2(ctx, nh.path, pkt, egress.mac, nh.mac);
+    pkt = onTheWire(ctx, nh.path, pkt, qo && { path: qo.path, at: servicePolicy(d, egress, 'out')!.at.name });
+    ctx.cur = pkt;
     d = nh.dev;
     inIf = findIface(d, nh.iface);
   }
@@ -349,11 +366,14 @@ export interface Ping6Result {
   reason?: string;
   srcIp?: string;
   dstIp: string;
+  delay?: number; // ms in full queues
+  full?: number;
 }
 
 let echoId = 1;
-function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: string; ttl?: number; commit?: boolean; title?: string; size?: number } = {}) {
+function echo6(topo: Topology, srcId: string, dst: string, opts: { source?: string; ttl?: number; commit?: boolean; title?: string; size?: number; weight?: number } = {}) {
   const ctx = newCtx(topo, opts.commit ?? true);
+  ctx.weight = opts.weight;
   const src = topo.devices[srcId];
   const s6 = getState6(topo);
   let srcIp = '';
@@ -402,24 +422,45 @@ export function ping6(topo: Topology, srcId: string, dst: string, count = 5, opt
   const d6 = parse6(dst);
   if (d6 === null) return { results: [], ok: false, steps: [], reason: `invalid IPv6 address ${dst}`, dstIp: dst };
   const dn = fmt6(d6);
-  // "Packet too big" tells the sender the MTU of the way: from then on it cuts the packets itself
-  let first: SimStep[] = [];
-  const lost: string[] = [];
-  let r = echo6(topo, srcId, dn, opts);
-  while ((r.fwd.tooBig || r.back?.tooBig) && lost.length < Math.min(4, count - 1)) {
-    lost.push(r.fwd.tooBig ? 'B' : '.');
-    first = [...first, ...r.ctx.steps];
-    r = echo6(topo, srcId, dn, opts);
-  }
-  const { ctx, fwd, back } = r;
-  if (first.length) ctx.steps.unshift(...first);
-  const ok = fwd.ok && !!back?.ok && back.device?.id === srcId;
+  const results: string[] = [];
+  const steps: SimStep[] = [];
   let reason: string | undefined;
-  if (!ok) reason = !fwd.ok ? fwd.reason : `request reached ${fwd.device?.name} but the reply was lost: ${back?.reason ?? 'delivered elsewhere'}`;
-  const results = Array(count).fill(ok ? '!' : fwd.tooBig ? 'B' : '.').map((x, k) => lost[k] ?? x);
-  // the first echo is usually lost while NDP resolves the next hop (like ARP on IPv4)
-  if (ok && count > 1 && ctx.steps.some((s) => s.kind === 'ndp') && !isHostType(topo.devices[srcId].type)) results[0] = '.';
-  return { results, ok, steps: ctx.steps, reason, srcIp: fwd.pkt.src, dstIp: dn };
+  let srcIp: string | undefined;
+  let stable: string | undefined;
+  let big = 0; // so many packets were needed to learn the MTU of the way
+  let varies = listening(topo);
+  let full = 0;
+  let delay: number | undefined;
+  let sum = 0.5;
+  for (let i = 0; i < count; i++) {
+    if (stable === undefined) {
+      // from the second echo on nothing changes any more: one walk stands for all the others
+      const { ctx, fwd, back } = echo6(topo, srcId, dn, i > big && !varies ? { ...opts, weight: count - i } : opts);
+      srcIp = srcIp || fwd.pkt.src;
+      if (i <= big) steps.push(...ctx.steps);
+      // "Packet too big" tells the sender the MTU of the way: from then on it cuts the packets itself
+      if ((fwd.tooBig || back?.tooBig) && i === big && big < Math.min(4, count - 1)) {
+        results.push(fwd.tooBig ? 'B' : '.');
+        big++;
+        continue;
+      }
+      const ok = fwd.ok && !!back?.ok && back.device?.id === srcId;
+      reason = ok ? undefined : !fwd.ok ? fwd.reason : `request reached ${fwd.device?.name} but the reply was lost: ${back?.reason ?? 'delivered elsewhere'}`;
+      let x = ok ? '!' : fwd.tooBig ? 'B' : '.';
+      // the first echo is usually lost while NDP resolves the next hop (like ARP on IPv4)
+      if (ok && i === 0 && count > 1 && ctx.steps.some((s) => s.kind === 'ndp') && !isHostType(topo.devices[srcId].type)) x = '.';
+      varies ||= !!ctx.varies;
+      full = ctx.loss ?? full;
+      delay = ctx.delay ?? delay;
+      if (i > big && (!varies || i > 1000)) stable = x;
+      results.push(x);
+    } else results.push(stable);
+    if (full && results[i] === '!' && (sum += full) >= 1) {
+      sum -= 1;
+      results[i] = '.';
+    }
+  }
+  return { results, ok: results.includes('!'), steps, reason: results.includes('!') ? undefined : reason, srcIp, dstIp: dn, delay, full: full || undefined };
 }
 
 export function traceroute6(topo: Topology, srcId: string, dst: string, maxHops = 30): { hops: { ttl: number; ip?: string; name?: string }[]; reached: boolean; steps: SimStep[] } {

@@ -1,4 +1,18 @@
-**What is new in 2.8.0: routing with IPv6, backup ways, and much more**
+**What is new in 2.9.0: full lines, QoS, and tools that watch the network**
+
+- **Traffic that really runs:** every PC and server has a new tab **Tools**. The *Traffic generator* sends voice, video, downloads or a flood all the time. The canvas shows how full every cable is, and a ping on a full line is late or gets lost.
+- **QoS with effect:** class maps and policy maps with marking, `police`, `shape`, `priority` (LLQ), `bandwidth` (CBWFQ), `fair-queue` and `random-detect`, also one policy inside another. Start a voice call and a flood on a slow line: words are missing. Give the voice its priority queue, and it is good again. `show policy-map interface` counts every class.
+- **The trust border on a switch:** `mls qos` and `mls qos trust` decide which marks (DSCP) survive. The old queues work too: `priority-list`, `queue-list`, `fair-queue`.
+- **Real SNMP:** routers and switches answer with their real values, with versions 1, 2c and 3 (user, password, encryption). Read them with the *MIB browser* or with `snmpget`, `snmpwalk` and `snmpset` on a PC. A set changes the device: `ifAdminStatus` shuts an interface. Traps arrive at the PC when a link fails, a neighbour is lost or somebody uses a wrong community.
+- **Sniffer and SPAN:** a PC records every frame that reaches it. A switch keeps the talk of others away, until `monitor session` sends copies. RSPAN brings the copies to another switch.
+- **NetFlow:** `ip flow ingress` notes who talks to whom, `show ip cache flow` and top talkers show it, and the *NetFlow collector* on a PC draws who uses the line.
+- **Phone calls** show their voice quality: delay, jitter and loss.
+- The lessons about QoS, SNMP, floating routes and VRFs have exercises that you can do in the simulator now.
+- **33 new commands** in the Command Reference (now 452).
+- **Fix:** `show interfaces` counts bytes, load and dropped packets. All packets of a TCP connection are counted, not only the first one.
+- **Honest limits:** the load of a line is calculated from rates, not packet by packet. Queues work on routers; a switch only trusts or removes marks. NetFlow knows IPv4 only, and there is no Flexible NetFlow.
+
+**Also in 2.8.0: routing with IPv6, backup ways, and much more**
 
 - **All routing protocols for IPv6:** RIPng, EIGRP for IPv6, and OSPFv3 with stub areas, NSSA, virtual links, summaries, and redistribution between all of them. The routers show the same tables as with IPv4.
 - **IPv6 from the provider:** a router gets a prefix with DHCPv6 (prefix delegation), names it (`ipv6 general-prefix`) and numbers its own networks with it. An interface can also get its address with `ipv6 address dhcp`.
@@ -12,7 +26,7 @@
 - **Safer routing:** EIGRP and RIP with key chains (also MD5), and `distribute-list` to keep routes out of the updates.
 - **`time-range`:** lines of an access list that count only at some times of the day. The clock of the router decides.
 - **54 new commands** in the Command Reference (now 419), and more than 2400 command forms in the command line.
-- **Honest limits:** in a VRF there are connected and static routes only; OSPF, EIGRP, RIP and BGP run in the global table. QoS, NetFlow and SNMP come in the next version.
+- **Honest limits:** in a VRF there are connected and static routes only; OSPF, EIGRP, RIP and BGP run in the global table.
 
 **Also in 2.7.0: you see every packet of the network**
 

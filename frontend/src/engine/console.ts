@@ -43,9 +43,9 @@ export function levelNo(s: string): number | undefined {
 }
 
 type Sender = (topo: Topology, d: Device, text: string) => void;
-let toServers: Sender = () => undefined;
+const senders: Sender[] = [];
 /** services.ts sends the messages to the syslog servers (it needs the packet simulator) */
-export const onSyslog = (f: Sender) => void (toServers = f);
+export const onSyslog = (f: Sender) => void senders.push(f);
 
 export function logMessage(topo: Topology, d: Device, text: string, sev = severityOf(text)) {
   const o = d.ios;
@@ -59,7 +59,7 @@ export function logMessage(topo: Topology, d: Device, text: string, sev = severi
   const line = `${seq}${stampOf(topo, d, 'log')}${text}`;
   put(d, { text: line, sev });
   if (cfg.buffer !== false && sev <= (cfg.buffer ?? 7)) keep(d, line);
-  toServers(topo, d, text);
+  for (const f of senders) f(topo, d, text);
 }
 
 export function debugLine(topo: Topology, d: Device, text: string) {

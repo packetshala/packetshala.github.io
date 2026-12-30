@@ -237,7 +237,10 @@ export function l2Flood(topo: Topology, st: DerivedState, devId: string, ifName:
     if (isBridge(d) && ifc.switchport) {
       const logical = st.bundle.get(key(d.id, port)) || port;
       const o = st.oper.get(key(d.id, logical));
-      if (!o) return;
+      if (!o) {
+        if (st.span.has(key(d.id, port))) drop(`${d.name} ${shortIfName(port)} is a SPAN destination port ("monitor session"): it only sends copies and takes nothing in`);
+        return;
+      }
       let vlan: number;
       if (o.mode === 'access') {
         if (tag !== null && tag !== o.voice) {

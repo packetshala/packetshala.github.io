@@ -211,7 +211,7 @@ snmp-server community PacketShalaRO RO
 snmp-server location Mumbai-DC
 snmp-server contact noc@example.com
 \`\`\`
-(Stored and shown by PacketShala; no SNMP manager is simulated.)`,
+Try it: on a PC open **Tools > MIB browser**, or type \`snmpwalk -v 2c -c PacketShalaRO 192.168.1.1 interfaces\` in the Command Prompt. The Packet flow shows that everybody on the way can read the community of v2c; with SNMPv3 *authPriv* nothing can be read. \`snmp-server enable traps\` and \`snmp-server host 192.168.1.20 version 2c PacketShalaRO\` send traps to the PC.`,
       hi: `**SNMP** se monitoring software (NMS) devices ko monitor karta hai. UDP **161** (poll), **162** (traps). Data **MIB** mein, har item ka **OID**.
 
 v1/v2c mein **community string** (password jaisa, plain text). **v3** secure hai (authentication + encryption).`,
@@ -225,7 +225,7 @@ v1/v2c mein **community string** (password jaisa, plain text). **v3** secure hai
         { q: 'Which SNMP version provides authentication and encryption?', o: ['v1', 'v2c', 'v3', 'All'], a: 2, e: 'SNMPv3 authPriv.' },
         { q: 'Which message does an agent send unsolicited to the manager?', o: ['Get', 'Set', 'Trap', 'GetBulk'], a: 2, e: 'Traps (and Informs) are agent-initiated.' },
       ],
-      exercise: 'Configure a read-only community and a location on a router, then check the running-config.',
+      exercise: 'Configure a read-only community and a location on a router. Read sysLocation.0 and ifOperStatus from a PC with snmpget and snmpwalk. Then add a read-write community and shut an interface with snmpset (ifAdminStatus.N i 2).',
     },
     {
       id: 'm4-syslog',
@@ -271,19 +271,34 @@ QoS tools:
 - **Congestion avoidance**: WRED drops some low-priority packets early.
 - **Policing** (drops/re-marks excess traffic) vs **shaping** (buffers excess, adds delay).
 
-PacketShala does not simulate bandwidth/QoS; this topic is theory.`,
+Try it: two PCs behind a router with a slow serial line. In **Tools > Traffic generator** start a *Voice call* on one PC and a *UDP flood* on the other: the words are missing. Then give the voice its priority queue:
+
+\`\`\`
+class-map VOICE
+ match ip dscp ef
+policy-map WAN
+ class VOICE
+  priority 128
+ class class-default
+  fair-queue
+interface s0/1/0
+ service-policy output WAN
+\`\`\`
+The voice is good again, although the line is still full. \`show policy-map interface\` counts both classes.`,
       hi: `**QoS** congestion ke time important traffic (voice/video) ko priority deta hai.
 
 Voice ko chahiye: delay < 150 ms, jitter < 30 ms, loss < 1%.
 
-Tools: **marking** (CoS L2, **DSCP** L3, voice = **EF 46**), **queuing** (LLQ priority queue), **policing** (extra drop) vs **shaping** (extra ko buffer). PacketShala mein QoS sirf theory hai.`,
+Tools: **marking** (CoS L2, **DSCP** L3, voice = **EF 46**), **queuing** (LLQ priority queue), **policing** (extra drop) vs **shaping** (extra ko buffer).
+
+Khud try karo: PC mein **Tools > Traffic generator** se ek *Voice call* aur doosre PC se *UDP flood* chalao. Line bhar jaati hai aur awaaz kharab. Phir router par \`priority 128\` wali policy lagao: awaaz phir se saaf.`,
       example: 'Branch WAN 10 Mbps: LLQ reserves 2 Mbps for EF voice, CBWFQ guarantees 3 Mbps for business apps, and the rest is best effort.',
       mistakes: ['Thinking QoS creates bandwidth.', 'Confusing policing (drops) and shaping (delays).', 'Trusting markings from user PCs.'],
       quiz: [
         { q: 'Which DSCP value is recommended for voice traffic?', o: ['AF41', 'CS1', 'EF (46)', 'Default (0)'], a: 2, e: 'Expedited Forwarding = 46.' },
         { q: 'Which QoS tool buffers excess traffic instead of dropping it?', o: ['Policing', 'Shaping', 'Marking', 'WRED'], a: 1, e: 'Shaping delays traffic to conform to a rate.' },
       ],
-      exercise: 'Explain in your own words (Notes page) why voice needs LLQ and what the trust boundary is.',
+      exercise: 'Build the network of the example, fill the line with the traffic generator and repair the voice with LLQ. Then switch on "mls qos" on the switch and see why the voice gets bad again until you add "mls qos trust dscp" on the port of the PC (the trust boundary).',
     },
     {
       id: 'm4-ssh',

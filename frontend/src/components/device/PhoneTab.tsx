@@ -5,6 +5,8 @@ import { useSim } from '../../lib/store';
 import { getState } from '../../engine/compute';
 import { answerCall, bootPhones, endCall, phoneRegs, placeCall, voiceIf } from '../../engine/telephony';
 import type { Device } from '../../engine/types';
+import { loadsOf } from '../../engine/load';
+import { voiceQuality } from './TrafficTab';
 import { Badge, Button, Callout, cx } from '../ui';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
@@ -55,6 +57,9 @@ export function PhoneTab({ dev }: { dev: Device }) {
           ? `Calling ${call.num} …`
           : `Connected with ${call.num}`
       : num || (reg?.registered ? (topo.devices[reg.router!.id].ios?.tel?.msg ?? 'Your current options') : v.ip ? 'Registering …' : 'Configuring IP …');
+  // the voice that comes from the other phone
+  const load = call?.state === 'talking' ? loadsOf(topo).flows.get(`call|${call.with}`) : undefined;
+  const sound = load && voiceQuality(load);
   return (
     <div className="grid gap-4 text-sm md:grid-cols-[250px_1fr]">
       <div className="mx-auto w-[240px] rounded-2xl border border-line bg-[#2b333d] p-3 text-white shadow-md">
@@ -109,6 +114,7 @@ export function PhoneTab({ dev }: { dev: Device }) {
                 ['VLAN', vlan ? `voice VLAN ${vlan} (tagged, learned from the switch with CDP)` : 'untagged (access VLAN of the port)'],
                 ['Call manager', dev.host?.tftp ? `${dev.host.tftp} (DHCP option 150)` : 'unknown'],
                 ['MAC address', v.mac],
+                ...(load && sound ? [['Voice', <span key="q" data-testid="voice-quality"><Badge tone={sound.tone}>{sound.text}</Badge> loss {(load.loss * 100).toFixed(load.loss < 0.0005 ? 0 : 1)} %, delay {load.delay < 1 ? 'under 1' : Math.round(load.delay)} ms, jitter {load.jitter < 1 ? 'under 1' : Math.round(load.jitter)} ms</span>] as const] : []),
               ] as const
             ).map(([a, b]) => (
               <tr key={a} className="border-b border-line">

@@ -1,3 +1,5 @@
+import { ifRates } from '../load';
+import { queueStrategy } from './qos';
 import { instanceOf, isMst, stpGroups } from '../stp';
 import { tunnelText } from './vpn';
 import { natGlobal } from '../sim';
@@ -55,12 +57,14 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
   for (const i of list) {
     const s = ifStatusText(st, d, i);
     const err = st.up.get(key(d.id, i.name))?.err;
-    out.push(`${i.name} is ${err ? 'down' : s.status}, line protocol is ${s.proto}${err ? ' (err-disabled)' : i.kind === 'tunnel' ? '' : s.proto === 'up' ? ' (connected)' : ' (notconnect)'}`);
+    out.push(`${i.name} is ${err ? 'down' : s.status}, line protocol is ${st.span.has(key(d.id, i.name)) ? 'down' : s.proto}${err ? ' (err-disabled)' : st.span.has(key(d.id, i.name)) ? ' (monitoring)' : i.kind === 'tunnel' ? '' : s.proto === 'up' ? ' (connected)' : ' (notconnect)'}`);
     out.push(`  ${hwText(i)}`);
     if (i.description) out.push(`  Description: ${i.description}`);
     if (i.ip) out.push(`  Internet address is ${i.ip}/${maskToPrefix(i.mask!)}`);
     out.push(`  MTU ${i.ifMtu ?? (i.kind === 'tunnel' ? 17916 : 1500)} bytes, BW ${i.bandwidth} Kbit/sec, DLY ${eigrpDelay(i)} usec,`);
-    out.push('     reliability 255/255, txload 1/255, rxload 1/255');
+    const r = ifRates(topo, d, i.name);
+    const load = (bps: number) => Math.min(255, Math.max(1, Math.round((bps / 1000 / Math.max(1, i.bandwidth)) * 255)));
+    out.push(`     reliability 255/255, txload ${load(r.out)}/255, rxload ${load(r.in)}/255`);
     if (i.kind === 'subif') out.push(`  Encapsulation 802.1Q Virtual LAN, Vlan ID  ${i.encapVlan ?? 'not set'}`);
     else if (i.kind === 'serial' && i.encap === 'ppp') out.push(s.proto === 'up' ? `  Encapsulation PPP, LCP Open\n  Open: IPCP, CDPCP, loopback not set\n  ${keep(i)}` : `  Encapsulation PPP, LCP Closed, loopback not set\n  ${keep(i)}`);
     else if (i.kind === 'serial') out.push(`  Encapsulation HDLC, loopback not set, ${keep(i).toLowerCase()}`);
@@ -75,13 +79,13 @@ export function showInterfaces(topo: Topology, d: Device, only?: string): string
     }
     if (i.kind !== 'tunnel' && i.kind !== 'serial') out.push(`  ARP type: ARPA, ARP Timeout ${hms(i.arpTimeout ?? 14400)}`);
     out.push('  Last input 00:00:01, output 00:00:01, output hang never', '  Last clearing of "show interface" counters never');
-    out.push(`  Input queue: 0/${i.holdQueue?.in ?? 75}/0/0 (size/max/drops/flushes); Total output drops: 0`, `  Queueing strategy: fifo`, `  Output queue: 0/${i.holdQueue?.out ?? 40} (size/max)`);
+    out.push(`  Input queue: 0/${i.holdQueue?.in ?? 75}/0/0 (size/max/drops/flushes); Total output drops: ${Math.round(d.runtime.ctr?.[i.name]?.drop ?? 0)}`, `  Queueing strategy: ${queueStrategy(d, i)}`, `  Output queue: ${r.offered > r.out + 1 ? (i.holdQueue?.out ?? 40) : 0}/${i.holdQueue?.out ?? 40} (size/max)`);
     const every = i.loadInterval && i.loadInterval !== 300 ? (i.loadInterval % 60 ? `${i.loadInterval} second` : `${i.loadInterval / 60} minute`) : '5 minute';
-    out.push(`  ${every} input rate 0 bits/sec, 0 packets/sec`, `  ${every} output rate 0 bits/sec, 0 packets/sec`);
+    out.push(`  ${every} input rate ${Math.round(r.in)} bits/sec, ${Math.round(r.pin)} packets/sec`, `  ${every} output rate ${Math.round(r.out)} bits/sec, ${Math.round(r.pout)} packets/sec`);
     const n = d.runtime.ctr?.[i.name] ?? { in: 0, out: 0, crc: 0, late: 0, coll: 0, lost: 0 };
-    out.push(`     ${n.in} packets input`);
+    out.push(`     ${Math.round(n.in)} packets input, ${Math.round(n.inB ?? 0)} bytes, 0 no buffer`);
     if (i.kind === 'eth' || i.kind === 'serial') out.push('     0 runts, 0 giants, 0 throttles', `     ${n.crc} input errors, ${n.crc} CRC, 0 frame, 0 overrun, 0 ignored`);
-    out.push(`     ${n.out} packets output`);
+    out.push(`     ${Math.round(n.out)} packets output, ${Math.round(n.outB ?? 0)} bytes, 0 underruns`);
     if (i.kind === 'eth') out.push(`     ${n.late} output errors, ${n.coll} collisions, 0 interface resets`, `     0 babbles, ${n.late} late collision, 0 deferred`);
     if (only) {
       const p = st.phy.get(key(d.id, i.name));
@@ -105,7 +109,7 @@ export function showIfStatus(topo: Topology, d: Device, only?: string): string {
     if (!i.switchport && i.kind !== 'eth') continue;
     if (i.kind === 'vlan' || (only && i.name !== only)) continue;
     const s = st.up.get(key(d.id, i.name));
-    let status = i.shutdown ? 'disabled' : s?.err ? 'err-disabled' : s?.line ? 'connected' : 'notconnect';
+    let status = i.shutdown ? 'disabled' : s?.err ? 'err-disabled' : s?.line ? (st.span.has(key(d.id, i.name)) ? 'monitoring' : 'connected') : 'notconnect';
     if (st.bundle.has(key(d.id, i.name)) && s?.line) status = 'connected';
     const o = st.oper.get(key(d.id, i.name));
     const vlan = !i.switchport ? 'routed' : o?.mode === 'trunk' ? 'trunk' : String(o?.access ?? i.accessVlan ?? 1);

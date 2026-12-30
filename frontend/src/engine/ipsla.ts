@@ -1,6 +1,7 @@
 // "ip sla": probes that a router sends again and again, and what "track" makes of them.
 // While the time runs, a probe is sent every "frequency" seconds. In a network without time
 // (a check of a lab, the first calculation) the result is calculated together with the routes.
+import { debugging, debugLine } from './console';
 import type { Device, SlaOp, SlaResult, Topology } from './types';
 import type { DerivedState } from './compute';
 import { findIface } from './devices';
@@ -69,6 +70,7 @@ export function slaTick(topo: Topology, st: DerivedState): boolean {
         if (fwd.ok && fwd.device && fwd.device.id !== d.id) sendPacket(ctx, fwd.device.id, { src: fwd.pkt.dst, dst: fwd.pkt.src, proto: 'icmp', icmpType: 'echo-reply', ttl: 255, sport: id, dport: id, reply: true }, { noIcmpErrors: true, title: `IP SLA ${o.id}: echo reply` });
         record(ctx.steps);
       }
+      if (debugging(d, 'ip sla trace')) for (const l of ['Starting An Operation', ...(r.ok ? ['RTT=1', 'Scheduler: Updating result'] : ['Timeout', 'Scheduler: Updating result'])]) debugLine(topo, d, `IPSLA-INFRA_TRACE:OPER:${o.id} ${l}`);
       box[o.id] = { ok: r.ok, ran: now, n: (old?.n ?? 0) + 1, good: (old?.good ?? 0) + (r.ok ? 1 : 0), bad: (old?.bad ?? 0) + (r.ok ? 0 : 1), rtt: r.ok ? 1 : undefined, why: r.why };
       if (old?.ok !== r.ok) hit = true;
     }

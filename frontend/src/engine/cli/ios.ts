@@ -20,7 +20,7 @@ import { loginQuietLeft } from './session';
 import { runningConfig } from './runconfig';
 import * as S from './show';
 import { autoArchive } from './show2';
-import { ping, traceroute, appRequest, type AppResult } from '../sim';
+import { fullLineHint, minAvgMax, ping, traceroute, appRequest, type AppResult } from '../sim';
 import { dnsResolve } from '../services';
 import { logMessage } from '../console';
 import type { Session } from './session';
@@ -29,6 +29,8 @@ import { registerIpv6Routing } from './ipv6rt';
 import { registerNatMore } from './natmore';
 import { registerFhrpMore } from './fhrpmore';
 import { registerExtras } from './extras';
+import { registerQos } from './qos';
+import { registerFlow } from './flowcmd';
 import { registerEigrp, eigrpProtocolsText } from './eigrp';
 import { registerRip, ripProtocolsText } from './rip';
 import { bgpProtocolsText, registerRouting } from './routing';
@@ -48,7 +50,7 @@ import { pingSource, plain7, registerCcna2, showOspfInterface, type PingOpts } f
 import { flashText, registerFiles } from './files';
 import { isType5 } from '../md5crypt';
 
-export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
+export type Mode = 'rom' | 'view' | 'vlandb' | 'archive' | 'arpacl' | 'user' | 'priv' | 'config' | 'if' | 'subif' | 'ifrange' | 'line' | 'router' | 'vlan' | 'dhcp' | 'stdacl' | 'extacl' | 'router6' | 'eigrp6' | 'rip6' | 'keychain' | 'keyid' | 'sla' | 'slaop' | 'track' | 'timerange' | 'vrf' | 'mst' | 'toptalk' | 'cmap' | 'pmap' | 'pclass' | 'ppolice' | 'eigrp' | 'rip' | 'radius' | 'tacacs' | 'aaagroup' | 'raguard' | 'bgp' | 'routemap' | 'isakmp' | 'tset' | 'cryptomap' | 'ipsecprof' | 'acl6' | 'dhcp6' | 'telephony' | 'ephonedn' | 'ephone' | 'dialpeer';
 
 export interface CliCtx {
   s: Session;
@@ -236,7 +238,6 @@ cmd('config', 'version <word:v>', () => {}); // IOS accepts the version line of 
 cmd('config', 'license udi pid <word:p> sn <word:s>', () => {}); // hardware identity line of a saved config
 cmd('config', '{ip|ipv6}:f cef', (c, a) => setExtra(c, new RegExp(`^no ${str(a, 'f')} cef$`)), { devs: RT, approx: true });
 cmd('config', 'no {ip|ipv6}:f cef', (c, a) => setExtra(c, new RegExp(`^no ${str(a, 'f')} cef$`), `no ${str(a, 'f')} cef`), { devs: RT, approx: true });
-cmd('config', 'ip flow-export version <num:v:1-9>', (c, a) => setExtra(c, /^ip flow-export version/, `ip flow-export version ${a.v}`), { devs: RT, approx: true });
 cmd('config', 'ip classless', (c) => {
   ios(c).noIpClassless = undefined;
   bump(c);
@@ -1168,8 +1169,9 @@ function doPing(c: CliCtx, host: string, o: PingOpts) {
   const marks = r.results.join('');
   for (let k = 0; k < marks.length; k += 70) c.out.push(marks.slice(k, k + 70));
   const okN = r.results.filter((x) => x === '!').length;
-  c.out.push(`Success rate is ${Math.floor((okN / count) * 100)} percent (${okN}/${count})${okN ? ', round-trip min/avg/max = 0/1/4 ms' : ''}`);
+  c.out.push(`Success rate is ${Math.floor((okN / count) * 100)} percent (${okN}/${count})${okN ? `, round-trip min/avg/max = ${minAvgMax(r, '0/1/4')} ms` : ''}`);
   if (!r.ok && r.reason) c.out.push(`! PacketShala hint: ${r.reason}`);
+  else if (fullLineHint(r)) c.out.push(fullLineHint(r)!);
   else if (r.lossy) c.out.push('! PacketShala hint: packets are lost on a link of this path - look at "show interfaces" (CRC, late collisions) for a duplex mismatch or a bad cable.');
   else if (r.results[0] === '.' && okN) c.out.push('! PacketShala note: the first packet was lost while ARP resolved the next-hop MAC address (normal Cisco behaviour).');
   c.s.lastSim = pingView(c.d, r, { name: host, before });
@@ -1220,6 +1222,8 @@ registerIpv6Routing(cmd);
 registerNatMore(cmd);
 registerFhrpMore(cmd);
 registerExtras(cmd);
+registerQos(cmd);
+registerFlow(cmd);
 registerEigrp(cmd);
 registerRip(cmd);
 registerCcna2(cmd, { ping: doPing, trace: doTrace });
@@ -1236,9 +1240,10 @@ registerL3More(cmd);
 // every mode below the global configuration has "exit", "end" and "do"
 const subModes = [...new Set(COMMANDS.flatMap((c) => c.modes))].filter((m) => !['user', 'priv', 'config', 'vlandb', 'rom'].includes(m)).join(',');
 cmd(subModes, 'exit', (c) => {
-  // a key belongs to its key chain
-  if (c.s.mode === 'keyid') c.s.sub = c.s.sub.split('|')[0];
-  c.s.setMode(c.s.mode === 'keyid' ? 'keychain' : 'config');
+  // a key belongs to its key chain, a class to its policy map
+  const up: Partial<Record<Mode, Mode>> = { keyid: 'keychain', pclass: 'pmap', ppolice: 'pclass' };
+  if (c.s.mode === 'keyid' || c.s.mode === 'pclass') c.s.sub = c.s.sub.split('|')[0];
+  c.s.setMode(up[c.s.mode] ?? 'config');
 });
 cmd('config,' + subModes, 'end', (c) => c.s.setMode('priv'));
 cmd('config,' + subModes, 'do <rest:cmd>', (c, a) => c.s.runAsPriv(str(a, 'cmd'), c.out));

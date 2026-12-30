@@ -6,6 +6,10 @@ import type { DerivedState } from './compute';
 import { findIface, shortIfName } from './devices';
 import { linksAt, portUp, type FloodResult, type L2Hop, type SentFrame } from './l2';
 import { CLOSE, type Line } from './talk';
+import type { TraceHop } from './load';
+import type { PolicerHit } from './qos';
+import { listening, sniff } from './sniff';
+import { flowEgress, flowIngress } from './netflow';
 
 export interface SimCtx {
   /** port forwarding translations used by the request of this simulation */
@@ -22,6 +26,12 @@ export interface SimCtx {
   lossEvery?: number; // a link on the way damages frames (duplex mismatch, bad cable): one packet in N is lost
   msg?: SimMsg; // message the next steps belong to
   quiet?: boolean; // nobody looks at the steps (control plane)
+  trace?: TraceHop[]; // the way of a running flow: every output port (load.ts)
+  pol?: PolicerHit[]; // policers since the last port
+  via?: { inIf?: string; nh?: string; inPkt?: Packet; egress?: string }; // the router that sends it now: where the packet came in (NetFlow)
+  loss?: number; // full lines on the way: chance that the packet is lost (0 ... 1)
+  delay?: number; // ... and the time that it waits there, in ms
+  varies?: boolean; // a policer is on the way: the next packet can have another fate
 }
 
 /** the steps of one packet: from the first to before the last index, and its message */
@@ -49,7 +59,12 @@ export function protoLabel(p: Packet): string {
 export function step(ctx: SimCtx, d: Device, s: Partial<SimStep> & { kind: SimStep['kind']; text: string }) {
   if (ctx.quiet) return;
   const pdu = s.l4 ? {} : s.kind === 'arp' ? { l4: 'arp' } : s.kind === 'ndp' ? { l4: 'ndp', v6: true } : pduOf(ctx.cur);
-  ctx.steps.push({ device: d.id, deviceName: d.name, status: s.kind === 'drop' ? 'drop' : 'ok', msg: ctx.msg, ...pdu, ...s } as SimStep);
+  add(ctx, { device: d.id, deviceName: d.name, status: s.kind === 'drop' ? 'drop' : 'ok', msg: ctx.msg, ...pdu, ...s } as SimStep);
+}
+/** a step goes into the list; sniffers and SPAN ports see its frame */
+function add(ctx: SimCtx, s: SimStep) {
+  ctx.steps.push(s);
+  if (ctx.commit && s.linkId && listening(ctx.topo)) ctx.steps.push(...sniff(ctx.topo, ctx.st, s));
 }
 
 const ICMP_TITLE: Record<string, string> = { echo: 'echo request', 'echo-reply': 'echo reply', unreachable: 'destination unreachable', 'time-exceeded': 'time exceeded', 'packet-too-big': 'packet too big' };
@@ -115,7 +130,7 @@ export function showPath(ctx: SimCtx, path: L2Hop[], frame: Partial<SimStep>, o:
       s.wires = [{ linkId: h.linkId!, from: d.id, to: next.id }, ...copies.map((c) => ({ linkId: c.linkId, from: d.id, to: c.device.id }))];
       s.others = copies.filter((c) => c.device.type !== 'switch' && c.device.type !== 'l3switch').map((c) => ({ device: c.device.id, why: 'the frame is not for its MAC address' }));
     }
-    ctx.steps.push({
+    add(ctx, {
       ...frame,
       device: d.id,
       deviceName: d.name,
@@ -197,7 +212,7 @@ export function showFlood(ctx: SimCtx, d: Device, fl: FloodResult, head: Partial
     const x = topo.devices[ids[0]];
     const { kind: _k, text: _t, outIface: _o, ...pdu } = head;
     const inc = fl.sent.find((f) => f.wave === w - 1 && f.to === ids[0]);
-    ctx.steps.push({
+    add(ctx, {
       status: 'ok',
       msg: ctx.msg,
       ...(head.l4 ? {} : { l4: head.kind === 'arp' ? 'arp' : 'ndp', v6: head.kind === 'ndp' || undefined }),
@@ -214,15 +229,43 @@ export function showFlood(ctx: SimCtx, d: Device, fl: FloodResult, head: Partial
   }
 }
 
+/** a packet goes the way of an earlier one: the counters of the interfaces and of NetFlow grow too */
+function countAgain(ctx: SimCtx, old: SimStep[], bytes: number) {
+  if (!ctx.commit) return;
+  const { topo } = ctx;
+  const port = (id: string, ifn: string | undefined, k: 'in' | 'out') => {
+    const c = ifn ? topo.devices[id]?.runtime.ctr?.[ifn] : undefined;
+    if (!c) return;
+    c[k]++;
+    c[`${k}B`] = (c[`${k}B`] ?? 0) + bytes + 18;
+  };
+  for (const s of old) {
+    if (s.l4 === 'arp' || s.l4 === 'ndp') continue;
+    const d = topo.devices[s.device];
+    if (s.kind === 'l2' && s.linkId && s.to && s.outIface) {
+      port(s.device, s.outIface, 'out');
+      const l = ctx.st.links.find((x) => x.id === s.linkId);
+      if (l) port(s.to, l.a.device === s.to ? l.a.iface : l.b.iface, 'in');
+    }
+    if (s.kind !== 'l3' || !d?.ios || !s.inIface || !s.outIface || !s.srcIp || !s.dstIp || (s.l4 !== 'tcp' && s.l4 !== 'udp')) continue;
+    const p: Packet = { src: s.srcIp, dst: s.dstIp, proto: s.l4, sport: s.sport, dport: s.dport, dscp: s.dscp, ttl: s.ttl ?? 64, size: bytes, v6: s.v6 };
+    const eg = findIface(d, s.outIface);
+    flowIngress(topo, d, findIface(d, s.inIface), p, s.outIface);
+    if (eg && !eg.nat) flowEgress(topo, d, eg, p, s.inIface);
+  }
+}
+
 /**
  * The next packet of a connection takes the same way as an earlier one: its cables (with NAT and
  * tunnels on the way) are listed again under a new message, then the receiver.
  */
 export function sameWay(ctx: SimCtx, w: Walk, msg: SimMsg, patch: Partial<SimStep>, done: string) {
   const old = ctx.steps.slice(w.range[0], w.range[1]);
+  countAgain(ctx, old, !patch.flags || patch.flags.includes('PSH') ? 52 + (/200 OK|the file/.test(msg.title) ? 1000 : 150 + JSON.stringify(msg.body ?? '').length) : 52);
   for (const s of old) {
     if (s.l4 === 'arp' || s.l4 === 'ndp' || !(s.linkId || s.kind === 'nat' || s.kind === 'vpn')) continue;
-    ctx.steps.push({ ...s, ...(s.msg === w.msg ? patch : {}), msg });
+    if (s.kind === 'info' && s.text.startsWith('SPAN: ')) continue; // the copy is made again
+    add(ctx, { ...s, ...(s.msg === w.msg ? patch : {}), msg });
   }
   const end = old.reverse().find((s) => s.kind === 'deliver' && s.msg === w.msg);
   if (end) ctx.steps.push({ ...end, ...patch, msg, text: done });

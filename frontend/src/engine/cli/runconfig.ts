@@ -1,4 +1,6 @@
 // running-config / startup-config text generation + password encodings
+import { flowIfLines, flowLines } from './flowcmd';
+import { qosIfLines, qosLines, queueListLines } from './qos';
 import { mstIfLines, mstLines } from './mst';
 import { distLines, extraLines, ifaceExtraLines, trackLines, vrfLines } from './extras';
 import { glbpLines } from './fhrpmore';
@@ -77,7 +79,7 @@ function ifaceLines(d: Device, i: Iface): string[] {
   if (i.aclIn) L.push(` ip access-group ${i.aclIn} in`);
   if (i.aclOut) L.push(` ip access-group ${i.aclOut} out`);
   if (i.nat) L.push(` ip nat ${i.nat}`);
-  L.push(...ifaceExtraLines(i));
+  L.push(...ifaceExtraLines(i), ...flowIfLines(i), ...qosIfLines(i));
   if (i.natptPrefix) L.push(` ipv6 nat prefix ${i.natptPrefix.prefix}${i.natptPrefix.mapped ? ' v4-mapped' : ''}${i.natptPrefix.acl ? ' ' + i.natptPrefix.acl : ''}`);
   else if (i.natpt) L.push(' ipv6 nat');
   if (i.ospfCost) L.push(` ip ospf cost ${i.ospfCost}`);
@@ -180,7 +182,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   if (ios.vtpMode) L.push(`vtp mode ${ios.vtpMode}`);
   if (ios.vtpDomain) L.push(`vtp domain ${ios.vtpDomain}`);
   // the VLANs are part of the configuration only when VTP does not carry them
-  if (isSwitchType(d.type) && ios.vtpMode === 'transparent') for (const [v, x] of Object.entries(ios.vlans)) if (v !== '1') L.push('!', `vlan ${v}`, ...(x.name === `VLAN${v.padStart(4, '0')}` ? [] : [` name ${x.name}`]), ...(x.shutdown ? [' shutdown'] : []));
+  if (isSwitchType(d.type) && ios.vtpMode === 'transparent') for (const [v, x] of Object.entries(ios.vlans)) if (v !== '1') L.push('!', `vlan ${v}`, ...(x.name === `VLAN${v.padStart(4, '0')}` ? [] : [` name ${x.name}`]), ...(x.rspan ? [' remote-span'] : []), ...(x.shutdown ? [' shutdown'] : []));
   if (isSwitchType(d.type)) {
     L.push(`spanning-tree mode ${ios.stpMode}`, 'spanning-tree extend system-id');
     for (const x of ios.extraLines) if (stp(x)) L.push(x);
@@ -193,6 +195,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
     }
     L.push('!');
   }
+  L.push(...qosLines(ios));
   const vpn = cryptoLines(ios);
   if (vpn.length) L.push(...vpn, '!');
   for (const i of ifOrder(d, ifaces)) {
@@ -241,7 +244,7 @@ export function runningConfig(d: Device, ios: IosConfig = d.ios!, ifaces: Iface[
   L.push(...ripLines(d));
   L.push(...bgpLines({ ...d, ios }));
   L.push(...mapLines(ios));
-  L.push(...extraLines(ios));
+  L.push(...extraLines(ios), ...queueListLines(ios), ...flowLines(ios));
   L.push(...services6Lines(ios));
   for (const acl of Object.values(ios.acls)) {
     if (acl.numbered) {
@@ -358,11 +361,12 @@ function snmpLines(o: IosConfig): string[] {
   const L: string[] = [];
   for (const g of s.groups ?? []) L.push(`snmp-server group ${g.name} v3 ${g.level}${g.read ? ` read ${g.read}` : ''}${g.write ? ` write ${g.write}` : ''}${g.acl ? ` access ${g.acl}` : ''}`);
   for (const v of s.views ?? []) L.push(`snmp-server view ${v.name} ${v.oid} ${v.how}`);
-  for (const c of o.snmpCommunities) L.push(`snmp-server community ${c.name} ${c.mode}${c.acl ? ' ' + c.acl : ''}`);
+  for (const c of o.snmpCommunities) L.push(`snmp-server community ${c.name}${c.view ? ` view ${c.view}` : ''} ${c.mode}${c.acl ? ' ' + c.acl : ''}`);
   for (const u of s.users ?? []) L.push(`snmp-server user ${u.name} ${u.group} v3${u.auth ? ` auth ${u.auth} ${u.authKey}` : ''}${u.priv ? ` priv ${u.priv} ${u.privKey}` : ''}`);
   if (s.location) L.push(`snmp-server location ${s.location}`);
   if (s.contact) L.push(`snmp-server contact ${s.contact}`);
   if (s.chassis) L.push(`snmp-server chassis-id ${s.chassis}`);
+  if (s.source) L.push(`snmp-server trap-source ${s.source}`);
   for (const t of s.traps ?? []) L.push(`snmp-server enable traps${t ? ' ' + t : ''}`);
   for (const h of s.hosts ?? []) L.push(`snmp-server host ${h.ip}${h.kind === 'informs' ? ' informs' : ''}${h.version === '1' ? '' : ` version ${h.version}`} ${h.community}`);
   return L;

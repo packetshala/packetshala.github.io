@@ -2,6 +2,7 @@
 // link/interface status, DTP trunk negotiation, EtherChannel bundling,
 // per-VLAN spanning tree, OSPF adjacencies + SPF, and routing tables.
 // Results are cached per topology revision.
+import { spanPorts } from './sniff';
 import { computeStp, portfastOn } from './stp';
 import { syncTimeRanges } from './timerange';
 import { isConsoleCable } from './cables';
@@ -165,6 +166,7 @@ export interface DerivedState {
   up: Map<string, IfStatus>;
   oper: Map<string, PortOper>;
   l2Ports: Map<string, string[]>;
+  span: Set<string>; // dev|port: destination ports of "monitor session"
   bundle: Map<string, string>;
   channels: Map<string, ChannelInfo>;
   vlansActive: Map<string, Set<number>>;
@@ -355,6 +357,7 @@ export function computeState(topo: Topology): DerivedState {
     up: new Map(),
     oper: new Map(),
     l2Ports: new Map(),
+    span: new Set(),
     bundle: new Map(),
     channels: new Map(),
     vlansActive: new Map(),
@@ -544,14 +547,16 @@ export function computeState(topo: Topology): DerivedState {
   // ---- layer-2 ports + operational modes
   for (const d of Object.values(topo.devices)) {
     if (!isSwitchType(d.type)) continue;
-    for (const i of d.interfaces) if (i.switchport && i.kind === 'eth') st.oper.set(key(d.id, i.name), mkOper(d, st.bundle.has(key(d.id, i.name)) ? (findIface(d, st.bundle.get(key(d.id, i.name))!) ?? i) : i, i));
+    // a SPAN destination port only sends copies: it belongs to no VLAN and runs no spanning tree
+    for (const p of spanPorts(d)) st.span.add(key(d.id, p));
+    for (const i of d.interfaces) if (i.switchport && i.kind === 'eth' && !st.span.has(key(d.id, i.name))) st.oper.set(key(d.id, i.name), mkOper(d, st.bundle.has(key(d.id, i.name)) ? (findIface(d, st.bundle.get(key(d.id, i.name))!) ?? i) : i, i));
   }
   syncVtp(topo, st, peerOf);
   for (const d of Object.values(topo.devices)) {
     if (!isSwitchType(d.type) && d.type !== 'wrouter') continue;
     const ports: string[] = [];
     for (const i of d.interfaces) {
-      if (!i.switchport) continue;
+      if (!i.switchport || st.span.has(key(d.id, i.name))) continue;
       if (i.kind === 'portchannel') {
         const ch = st.channels.get(key(d.id, i.name));
         const first = ch?.bundled[0];
